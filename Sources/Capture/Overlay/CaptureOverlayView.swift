@@ -383,10 +383,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         selectionBorder.pixelScale = max(1, baseImageScale.width)
 
-        // Recording is its own toolbar: 开始录制 / 取消 / handle, no annotation
-        // tools and no copy-save-OCR-pin. Set before the first layout so the
-        // plate is never measured at the screenshot width.
+        // Set the recording tools before the plate's first measurement.
         toolbar.isRecordingMode = recordingMode
+        if recordingMode { toolbar.setRecordingAudioSettings(settings) }
         toolbar.setToolShortcuts(settings: settings)
 
         wantsLayer = true

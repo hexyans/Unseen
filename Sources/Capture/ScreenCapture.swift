@@ -62,6 +62,23 @@ struct CapturedScreenshot {
     }
 }
 
+/// The isolated front window as it looked before the selection overlay took focus.
+struct FrozenWindow {
+    let id: CGWindowID
+    let frame: CGRect
+    let shot: CapturedScreenshot
+
+    func image(for id: CGWindowID?, in frame: CGRect) -> CapturedScreenshot? {
+        let pixel = 1 / shot.scale
+        guard id == self.id,
+              abs(frame.minX - self.frame.minX) <= pixel,
+              abs(frame.minY - self.frame.minY) <= pixel,
+              abs(frame.maxX - self.frame.maxX) <= pixel,
+              abs(frame.maxY - self.frame.maxY) <= pixel else { return nil }
+        return shot
+    }
+}
+
 extension NSScreen {
     var displayID: CGDirectDisplayID {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
@@ -711,15 +728,21 @@ enum ScreenCapture {
         try await captureArea(screen.frame, on: screen, includeCursor: includeCursor)
     }
 
-    /// Freeze all attached displays before raising the overlay. A shared window inventory
-    /// avoids re-enumerating apps on each screen; the independent captures run concurrently.
-    static func captureDisplays(_ screens: [NSScreen], includeCursor: Bool) async -> [CGDirectDisplayID: CapturedScreenshot] {
+    /// Freeze the desktop and its front window before the overlay takes keyboard focus.
+    /// The window gets an isolated image so its native corners and transparency survive.
+    static func captureOverlaySnapshot(
+        _ screens: [NSScreen], includeCursor: Bool, preservesForegroundWindow: Bool
+    ) async -> (displays: [CGDirectDisplayID: CapturedScreenshot], window: FrozenWindow?) {
+        let foreground = preservesForegroundWindow ? foregroundWindowCandidate() : nil
         let content: SCShareableContent
         do {
             content = try await shareableContent()
         } catch {
             DebugLog.log("overlay: display enumeration failed: \(error.localizedDescription)")
-            return [:]
+            return ([:], nil)
+        }
+        let window = Task { @MainActor in
+            await freezeWindow(foreground, in: content, includeCursor: includeCursor)
         }
         let pending = screens.map { screen in
             Task { @MainActor () -> (CGDirectDisplayID, CapturedScreenshot)? in
@@ -738,7 +761,7 @@ enum ScreenCapture {
         for capture in pending {
             if let (display, shot) = await capture.value { result[display] = shot }
         }
-        return result
+        return (result, await window.value)
     }
 
     // MARK: - Window
@@ -751,7 +774,33 @@ enum ScreenCapture {
         guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
             throw CaptureError.windowNotFound
         }
+        return try await captureWindow(window, includeCursor: includeCursor)
+    }
 
+    private static func foregroundWindowCandidate() -> WindowCandidate? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
+        let capturable = OwnWindowCapture.capturableWindowNumbers
+        return instantWindowStack().candidates.first {
+            $0.ownerPID == pid && $0.layer == NSWindow.Level.normal.rawValue && !$0.bounds.isEmpty
+                && (!$0.isOwnedBySelf || capturable.contains($0.windowNumber))
+        }
+    }
+
+    private static func freezeWindow(
+        _ candidate: WindowCandidate?, in content: SCShareableContent, includeCursor: Bool
+    ) async -> FrozenWindow? {
+        guard let candidate,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == candidate.ownerPID,
+              let window = content.windows.first(where: { $0.windowID == CGWindowID(candidate.windowNumber) }),
+              let shot = try? await captureWindow(window, includeCursor: includeCursor),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == candidate.ownerPID else { return nil }
+        let pixel = 1 / shot.scale
+        guard abs(shot.pointSize.width - candidate.bounds.width) <= pixel,
+              abs(shot.pointSize.height - candidate.bounds.height) <= pixel else { return nil }
+        return FrozenWindow(id: window.windowID, frame: candidate.bounds, shot: shot)
+    }
+
+    private static func captureWindow(_ window: SCWindow, includeCursor: Bool) async throws -> CapturedScreenshot {
         let scale = screenScale(forQuartzFrame: window.frame)
         let width = max(1, Int((window.frame.width * scale).rounded()))
         let height = max(1, Int((window.frame.height * scale).rounded()))
@@ -759,7 +808,7 @@ enum ScreenCapture {
         // The legacy API cannot draw the cursor, so that option uses ScreenCaptureKit.
         if !includeCursor, let image = CGImage(
             windowListFromArrayScreenBounds: .null,
-            windowArray: [NSNumber(value: windowID)] as CFArray,
+            windowArray: [NSNumber(value: window.windowID)] as CFArray,
             imageOption: [.boundsIgnoreFraming, .bestResolution]
         ), abs(image.width - width) <= 1, abs(image.height - height) <= 1 {
             return CapturedScreenshot(image: image, scale: scale, contour: .nativeWindow)

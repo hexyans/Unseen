@@ -58,7 +58,7 @@ enum OverlaySelfTest {
     }
 
     static var isOffscreenOnly: Bool {
-        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "scroll-appearance", "window-crop-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
+        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "scroll-appearance", "window-crop-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
     }
 
     @discardableResult
@@ -87,6 +87,17 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .solid
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
+        if focused == "recording-offscreen" {
+            runRecordingStateMachineTests()
+            runRecordingToolbarActionsTests(into: outputDirectory)
+            runRecordingAudioPreferencesTests(into: outputDirectory)
+            if let fixture = environment["UNSEEN_TEST_RECORDING_FIXTURES"] {
+                await runRecordingAudioMixTests(fixtures: URL(fileURLWithPath: fixture), into: outputDirectory)
+            }
+            check("recording: the offscreen test has no visible windows",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
         if focused == "album-offscreen" {
             await runAlbumWatcherTests()
             check("photos: the offscreen test has no visible windows", !NSApp.windows.contains { $0.isVisible })
@@ -114,6 +125,7 @@ enum OverlaySelfTest {
         if focused == "capture-offscreen" {
             runCameraPlacementTests()
             runFactoryProfileTests(into: outputDirectory)
+            runCaptureSaveAndCopyTests(into: outputDirectory)
             runShadowContourTests()
             await runWindowContourDeliveryTests(into: outputDirectory)
             runWindowHighlightStyleTests(into: outputDirectory)
@@ -2411,9 +2423,11 @@ enum OverlaySelfTest {
         let marker = Annotation(tool: .line, points: [
             CGPoint(x: 0.20, y: 0.5), CGPoint(x: 0.80, y: 0.5)
         ], color: .red, lineWidth: 8)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
         for windowPick in [false, true] {
             let kind = windowPick ? "window-crop" : "region"
-            let coordinator = CaptureCoordinator(settings: settings)
+            let coordinator = CaptureCoordinator(settings: settings, pasteboard: pasteboard)
             let surface = coordinator.presentRegionOverlayForTesting(
                 on: screen, prefill: windowPick ? nil : global, snapshot: snapshot
             )
@@ -2472,6 +2486,74 @@ enum OverlaySelfTest {
             check("\(kind)-retry: successful save commits once and exports the original and annotation pixels",
                   !coordinator.isOverlayPresenting && !surface.hasPanelsForTesting &&
                     output?.width == 240 && output?.height == 180 && original == true && marked == true)
+        }
+    }
+
+    private static func runCaptureSaveAndCopyTests(into directory: URL) {
+        let suite = "UnseenSaveAndCopy-" + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite),
+              let image = solidImage(width: 48, height: 32, color: .blue) else {
+            check("capture save: create isolated fixture", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let settings = AppSettings(defaults: defaults)
+        settings.captureSound = false
+        settings.captureCornerRadiusEnabled = false
+        settings.captureShadowEnabled = false
+        check("capture save: copying on save is enabled by default", settings.captureSaveAlsoCopy)
+
+        let folder = directory.appendingPathComponent(suite, isDirectory: true)
+        settings.captureDirectoryPath = folder.path
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: pasteboard)
+        let shot = CapturedScreenshot(image: image, scale: 1)
+        do {
+            try coordinator.saveScreenshotForTesting(shot)
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            let file = try files.first.map { try Data(contentsOf: $0) }
+            let copied = pasteboard.data(forType: .png)
+            check("capture save: saving writes the same PNG to the file and clipboard",
+                  files.count == 1 && file != nil && copied == file && pasteboard.data(forType: .tiff) != nil)
+
+            settings.captureSaveAlsoCopy = false
+            check("capture save: the switch persists when disabled",
+                  !AppSettings(defaults: defaults).captureSaveAlsoCopy)
+            pasteboard.clearContents()
+            pasteboard.setString("original", forType: .string)
+            try coordinator.saveScreenshotForTesting(shot)
+            let after = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            check("capture save: the disabled switch leaves the previous clipboard intact",
+                  after.count == 2 && pasteboard.string(forType: .string) == "original")
+
+            settings.captureSaveAlsoCopy = true
+            coordinator.saveDestinationForTesting = { nil }
+            do {
+                try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+                check("capture save: cancelling Save As does not copy", false)
+            } catch {
+                check("capture save: cancelling Save As does not copy",
+                      pasteboard.string(forType: .string) == "original")
+            }
+            if let existingFile = files.first {
+                settings.captureDirectoryPath = existingFile.path
+                do {
+                    try coordinator.saveScreenshotForTesting(shot)
+                    check("capture save: failed file creation does not copy", false)
+                } catch {
+                    check("capture save: failed file creation does not copy",
+                          pasteboard.string(forType: .string) == "original")
+                }
+            }
+            let chosen = folder.appendingPathComponent("chosen.png")
+            coordinator.saveDestinationForTesting = { chosen }
+            try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+            let savedAs = try Data(contentsOf: chosen)
+            check("capture save: Save As copies only after writing the chosen file",
+                  pasteboard.data(forType: .png) == savedAs)
+        } catch {
+            check("capture save: exercise file and clipboard delivery", false, "\(error)")
         }
     }
 
@@ -8123,7 +8205,7 @@ enum OverlaySelfTest {
             showCrosshair: false
         )
         var controllerPicks: [CGWindowID] = []
-        tapController.onWindowPicked = { id, _ in controllerPicks.append(id) }
+        tapController.onWindowPicked = { id, _, _ in controllerPicks.append(id) }
         if let screen = NSScreen.main {
             tapController.presentPanelsForTesting(on: screen)
         }
@@ -8746,7 +8828,7 @@ enum OverlaySelfTest {
                 startsInWindowPick: true
             )
             var controllerPicks: [CGWindowID] = []
-            confirmController.onWindowPicked = { id, _ in controllerPicks.append(id) }
+            confirmController.onWindowPicked = { id, _, _ in controllerPicks.append(id) }
             confirmController.presentPanelsForTesting(on: screen)
             if let view = confirmController.overlayViewsForTesting.first {
                 check(
@@ -9365,19 +9447,19 @@ enum OverlaySelfTest {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = AppSettings(defaults: defaults)
         check(
-            "style: the background defaults to 半透明",
-            settings.backgroundStyle == "translucent" && settings.backgroundStyleValue == .translucent
+            "style: the background defaults to 实色",
+            settings.backgroundStyle == "solid" && settings.backgroundStyleValue == .solid
         )
-        settings.backgroundStyle = "solid"
+        settings.backgroundStyle = "translucent"
         check(
             "style: the background round-trips through UserDefaults",
-            defaults.string(forKey: AppSettings.Key.backgroundStyle) == "solid"
-                && settings.backgroundStyleValue == .solid
+            defaults.string(forKey: AppSettings.Key.backgroundStyle) == "translucent"
+                && settings.backgroundStyleValue == .translucent
         )
         settings.resetAll()
         check(
-            "style: resetAll restores 半透明",
-            settings.backgroundStyleValue == .translucent
+            "style: resetAll restores 实色",
+            settings.backgroundStyleValue == .solid
         )
     }
 
@@ -9472,11 +9554,14 @@ enum OverlaySelfTest {
             hosting.appearance = NSAppearance(named: appearance)
             hosting.frame = CGRect(x: 0, y: 0, width: 120, height: 84)
             hosting.layoutSubtreeIfNeeded()
-            let blur = findSubview(NSVisualEffectView.self, in: hosting)
-            check("chrome: \(label) translucent uses the same frosted backdrop",
-                  blur?.material == .underWindowBackground && blur?.blendingMode == .behindWindow
-                    && blur?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance,
-                  "material=\(String(describing: blur?.material)) appearance=\(String(describing: blur?.effectiveAppearance.name))")
+            let material: NSView?
+            if #available(macOS 26.0, *), AppearanceRuntime.useGlass {
+                material = findSubview(NSGlassEffectView.self, in: hosting)
+            } else {
+                material = findSubview(NSVisualEffectView.self, in: hosting)
+            }
+            check("chrome: \(label) keeps the frosted backdrop at the default wash",
+                  material?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance)
         }
 
         print("[chrome] --- selection treatment ---")
@@ -11885,7 +11970,7 @@ enum OverlaySelfTest {
         ) -> CGImage? {
             let row = ZStack {
                 Color(white: ground)
-                if wash { WindowMaterialTint(style: .translucent).opacity(GlassOpacityRuntime.defaultValue) }
+                if wash { WindowMaterialTint(style: .translucent) }
                 Group {
                     if withReadout {
                         HStack(spacing: 6) {
@@ -12031,13 +12116,13 @@ enum OverlaySelfTest {
             "readout=\(readoutFill) bareSameModifier=\(bareFill)"
         )
         check(
-            "capsule: the frosted paint is even across the row",
-            buttonGrounds.allSatisfy { abs(cornerGround - $0) <= 1 },
+            "capsule: the restored top-leading highlight lifts the backdrop locally",
+            cornerGround - buttonGrounds.max()! >= 2,
             "cornerBase=\(cornerGround) buttons=\(buttonGrounds)"
         )
         check(
-            "capsule: both ends of the row use the same fill over the paint",
-            buttonFills.allSatisfy { abs(readoutFill - $0) <= 1 },
+            "capsule: equivalent fills follow the different local backdrop",
+            readoutFill - buttonFills.max()! >= 2,
             "readout=\(readoutFill) buttons=\(buttonFills)"
         )
         check(
@@ -12427,7 +12512,7 @@ enum OverlaySelfTest {
             let size = CGSize(width: 160, height: 120)
             let root = ZStack {
                 Color(white: base)
-                WindowMaterialTint(style: .translucent).opacity(GlassOpacityRuntime.defaultValue)
+                WindowMaterialTint(style: .translucent)
             }
             .frame(width: size.width, height: size.height)
             .environment(\.colorScheme, .dark)
@@ -13532,14 +13617,11 @@ enum OverlaySelfTest {
             let style = AppBackgroundStyle.translucent
             let window = AppBackground(style: style)
             let card = Color.clear.floatingCard(backgroundStyle: style)
-            let windowSamples = opacities.map { opacity in
+            let tint = WindowMaterialTint(style: style)
+            let windowAlphas = opacities.map { opacity in
                 GlassOpacityRuntime.shared.apply(opacity)
                 GlassOpacityRuntime.shared.applyPanel(0.25)
-                let host = opacityFixture(window, scheme: scheme)
-                return (
-                    alpha: layerAlpha(in: host, scheme: scheme),
-                    frost: findSubview(NSVisualEffectView.self, in: host)?.alphaValue
-                )
+                return layerAlpha(tint, scheme: scheme)
             }
             let cardAlphas = opacities.map { opacity in
                 GlassOpacityRuntime.shared.apply(0.75)
@@ -13555,9 +13637,15 @@ enum OverlaySelfTest {
             let foregroundAlpha = layerAlpha(foreground, scheme: scheme)
             check("appearance: \(scheme) \(style.title) foreground remains opaque at 0%",
                   foregroundAlpha == 255, "alpha=\(foregroundAlpha)")
-            let cardError = zip(opacities, cardAlphas)
-                .map { abs(Int(($0.0 * 255).rounded()) - $0.1) }.max() ?? 255
-            check("appearance: \(scheme) columns paint all 101 opacity values linearly", cardError <= 1)
+            let columnError = zip(opacities, cardAlphas).map { opacity, alpha in
+                let depth = min(1, (scheme == .dark ? 0.08 : 0.045) * (opacity / 0.08))
+                let coat = min(1, opacity / 0.15) * 0.06
+                let expected = depth + (1 - depth) * coat
+                return abs(Int((expected * 255).rounded()) - alpha)
+            }.max() ?? 255
+            check("appearance: \(scheme) columns use the historical black depth and capped coat",
+                  columnError <= 2 && cardAlphas[0] == 0,
+                  "error=\(columnError) alpha at 0/5/100%: \([0, 5, 100].map { cardAlphas[$0] })")
 
             func cardEdge(at windowOpacity: Double, panelOpacity: Double) -> Int {
                 GlassOpacityRuntime.shared.apply(windowOpacity)
@@ -13578,22 +13666,15 @@ enum OverlaySelfTest {
                   [clearEdge, faintWindowEdge, faintPanelEdge, defaultEdge, opaqueEdge].allSatisfy { $0 == 0 },
                   "clear=\(clearEdge) faintWindow=\(faintWindowEdge) faintPanel=\(faintPanelEdge) default=\(defaultEdge)")
 
-            let windowError = zip(opacities, windowSamples).map { opacity, sample in
-                let frost = Double(sample.frost ?? 0)
-                let expectedAlpha = opacity + (1 - opacity) * frost
-                return abs(Int((expectedAlpha * 255).rounded()) - sample.alpha)
+            let baseline = Double(windowAlphas[0]) / 255
+            let windowError = zip(opacities, windowAlphas).map { opacity, alpha in
+                let wash = opacity * (scheme == .dark ? 1 : 0.0213 / 0.08)
+                let expected = baseline + (1 - baseline) * wash
+                return abs(Int((expected * 255).rounded()) - alpha)
             }.max() ?? 255
-            let windowAlphas = windowSamples.map(\.alpha)
-            check("appearance: \(scheme) the paint follows the slider above a restrained frost",
-                  windowError <= 2 && windowAlphas.first == 0 && windowAlphas.last == 255
-                    && (162...170).contains(windowAlphas[50]) && (225...233).contains(windowAlphas[85])
-                    && zip(windowAlphas, windowAlphas.dropFirst()).allSatisfy { $0.0 <= $0.1 },
-                  "maxError=\(windowError), alpha at 0/25/50/85/100%: \([0, 25, 50, 85, 100].map { windowAlphas[$0] })")
-            check("appearance: \(scheme) translucent reaches a stable frost without a blur at either endpoint",
-                  windowSamples[0].frost == nil && windowSamples[100].frost == nil
-                    && (0.01...0.02).contains(windowSamples[1].frost ?? -1)
-                    && (0.28...0.32).contains(windowSamples[50].frost ?? -1)
-                    && (0.31...0.32).contains(windowSamples[85].frost ?? -1))
+            check("appearance: \(scheme) the slider adjusts only the historical wash",
+                  windowError <= 2 && windowAlphas[0] > 0 && windowAlphas[100] > windowAlphas[0],
+                  "error=\(windowError) alpha at 0/50/100%: \([0, 50, 100].map { windowAlphas[$0] })")
             AppearanceRuntime.backgroundStyle = style
             let slab = GroupSlab { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
             let slabAlphas = [0.0, 0.5, 1.0].map { opacity in
@@ -13601,14 +13682,15 @@ enum OverlaySelfTest {
                 return layerAlpha(slab, scheme: scheme)
             }
             check("appearance: \(scheme) \(style.title) nested backgrounds follow panel opacity",
-                  slabAlphas[0] == 0 && (24...27).contains(slabAlphas[1]) && (50...52).contains(slabAlphas[2]),
+                  (50...52).contains(slabAlphas[0]) && (90...93).contains(slabAlphas[1])
+                    && slabAlphas[1] == slabAlphas[2],
                   "alpha=\(slabAlphas)")
             GlassOpacityRuntime.shared.apply(0)
             GlassOpacityRuntime.shared.applyPanel(0.25)
             let standaloneCard = layerAlpha(card, scheme: scheme)
             GlassOpacityRuntime.shared.apply(0.5)
             GlassOpacityRuntime.shared.applyPanel(1)
-            let standaloneWindow = layerAlpha(window, scheme: scheme)
+            let standaloneWindow = layerAlpha(tint, scheme: scheme)
             check("appearance: \(scheme) \(style.title) the two rendered layers are independent",
                   standaloneCard == cardAlphas[25] && standaloneWindow == windowAlphas[50],
                   "card=\(standaloneCard) window=\(standaloneWindow)")
@@ -13714,41 +13796,39 @@ enum OverlaySelfTest {
             return
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(0.0, forKey: AppSettings.Key.glassOpacity)
+        defaults.set(0.8, forKey: AppSettings.Key.glassOpacity)
+        defaults.set(0.5, forKey: AppSettings.Key.panelOpacity)
+        defaults.set(true, forKey: AppSettings.Key.fullBackgroundOpacity)
         defaults.set("liquidGlass", forKey: AppSettings.Key.backgroundStyle)
         let settings = AppSettings(defaults: defaults)
         check("appearance: legacy liquidGlass settings migrate to translucent",
               settings.backgroundStyleValue == .translucent
                 && defaults.string(forKey: AppSettings.Key.backgroundStyle) == "translucent")
-        check("appearance: panel opacity starts at 30%", settings.panelOpacity == 0.30,
-              "panel=\(settings.panelOpacity)")
-        check("appearance: a legacy zero wash migrates to the frosted default",
-              settings.glassOpacity == GlassOpacityRuntime.defaultValue)
+        check("appearance: full-layer preferences restart on the historical 0% and 5% scale",
+              settings.glassOpacity == 0 && settings.panelOpacity == 0.05
+                && !defaults.bool(forKey: AppSettings.Key.fullBackgroundOpacity))
         let backup = tempHome.appendingPathComponent("appearance.plist")
         do {
-            settings.glassOpacity = 0
+            settings.glassOpacity = 0.22
+            settings.panelOpacity = 0.11
             try settings.writePreferences(to: backup)
-            check("appearance: a deliberately transparent window stays transparent after reopening",
-                  AppSettings(defaults: defaults).glassOpacity == 0)
+            let reopened = AppSettings(defaults: defaults)
+            check("appearance: adjusted wash values survive reopening",
+                  reopened.glassOpacity == 0.22 && reopened.panelOpacity == 0.11)
             let legacy = try PropertyListSerialization.data(
                 fromPropertyList: [
-                    AppSettings.Key.glassOpacity: 0.5,
+                    AppSettings.Key.glassOpacity: 0.08, AppSettings.Key.panelOpacity: 0.12,
                     AppSettings.Key.backgroundStyle: "liquidGlass"
                 ],
                 format: .xml, options: 0
             )
-            settings.glassOpacity = 1
-            try settings.readPreferences(from: backup)
-            check("appearance: modern backups preserve a deliberately transparent window",
-                  settings.glassOpacity == 0)
             try legacy.write(to: backup)
             settings.backgroundStyle = "solid"
             try settings.readPreferences(from: backup)
-            check("appearance: legacy backups restore translucent appearance",
-                  settings.backgroundStyleValue == .translucent
+            check("appearance: legacy backup retains both wash values and restores translucent appearance",
+                  settings.glassOpacity == 0.08 && settings.panelOpacity == 0.12
+                    && settings.backgroundStyleValue == .translucent
                     && settings.exportPreferences()[AppSettings.Key.backgroundStyle] as? String == "translucent")
-            check("appearance: older backups convert the tint opacity to background opacity",
-                  settings.glassOpacity == 0.93)
         } catch {
             check("appearance: verify opacity backup compatibility", false, "\(error)")
         }
@@ -13860,9 +13940,8 @@ enum OverlaySelfTest {
         )
         reread.resetAll()
         check(
-            "appearance: reset returns 板块不透明度 to 30%",
-            abs(reread.panelOpacity - 0.30) < 1e-6
-                && abs(reread.glassOpacity - GlassOpacityRuntime.defaultValue) < 1e-6,
+            "appearance: reset restores 0% window wash and 5% panel depth",
+            reread.glassOpacity == 0 && reread.panelOpacity == 0.05,
             "panel=\(reread.panelOpacity) glass=\(reread.glassOpacity)"
         )
 
@@ -13900,25 +13979,23 @@ enum OverlaySelfTest {
 
         func materialSample(_ style: AppBackgroundStyle, over ground: Color, scheme: ColorScheme = .light)
             -> (r: Int, g: Int, b: Int, a: Int)? {
-            let backdrop = NSHostingView(rootView: ZStack { ground; AppBackground(style: style) }
+            let backdrop = NSHostingView(rootView: ZStack { ground; WindowMaterialTint(style: style) }
                 .environment(\.colorScheme, scheme))
             backdrop.frame = CGRect(x: 0, y: 0, width: 160, height: 100)
             guard let image = renderImage(of: backdrop, appearance: scheme == .light ? .aqua : .darkAqua) else { return nil }
             return pixel(image, x: image.width / 2, y: image.height / 2)
         }
-        settings.glassOpacity = 0.85
+        settings.glassOpacity = GlassOpacityRuntime.defaultValue
+        settings.panelOpacity = GlassOpacityRuntime.panelDefaultValue
         let lightTint = materialSample(.translucent, over: .clear)
         let darkTint = materialSample(.translucent, over: .clear, scheme: .dark)
-        check("theme: light and dark share opacity and use their theme's base color",
-              lightTint?.a == darkTint?.a && (lightTint?.r ?? 0) > (darkTint?.r ?? 255) + 60,
+        check("theme: 0% preserves a dark legibility floor and a lighter aqua wash",
+              (5...80).contains(lightTint?.a ?? -1) && (120...180).contains(darkTint?.a ?? -1),
               "light=\(String(describing: lightTint)) dark=\(String(describing: darkTint))")
-        let transmission = (materialSample(.translucent, over: .white)?.r ?? 0)
-            - (materialSample(.translucent, over: .black)?.r ?? 255)
-        let solidTransmission = (materialSample(.solid, over: .white)?.r ?? 0)
-            - (materialSample(.solid, over: .black)?.r ?? 255)
-        check("theme: 85% translucent paint transmits at most 15% of the test backdrop",
-              (0...39).contains(transmission) && solidTransmission == 0,
-              "translucent=\(transmission) solid=\(solidTransmission)")
+        let solid = materialSample(.solid, over: .clear)
+        check("theme: solid aqua uses the original subdued system window color",
+              solid?.a == 255 && (225...250).contains(solid?.r ?? -1),
+              "solid=\(String(describing: solid))")
         let materialTiles = NSHostingView(rootView: HStack(spacing: 14) {
             ForEach(AppBackgroundStyle.allCases) { style in
                 VStack(spacing: 9) {
@@ -14008,8 +14085,11 @@ enum OverlaySelfTest {
         check("theme: following macOS clears the application and menu overrides",
               NSApp.appearance == nil && AppearanceRuntime.overrideAppearance == nil
                 && AppMenuBuilder.statusMenu(settings: settings, target: NSObject()).appearance == nil)
+        // This hidden NSWindow is never ordered in, so AppKit can leave its
+        // effectiveAppearance at Aqua. Check the inherited scheme on the
+        // rendered content while still requiring the window override to clear.
         check("theme: an already open main window repaints in the device appearance when returning to System",
-              window.appearance == nil && window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == system
+              window.appearance == nil && AppearanceRuntime.appearance.bestMatch(from: [.aqua, .darkAqua]) == system
                 && (system == .aqua ? ((inherited ?? 0) > 205 && (forced ?? 255) < 83)
                                     : ((inherited ?? 255) < 83 && (forced ?? 0) > 205)),
               "system=\(String(describing: system)) window=\(String(describing: window.appearance?.name)) "
@@ -14036,7 +14116,7 @@ enum OverlaySelfTest {
         window.appearance = NSAppearance(named: .aqua)
         let light = surface.backdropViewForTesting?.layer?.backgroundColor?.components?.first
         check("theme: the same attached material repaints when its effective appearance changes",
-              (dark ?? 1) < 0.35 && (light ?? 0) > 0.9,
+              (dark ?? 1) < 0.35 && (0.83...0.90).contains(light ?? 0),
               "dark=\(String(describing: dark)) light=\(String(describing: light))")
     }
 
@@ -14898,7 +14978,8 @@ enum OverlaySelfTest {
             return
         }
 
-        let shot = await CaptureOverlayController.regionWindowShot(5150, matching: size) { id in
+        let windowFrame = CGRect(origin: CGPoint(x: 100, y: 200), size: size)
+        let shot = await CaptureOverlayController.regionWindowShot(5150, matching: windowFrame) { id in
             guard id == 5150 else { throw CaptureError.windowNotFound }
             return CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
         }
@@ -14929,10 +15010,49 @@ enum OverlaySelfTest {
                 && ScreenCapture.windowContour(for: isolated) == .nativeWindow
                 && ScreenCapture.windowContour(for: desktop) == .windowFromDisplay)
 
-        let resized = await CaptureOverlayController.regionWindowShot(5150, matching: CGSize(width: 126, height: 96)) { _ in
+        let resizedFrame = windowFrame.insetBy(dx: 1, dy: 0)
+        let resized = await CaptureOverlayController.regionWindowShot(5150, matching: resizedFrame) { _ in
             CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
         }
         check("window contour: fall back to the crop when the captured window has resized", resized == nil)
+
+        // Simulate a coloured native title bar before the overlay takes focus,
+        // and a later capture of the same window with its inactive controls.
+        context.clear(frame)
+        context.addPath(outline)
+        context.clip()
+        context.setBlendMode(.normal)
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 158, width: 256, height: 34))
+        context.setFillColor(CGColor(gray: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 256, height: 158))
+        guard let activeImage = context.makeImage() else {
+            check("window title bar: build foreground fixture", false)
+            return
+        }
+        let active = CapturedScreenshot(image: activeImage, scale: 2, contour: .nativeWindow)
+        let frozen = FrozenWindow(id: 5150, frame: windowFrame, shot: active)
+        var liveCaptures: [CGWindowID] = []
+        let capture: (CGWindowID) async throws -> CapturedScreenshot = { id in
+            liveCaptures.append(id)
+            return CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
+        }
+        let picked = await CaptureOverlayController.regionWindowShot(
+            5150, matching: windowFrame, frozenWindow: frozen, capture: capture
+        )
+        check("window title bar: confirmed selection exports the foreground pixels and native corners",
+              liveCaptures.isEmpty && picked?.image === activeImage && picked?.contour == .nativeWindow
+                && pixel(picked?.image ?? isolated, x: 128, y: 12)?.g == 0
+                && pixel(picked?.image ?? isolated, x: 0, y: 0)?.a == 0)
+
+        let moved = await CaptureOverlayController.regionWindowShot(
+            5150, matching: windowFrame.offsetBy(dx: 4, dy: 0), frozenWindow: frozen, capture: capture
+        )
+        let other = await CaptureOverlayController.regionWindowShot(
+            5151, matching: windowFrame, frozenWindow: frozen, capture: capture
+        )
+        check("window title bar: moved and different windows use their own live pixels",
+              liveCaptures == [5150, 5151] && moved?.image === isolated && other?.image === isolated)
     }
 
     private static func runLongShadowExportTest() {
@@ -15240,12 +15360,12 @@ enum OverlaySelfTest {
             !settings.autoImportEnabled && settings.watchedFolderPath.isEmpty && settings.captureDirectoryPath == "~/Desktop"
         )
         check(
-            "wiring: the export / glass / annotation defaults match the preference file",
-            settings.backgroundStyleValue == .translucent
+            "defaults: solid background and system theme with the configured capture defaults",
+            settings.backgroundStyleValue == .solid && settings.appearanceTheme == .system
                 && settings.exportCornerRadius == 12
                 && settings.exportShadowSize == 28
-                && settings.glassOpacity == GlassOpacityRuntime.defaultValue
-                && settings.panelOpacity == GlassOpacityRuntime.panelDefaultValue
+                && settings.glassOpacity == 0
+                && settings.panelOpacity == 0.05
                 && settings.annotationFontSize == 20
                 && settings.annotationLineWidth == 0
                 && settings.annotationColorHex.isEmpty
@@ -15256,18 +15376,21 @@ enum OverlaySelfTest {
                 + "line=\(settings.annotationLineWidth) interval=\(settings.scrollCaptureInterval)"
         )
 
-        settings.backgroundStyle = "solid"
+        settings.backgroundStyle = "translucent"
+        settings.appearanceTheme = .dark
         settings.retentionDays = 7
         settings.ignorePasswordManagers = true
         settings.autoImportEnabled = true
         let reopened = AppSettings(defaults: defaults)
         check("defaults: saved choices survive reopening",
-              reopened.backgroundStyleValue == .solid && reopened.retentionDays == 7
+              reopened.backgroundStyleValue == .translucent && reopened.appearanceTheme == .dark
+                && reopened.retentionDays == 7
                 && reopened.effectiveIgnores.isSuperset(of: AppSettings.knownPasswordManagers)
                 && reopened.autoImportEnabled)
         reopened.resetAll()
         check("defaults: reset restores appearance, privacy, retention and folder import",
-              reopened.backgroundStyleValue == .translucent && reopened.glassOpacity == GlassOpacityRuntime.defaultValue
+              reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .system
+                && reopened.glassOpacity == GlassOpacityRuntime.defaultValue
                 && reopened.panelOpacity == GlassOpacityRuntime.panelDefaultValue
                 && reopened.retentionDays == 0 && !reopened.ignorePasswordManagers && !reopened.ignoreConcealed
                 && !reopened.autoImportEnabled && reopened.watchedFolderPath.isEmpty)
@@ -17619,12 +17742,12 @@ enum OverlaySelfTest {
             "selection=\(format(overlay.selectionRectForTesting)) expected=\(format(box))"
         )
 
-        // 2. The bar is the recording bar: 开始录制 and 取消, no drawing tools.
+        // 2. Start and cancel are the only terminal actions in the recording bar.
         overlay.revealToolbarForTesting()
         overlay.layoutSubtreeIfNeeded()
         let actionFrames = overlay.toolbarButtonFramesForTesting()
         check(
-            "record-ui: the bar offers exactly 开始录制 and 取消",
+            "record-ui: the terminal actions are 开始录制 and 取消",
             actionFrames.map(\.action) == [.record, .cancel],
             "actions=\(actionFrames.map(\.action.rawValue))"
         )
@@ -18021,6 +18144,131 @@ enum OverlaySelfTest {
         }
     }
 
+    private static func runRecordingToolbarActionsTests(into directory: URL) {
+        let suite = "UnseenRecordingToolbar-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { return }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let overlay = CaptureOverlayView(
+            frame: CGRect(origin: .zero, size: canvasSize), mode: .region,
+            showCrosshair: false, rendersOffscreen: true, recordingMode: true, settings: settings
+        )
+        overlay.applySelectionForTesting(CGRect(x: 200, y: 220, width: 640, height: 400))
+        overlay.revealToolbarForTesting()
+        overlay.layoutSubtreeIfNeeded()
+        let toolbar = findSubview(CaptureToolbarView.self, in: overlay)
+        let buttons = toolbar?.subviews.compactMap { $0 as? CaptureToolbarIconButton } ?? []
+        let system = buttons.first { !$0.isHidden && $0.label == "录制系统声音" }
+        let microphone = buttons.first { !$0.isHidden && $0.label == "录制麦克风" }
+        check("recording: the toolbar shows independent sound switches",
+              system?.accessibilityPerformPress() == true && settings.recordingSystemAudio && !settings.recordingMicrophone)
+        if #available(macOS 15.0, *) {
+            check("recording: either audio source can be enabled alone from the toolbar",
+                  microphone?.accessibilityPerformPress() == true && system?.accessibilityPerformPress() == true
+                    && settings.recordingMicrophone && !settings.recordingSystemAudio)
+        }
+        if let toolbar, let image = renderImage(of: toolbar) {
+            writePNG(image, to: directory.appendingPathComponent("recording-audio-toolbar.png"))
+        }
+
+        let screenshotToolbar = CaptureToolbarView(offscreen: true)
+        screenshotToolbar.frame = CGRect(origin: .zero, size: screenshotToolbar.preferredSize)
+        screenshotToolbar.layoutSubtreeIfNeeded()
+        check("recording: the audio switches stay out of the screenshot toolbar",
+              !screenshotToolbar.subviews.compactMap { $0 as? CaptureToolbarIconButton }.contains {
+                  !$0.isHidden && ($0.label == "录制系统声音" || $0.label == "录制麦克风")
+              })
+
+        let hud = RecordingIndicatorView(frame: CGRect(origin: .zero, size: RecordingIndicatorPlacement.panelSize))
+        var stop = 0
+        var cancelled = 0
+        hud.onStop = { stop += 1 }
+        hud.onCancel = { cancelled += 1 }
+        let discard = (hud.subviews.compactMap { $0 as? NSButton }).first { $0.toolTip == "取消录制并丢弃" }
+        discard?.performClick(nil)
+        hud.update(state: .paused, elapsedText: "00:07")
+        discard?.performClick(nil)
+        check("recording: discard has a separate in-bounds button on the live HUD",
+              discard.map { hud.bounds.contains($0.frame) } == true && stop == 0 && cancelled == 2)
+        if let image = renderImage(of: hud) {
+            writePNG(image, to: directory.appendingPathComponent("recording-paused-hud.png"))
+        }
+        hud.stopPulse()
+    }
+
+    private static func runRecordingAudioPreferencesTests(into directory: URL) {
+        let info = environment["UNSEEN_TEST_APP_INFO"].flatMap { path -> [String: Any]? in
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+            return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+        } ?? Bundle.main.infoDictionary
+        let microphoneUsage = info?["NSMicrophoneUsageDescription"] as? String
+        check("recording: the app declares why it requests microphone access",
+              microphoneUsage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+
+        let suite = "UnseenRecordingAudio-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("recording: create isolated audio preferences", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        check("recording: system audio and microphone are both off by default",
+              !settings.recordingConfiguration.capturesSystemAudio && !settings.recordingConfiguration.capturesMicrophone)
+        settings.recordingSystemAudio = true
+        let reopened = AppSettings(defaults: defaults)
+        check("recording: system audio persists independently of microphone",
+              reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+        let backup = directory.appendingPathComponent("recording-audio-settings.plist")
+        do {
+            try reopened.writePreferences(to: backup)
+            reopened.recordingMicrophone = true
+            reopened.resetAll()
+            check("recording: reset clears both audio choices",
+                  !reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+            try reopened.readPreferences(from: backup)
+            check("recording: an audio preferences backup restores only its selected source",
+                  reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+        } catch {
+            check("recording: round-trip audio preferences", false, error.localizedDescription)
+        }
+
+        for systemAudio in [false, true] {
+            for microphone in [false, true] {
+                let stream = ScreenRecorder.streamConfiguration(
+                    systemAudio: systemAudio, microphone: microphone, microphoneDeviceID: "fixture-mic"
+                )
+                let matchingMicrophone: Bool
+                if #available(macOS 15.0, *) {
+                    matchingMicrophone = stream.captureMicrophone == microphone
+                        && stream.microphoneCaptureDeviceID == (microphone ? "fixture-mic" : nil)
+                } else { matchingMicrophone = true }
+                check("recording: stream sound routing system=\(systemAudio) microphone=\(microphone)",
+                      stream.capturesAudio == systemAudio && matchingMicrophone
+                        && (!systemAudio || (stream.sampleRate == 48_000 && stream.channelCount == 2)))
+            }
+        }
+    }
+
+    private static func runRecordingAudioMixTests(fixtures: URL, into directory: URL) async {
+        for format in RecordingFormat.allCases {
+            let input = fixtures.appendingPathComponent("dual.\(format.fileExtension)")
+            let output = directory.appendingPathComponent("mixed.\(format.fileExtension)")
+            do {
+                if FileManager.default.fileExists(atPath: output.path) { try FileManager.default.removeItem(at: output) }
+                try FileManager.default.copyItem(at: input, to: output)
+                try await RecordingAudioMix.combineTracks(in: output, format: format)
+                let asset = AVURLAsset(url: output)
+                let video = try await asset.loadTracks(withMediaType: .video)
+                let audio = try await asset.loadTracks(withMediaType: .audio)
+                check("recording: \(format.rawValue) exports one playable mix alongside the video",
+                      video.count == 1 && audio.count == 1)
+            } catch {
+                check("recording: \(format.rawValue) exports one playable mix alongside the video",
+                      false, error.localizedDescription)
+            }
+        }
+    }
+
     private static func runRecordingStateMachineTests() {
         var machine = RecordingStateMachine()
         check("recording: initial state is idle", machine.state == .idle)
@@ -18141,7 +18389,7 @@ enum OverlaySelfTest {
         )
         check(
             "recording: the HUD is centred on the toolbar frame it replaces",
-            hudSlot == CGPoint(x: 455, y: 397),
+            hudSlot == CGPoint(x: toolbarSlot.midX - RecordingIndicatorPlacement.panelSize.width / 2, y: 397),
             "origin=\(NSStringFromPoint(hudSlot)) toolbar=\(format(toolbarSlot))"
         )
         check(
@@ -18165,7 +18413,7 @@ enum OverlaySelfTest {
             CaptureOverlayController.recordingHUDOrigin(
                 controlFrame: CGRect(x: 980, y: 400, width: 118, height: 34),
                 screenFrame: frame
-            ).x == 786,
+            ).x == frame.maxX - RecordingIndicatorPlacement.panelSize.width - 6,
             "origin=\(NSStringFromPoint(CaptureOverlayController.recordingHUDOrigin(controlFrame: CGRect(x: 980, y: 400, width: 118, height: 34), screenFrame: frame)))"
         )
         check(
@@ -18178,7 +18426,8 @@ enum OverlaySelfTest {
         )
         check(
             "recording: the standalone HUD (no overlay) keeps the legacy top-centre spot",
-            RecordingIndicatorPlacement.origin(screenFrame: frame) == CGPoint(x: 396, y: 716),
+            RecordingIndicatorPlacement.origin(screenFrame: frame)
+                == CGPoint(x: frame.midX - RecordingIndicatorPlacement.panelSize.width / 2, y: 716),
             "origin=\(NSStringFromPoint(RecordingIndicatorPlacement.origin(screenFrame: frame)))"
         )
 

@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.4.20</string>
+	<string>1.4.25</string>
 	<key>CFBundleVersion</key>
-	<string>60</string>
+	<string>65</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSApplicationCategoryType</key>
@@ -39,6 +39,10 @@
 	<string>把截图自动保存到「照片」App。只会添加图片，不会读取或修改你的其他照片。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>录屏时把摄像头画面作为画中画显示在屏幕角落。不录屏时只有你手动开启才会使用摄像头。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>开启「录制麦克风」后，Unseen 会把你的声音录入屏幕录像。</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>开启「录制系统声音」后，Unseen 会把电脑播放的声音录入屏幕录像。</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

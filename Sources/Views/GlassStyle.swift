@@ -65,9 +65,6 @@ private final class AppearanceState {
 
 enum LightAppearance {
     static let glass = NSColor(srgbRed: 0.955, green: 0.956, blue: 0.962, alpha: 1)
-    static let card = NSColor(srgbRed: 0.943, green: 0.948, blue: 0.957, alpha: 1)
-    static let solid = NSColor(srgbRed: 0.918, green: 0.923, blue: 0.933, alpha: 1)
-    static let blurWash = NSColor(srgbRed: 0.922, green: 0.922, blue: 0.924, alpha: 1)
     static let imageToolbarFloor: CGFloat = 0.81
 
     static func usesLight(_ appearance: NSAppearance) -> Bool {
@@ -103,11 +100,21 @@ extension View {
 final class GlassOpacityRuntime {
     static let shared = GlassOpacityRuntime()
     static let range: ClosedRange<Double> = 0...1
-    static let defaultValue: Double = 0.85
-    static let panelDefaultValue: Double = 0.30
+    static let defaultValue: Double = 0
+    static let panelDefaultValue: Double = 0.05
 
     private(set) var windowOpacity = defaultValue
     private(set) var panelOpacity = panelDefaultValue
+
+    var panelCoatScale: Double { min(1, panelOpacity / 0.15) }
+
+    func windowWash(in scheme: ColorScheme) -> Double {
+        windowOpacity * (scheme == .dark ? 1 : 0.0213 / 0.08)
+    }
+
+    func columnDepth(in scheme: ColorScheme) -> Double {
+        min(1, (scheme == .dark ? 0.08 : 0.045) * (panelOpacity / 0.08))
+    }
 
     func apply(_ value: Double) {
         let opacity = AppSettings.clampedGlassOpacity(value)
@@ -121,32 +128,40 @@ final class GlassOpacityRuntime {
 }
 
 enum GlassWash {
+    static let card: Double = 0.06
     static let slab: Double = 0.20
     static let inset: Double = 0.10
+    static let darkScrim: Double = 0.48
     static let plateFloor: Double = 0.59
 
     @MainActor
     static func fill(_ amount: Double) -> Color {
         Color(nsColor: .windowBackgroundColor)
-            .opacity(amount * GlassOpacityRuntime.shared.panelOpacity)
+            .opacity(amount * GlassOpacityRuntime.shared.panelCoatScale)
     }
 }
 
 struct PanelBackground: View {
+    @Environment(\.colorScheme) private var scheme
     let shape: RoundedRectangle
     let style: AppBackgroundStyle
-    var wash: Double = 1
+    var wash: Double?
     var stroke: Color = SelectionStyle.stroke
 
     var body: some View {
-        let opacity = style == .solid ? 1 : wash * GlassOpacityRuntime.shared.panelOpacity
-        shape.fill(Color(nsColor: GlassSurfaceFactory.adaptiveCardColor).opacity(opacity))
-            .overlay {
-                if style == .solid {
-                    shape.strokeBorder(stroke, lineWidth: 1)
-                }
+        ZStack {
+            if style == .solid {
+                shape.fill(Color(nsColor: GlassSurfaceFactory.adaptiveCardColor))
+                shape.strokeBorder(stroke, lineWidth: 1)
+            } else if let wash {
+                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.20))
+                shape.fill(GlassWash.fill(wash))
+            } else {
+                shape.fill(.black.opacity(GlassOpacityRuntime.shared.columnDepth(in: scheme)))
+                shape.fill(GlassWash.fill(GlassWash.card))
             }
-            .allowsHitTesting(false)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -441,7 +456,6 @@ enum GlassSurfaceFactory {
     /// `floatingCard` tint (window background + 5 % label) baked into a single
     /// opaque colour, so the card keeps its shape without any transparency.
     nonisolated static func opaqueCardColor(for appearance: NSAppearance) -> NSColor {
-        if LightAppearance.usesLight(appearance) { return LightAppearance.card }
         var resolved = NSColor.windowBackgroundColor
         appearance.performAsCurrentDrawingAppearance {
             let base = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)
@@ -591,26 +605,36 @@ extension GlassSurfaceFactory {
     }
 }
 
-/// The frosted desktop and the window paint are separate layers. The paint sits
-/// above the AppKit material so desktop sampling cannot weaken its opacity.
+/// The frosted material remains visible while the background wash is adjusted.
 struct AppBackground: View {
     let style: AppBackgroundStyle
 
     var body: some View {
-        let opacity = style == .solid ? 1 : GlassOpacityRuntime.shared.windowOpacity
         ZStack {
-            if opacity > 0 && opacity < 1 {
-                // A restrained frost softens the desktop without washing out
-                // the useful middle of the slider's range.
-                VisualEffectBackdrop(strength: 0.32 * (1 - pow(1 - opacity, 4)))
+            if style == .translucent {
+                WindowFrostBackdrop()
             }
-            WindowMaterialTint(style: style).opacity(opacity)
+            WindowMaterialTint(style: style)
         }
         .background {
             BackdropShadow(isEnabled: style == .solid)
         }
         .allowsHitTesting(false)
     }
+}
+
+private struct WindowFrostBackdrop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        if #available(macOS 26.0, *), AppearanceRuntime.useGlass {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.wantsLayer = true
+            return glass
+        }
+        return VisualEffectBackdrop.makeBackdrop()
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 /// Applies the shadow preference to the window containing this backdrop.
@@ -645,17 +669,30 @@ private struct BackdropShadow: NSViewRepresentable {
 }
 
 struct WindowMaterialTint: View {
-    static let solidColor = NSColor(name: nil) { appearance in
-        LightAppearance.usesLight(appearance) ? LightAppearance.solid : .windowBackgroundColor
-    }
-    private static let translucentColor = NSColor(name: nil) { appearance in
-        LightAppearance.usesLight(appearance) ? LightAppearance.blurWash : .windowBackgroundColor
-    }
+    static let solidColor = NSColor.windowBackgroundColor
 
     let style: AppBackgroundStyle
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Color(nsColor: style == .solid ? Self.solidColor : Self.translucentColor)
+        if style == .solid {
+            Color(nsColor: Self.solidColor)
+        } else {
+            let dark = scheme == .dark
+            let base = Color(nsColor: .windowBackgroundColor)
+            ZStack {
+                base.opacity(GlassOpacityRuntime.shared.windowWash(in: scheme))
+                if dark { base.opacity(GlassWash.darkScrim) }
+                LinearGradient(
+                    colors: [.white.opacity(dark ? 0.07 : 0.10), .clear, .black.opacity(dark ? 0.07 : 0.04)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [.white.opacity(dark ? 0.10 : 0.06), .clear],
+                    center: .init(x: 0.5, y: -0.15), startRadius: 10, endRadius: 640
+                )
+            }
+        }
     }
 }
 
@@ -681,7 +718,6 @@ struct WindowMaterialSample: View {
                     .blur(radius: size.height * 0.24)
                 }
                 WindowMaterialTint(style: style)
-                    .opacity(style == .solid ? 1 : 0.64)
             }
             .clipped()
         }

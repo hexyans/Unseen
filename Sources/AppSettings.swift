@@ -25,7 +25,7 @@ enum AppBackgroundStyle: String, CaseIterable, Identifiable, Sendable {
     case translucent
     case solid
 
-    static let defaultValue: AppBackgroundStyle = .translucent
+    static let defaultValue: AppBackgroundStyle = .solid
 
     var id: String { rawValue }
 
@@ -126,6 +126,7 @@ final class AppSettings {
         static let recordingFormat = "recordingFormat"
         static let recordingFrameRate = "recordingFrameRate"
         static let recordingBitrate = "recordingBitrate"
+        static let recordingSystemAudio = "recordingSystemAudio"
         static let recordingMicrophone = "recordingMicrophone"
         static let colorPickerFormat = "colorPickerFormat"
         static let cameraOverlayEnabled = "cameraOverlayEnabled"
@@ -136,6 +137,7 @@ final class AppSettings {
         static let keyDisplayDuration = "keyDisplayDuration"
         static let captureDirectoryPath = "captureDirectoryPath"
         static let captureFormat = "captureFormat"
+        static let captureSaveAlsoCopy = "captureSaveAlsoCopy"
         static let captureSound = "captureSound"
         static let captureCursor = "captureCursor"
         static let captureCornerRadiusEnabled = "captureCornerRadiusEnabled"
@@ -863,6 +865,9 @@ final class AppSettings {
     var recordingBitrate: Int {
         didSet { defaults.set(recordingBitrate, forKey: Key.recordingBitrate) }
     }
+    var recordingSystemAudio: Bool {
+        didSet { defaults.set(recordingSystemAudio, forKey: Key.recordingSystemAudio) }
+    }
     var recordingMicrophone: Bool {
         didSet { defaults.set(recordingMicrophone, forKey: Key.recordingMicrophone) }
     }
@@ -872,7 +877,8 @@ final class AppSettings {
             format: RecordingFormat(rawValue: recordingFormat) ?? .mp4,
             frameRate: recordingFrameRate,
             bitrate: recordingBitrate,
-            capturesMicrophone: recordingMicrophone
+            capturesMicrophone: recordingMicrophone,
+            capturesSystemAudio: recordingSystemAudio
         )
     }
 
@@ -933,6 +939,10 @@ final class AppSettings {
     var captureFormat: String {
         didSet { defaults.set(captureFormat, forKey: Key.captureFormat) }
     }
+    var captureSaveAlsoCopy: Bool {
+        didSet { defaults.set(captureSaveAlsoCopy, forKey: Key.captureSaveAlsoCopy) }
+    }
+
     var captureSound: Bool {
         didSet { defaults.set(captureSound, forKey: Key.captureSound) }
     }
@@ -1375,7 +1385,6 @@ final class AppSettings {
     /// 外观 → 主题 → 背景不透明度. The opacity of the entire window backdrop.
     var glassOpacity: Double {
         didSet {
-            defaults.set(true, forKey: Key.fullBackgroundOpacity)
             defaults.set(glassOpacity, forKey: Key.glassOpacity)
             GlassOpacityRuntime.shared.apply(glassOpacity)
         }
@@ -1398,14 +1407,6 @@ final class AppSettings {
         let value = defaults.object(forKey: Key.glassOpacity) as? Double
             ?? GlassOpacityRuntime.defaultValue
         return clampedGlassOpacity(value)
-    }
-
-    /// Previously 0 still showed the frosted window. Place the old tint range
-    /// near the frosted default when reading preferences from that renderer.
-    private static func opacityFromLegacyWash(_ value: Double) -> Double {
-        let baseline = GlassOpacityRuntime.defaultValue
-        let wash = value.isFinite ? clampedGlassOpacity(value) : 0
-        return ((baseline + (1 - baseline) * wash) * 100).rounded() / 100
     }
 
     /// The same clamp for 板块不透明度. `NaN` cannot come out of a slider, but a
@@ -1433,7 +1434,9 @@ final class AppSettings {
     }
 
     private static func storedBackgroundStyle(in defaults: UserDefaults) -> AppBackgroundStyle {
-        defaults.string(forKey: Key.backgroundStyle).flatMap(AppBackgroundStyle.init(rawValue:)) ?? .defaultValue
+        let style = defaults.string(forKey: Key.backgroundStyle)
+        if style == "liquidGlass" { return .translucent }
+        return style.flatMap(AppBackgroundStyle.init(rawValue:)) ?? .defaultValue
     }
 
     /// Push the current appearance into the runtime after launch.
@@ -1446,10 +1449,11 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if !defaults.bool(forKey: Key.fullBackgroundOpacity),
-           let legacyWash = defaults.object(forKey: Key.glassOpacity) as? Double {
-            defaults.set(Self.opacityFromLegacyWash(legacyWash), forKey: Key.glassOpacity)
-            defaults.set(true, forKey: Key.fullBackgroundOpacity)
+        if defaults.bool(forKey: Key.fullBackgroundOpacity) {
+            // Full-layer opacity settings use a different scale from the restored washes.
+            defaults.set(GlassOpacityRuntime.defaultValue, forKey: Key.glassOpacity)
+            defaults.set(GlassOpacityRuntime.panelDefaultValue, forKey: Key.panelOpacity)
+            defaults.removeObject(forKey: Key.fullBackgroundOpacity)
         }
         // Shipping preferences. Only keys that were never written fall back to
         // these, so a stored value — anything an existing user has ever
@@ -1536,6 +1540,7 @@ final class AppSettings {
             Key.recordingFormat: "mp4",
             Key.recordingFrameRate: 30,
             Key.recordingBitrate: 12_000_000,
+            Key.recordingSystemAudio: false,
             Key.recordingMicrophone: false,
             Key.colorPickerFormat: "hex",
             Key.cameraOverlayEnabled: false,
@@ -1546,6 +1551,7 @@ final class AppSettings {
             Key.keyDisplayDuration: 2.0,
             Key.captureDirectoryPath: "~/Desktop",
             Key.captureFormat: "png",
+            Key.captureSaveAlsoCopy: true,
             Key.captureSound: true,
             Key.captureCursor: false,
             Key.captureCornerRadiusEnabled: true,
@@ -1667,6 +1673,7 @@ final class AppSettings {
         recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
         recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)
         recordingBitrate = defaults.integer(forKey: Key.recordingBitrate)
+        recordingSystemAudio = defaults.bool(forKey: Key.recordingSystemAudio)
         recordingMicrophone = defaults.bool(forKey: Key.recordingMicrophone)
         colorPickerFormat = defaults.string(forKey: Key.colorPickerFormat) ?? "hex"
         cameraOverlayEnabled = defaults.bool(forKey: Key.cameraOverlayEnabled)
@@ -1677,6 +1684,7 @@ final class AppSettings {
         keyDisplayDuration = defaults.double(forKey: Key.keyDisplayDuration)
         captureDirectoryPath = defaults.string(forKey: Key.captureDirectoryPath) ?? "~/Desktop"
         captureFormat = defaults.string(forKey: Key.captureFormat) ?? "png"
+        captureSaveAlsoCopy = defaults.bool(forKey: Key.captureSaveAlsoCopy)
         captureSound = defaults.bool(forKey: Key.captureSound)
         captureCursor = defaults.bool(forKey: Key.captureCursor)
         captureCornerRadiusEnabled = defaults.bool(forKey: Key.captureCornerRadiusEnabled)
@@ -1756,7 +1764,7 @@ final class AppSettings {
 
     /// Every persisted preference, as a plist-friendly dictionary.
     func exportPreferences() -> [String: Any] {
-        var payload: [String: Any] = [Key.fullBackgroundOpacity: true, Key.glassOpacity: glassOpacity]
+        var payload: [String: Any] = [Key.glassOpacity: glassOpacity]
         for key in Self.exportedKeys {
             if let value = defaults.object(forKey: key) { payload[key] = value }
         }
@@ -1781,11 +1789,14 @@ final class AppSettings {
         ) as? [String: Any] else {
             throw CocoaError(.propertyListReadCorrupt)
         }
+        let usesFullLayerOpacity = payload[Key.fullBackgroundOpacity] as? Bool == true
         for (key, value) in payload where Self.exportedKeys.contains(key) {
-            if key == Key.glassOpacity, payload[Key.fullBackgroundOpacity] as? Bool != true,
-               let legacyWash = value as? Double {
-                defaults.set(Self.opacityFromLegacyWash(legacyWash), forKey: key)
-            } else {
+            switch key {
+            case Key.glassOpacity where usesFullLayerOpacity:
+                defaults.set(GlassOpacityRuntime.defaultValue, forKey: key)
+            case Key.panelOpacity where usesFullLayerOpacity:
+                defaults.set(GlassOpacityRuntime.panelDefaultValue, forKey: key)
+            default:
                 defaults.set(value, forKey: key)
             }
         }
@@ -1832,10 +1843,10 @@ final class AppSettings {
         Key.instantCaptureSound, Key.instantCaptureVisualCue, Key.instantCaptureAlsoSave,
         Key.autoImportEnabled, Key.autoImportKeepOriginal, Key.autoImportRespectSubfolders,
         Key.autoImportOnlyImages, Key.autoImportOpenPanel,
-        Key.recordingFormat, Key.recordingFrameRate, Key.recordingBitrate, Key.recordingMicrophone,
+        Key.recordingFormat, Key.recordingFrameRate, Key.recordingBitrate, Key.recordingSystemAudio, Key.recordingMicrophone,
         Key.colorPickerFormat, Key.keyDisplayEnabled, Key.keyDisplayPosition, Key.keyDisplayDuration,
         Key.cameraOverlayEnabled, Key.cameraOverlayPosition, Key.cameraOverlaySize,
-        Key.captureDirectoryPath, Key.captureFormat,
+        Key.captureDirectoryPath, Key.captureFormat, Key.captureSaveAlsoCopy,
         Key.captureSound, Key.captureCursor,
         Key.captureCornerRadiusEnabled, Key.captureCornerRadius,
         Key.captureShadowEnabled, Key.captureShadowSize,
@@ -1939,6 +1950,7 @@ final class AppSettings {
         recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
         recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)
         recordingBitrate = defaults.integer(forKey: Key.recordingBitrate)
+        recordingSystemAudio = defaults.bool(forKey: Key.recordingSystemAudio)
         recordingMicrophone = defaults.bool(forKey: Key.recordingMicrophone)
         colorPickerFormat = defaults.string(forKey: Key.colorPickerFormat) ?? "hex"
         cameraOverlayEnabled = defaults.bool(forKey: Key.cameraOverlayEnabled)
@@ -1949,6 +1961,7 @@ final class AppSettings {
         keyDisplayDuration = defaults.double(forKey: Key.keyDisplayDuration)
         captureDirectoryPath = defaults.string(forKey: Key.captureDirectoryPath) ?? "~/Desktop"
         captureFormat = defaults.string(forKey: Key.captureFormat) ?? "png"
+        captureSaveAlsoCopy = defaults.bool(forKey: Key.captureSaveAlsoCopy)
         captureSound = defaults.bool(forKey: Key.captureSound)
         captureCursor = defaults.bool(forKey: Key.captureCursor)
         captureCornerRadiusEnabled = defaults.bool(forKey: Key.captureCornerRadiusEnabled)

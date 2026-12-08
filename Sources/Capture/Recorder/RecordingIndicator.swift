@@ -3,7 +3,7 @@ import AppKit
 /// Where the recording HUD sits. Extracted so the self test can assert the
 /// bottom/top placement arithmetic without a window server.
 enum RecordingIndicatorPlacement {
-    static let panelSize = CGSize(width: 208, height: 40)
+    static let panelSize = CGSize(width: 244, height: 40)
     /// Distance from the top of the screen, below the menu bar.
     static let topInset: CGFloat = 44
 
@@ -18,7 +18,7 @@ enum RecordingIndicatorPlacement {
     }
 }
 
-/// Floating recording control: red dot, MM:SS, pause/resume and stop.
+/// Floating recording control: red dot, MM:SS, pause/resume, stop and discard.
 ///
 /// An ordinary non-activating panel, like the delay/scroll HUDs. It is ordered
 /// on screen *before* the stream starts so the recorder's
@@ -32,6 +32,7 @@ final class RecordingIndicatorController {
 
     var onPauseToggle: (() -> Void)?
     var onStop: (() -> Void)?
+    var onCancel: (() -> Void)?
 
     /// - Parameter origin: bottom-left AppKit point for the panel. The overlay
     ///   passes the frame of the capture toolbar it replaces, so the HUD lands
@@ -69,6 +70,7 @@ final class RecordingIndicatorController {
         view.update(state: state, elapsedText: elapsedText)
         view.onPauseToggle = { [weak self] in self?.onPauseToggle?() }
         view.onStop = { [weak self] in self?.onStop?() }
+        view.onCancel = { [weak self] in self?.onCancel?() }
         panel.contentView = view
 
         panel.setFrameOrigin(
@@ -117,16 +119,18 @@ private final class IndicatorPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Capsule with a pulsing dot, the elapsed time and two borderless buttons.
+/// Capsule with a pulsing dot, elapsed time and recording controls.
 @MainActor
 final class RecordingIndicatorView: NSView {
     var onPauseToggle: (() -> Void)?
     var onStop: (() -> Void)?
+    var onCancel: (() -> Void)?
 
     private let dot = RecordingDotView(frame: NSRect(x: 14, y: 15, width: 10, height: 10))
     private let timeLabel = NSTextField(labelWithString: "00:00")
     private let pauseButton = NSButton()
     private let stopButton = NSButton()
+    private let cancelButton = NSButton()
 
     private(set) var state: RecordingState = .idle
     /// Text currently drawn; exposed for the self test.
@@ -155,12 +159,23 @@ final class RecordingIndicatorView: NSView {
         stopButton.bezelStyle = .regularSquare
         stopButton.contentTintColor = NSColor.white.withAlphaComponent(0.9)
         stopButton.imagePosition = .imageOnly
-        stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "停止录制")
+        stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "停止并保存")
         stopButton.target = self
         stopButton.action = #selector(stopTapped)
-        stopButton.toolTip = "停止录制"
+        stopButton.toolTip = "停止并保存"
         stopButton.frame = NSRect(x: 166, y: 6, width: 32, height: 28)
         addSubview(stopButton)
+
+        cancelButton.isBordered = false
+        cancelButton.bezelStyle = .regularSquare
+        cancelButton.contentTintColor = NSColor.white.withAlphaComponent(0.9)
+        cancelButton.imagePosition = .imageOnly
+        cancelButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "取消录制并丢弃")
+        cancelButton.target = self
+        cancelButton.action = #selector(cancelTapped)
+        cancelButton.toolTip = "取消录制并丢弃"
+        cancelButton.frame = NSRect(x: 202, y: 6, width: 32, height: 28)
+        addSubview(cancelButton)
 
         addSubview(dot)
         update(state: .recording, elapsedText: "00:00")
@@ -192,6 +207,7 @@ final class RecordingIndicatorView: NSView {
 
     @objc private func pauseTapped() { onPauseToggle?() }
     @objc private func stopTapped() { onStop?() }
+    @objc private func cancelTapped() { onCancel?() }
 
     override func draw(_ dirtyRect: NSRect) {
         NSGraphicsContext.current?.shouldAntialias = true

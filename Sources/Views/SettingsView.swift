@@ -446,7 +446,7 @@ struct SettingsView: View {
     private var screenshotOutputGroup: some View {
         group(
             "保存 & 动作",
-            footer: "截图默认先进入剪贴板历史；「保存」和即时截图的「同时保存一份」都会写入下面的文件夹。圆角 / 阴影只加在导出图上，覆盖层预览和选区边框保持不变。"
+            footer: "回车或点击「保存」会写入截图文件夹。开启同时拷贝后，保存成功的图片也会进入剪贴板历史。"
         ) {
             GroupRow(symbol: "doc.badge.gearshape", color: .blue, title: "保存格式") {
                 NeutralSegmentedControl(
@@ -454,6 +454,17 @@ struct SettingsView: View {
                     selection: binding(\.captureFormat),
                     title: { $0 == "png" ? "PNG" : "JPEG" }
                 )
+            }
+
+            GroupDivider()
+
+            GroupRow(
+                symbol: "doc.on.clipboard",
+                color: .gray,
+                title: "保存时同时拷贝",
+                subtitle: "保存截图后，立即可粘贴这张图片"
+            ) {
+                toggle(binding(\.captureSaveAlsoCopy))
             }
 
             GroupDivider()
@@ -1189,7 +1200,7 @@ struct SettingsView: View {
     // MARK: - 录屏
 
     private var recordingTab: some View {
-        page("H.264 录屏的格式、帧率、码率、麦克风与保存位置。") {
+        page("调整录屏格式、画质、声音来源和保存位置。") {
             if isSelected(PageGroupID.recordingEncode) { recordingEncodeGroup }
             if isSelected(PageGroupID.recordingOutput) { recordingOutputGroup }
         }
@@ -1245,10 +1256,21 @@ struct SettingsView: View {
             GroupDivider()
 
             GroupRow(
+                symbol: "speaker.wave.2.fill",
+                color: .blue,
+                title: "录制系统声音",
+                subtitle: "录入电脑播放的音乐、视频和应用声音，可单独开启"
+            ) {
+                toggle(binding(\.recordingSystemAudio))
+            }
+
+            GroupDivider()
+
+            GroupRow(
                 symbol: "mic.fill",
                 color: .purple,
                 title: "录制麦克风",
-                subtitle: "macOS 15+；未授权时自动只录画面"
+                subtitle: "录入讲话和环境声，需 macOS 15 或更新版本及麦克风授权"
             ) {
                 toggle(binding(\.recordingMicrophone))
             }
@@ -2330,7 +2352,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 opacitySlider(
                     label: Self.appearanceOpacityLabels[0],
-                    detail: "窗口底色与磨砂背景",
+                    detail: "磨砂背景上的底色",
                     value: binding(\.glassOpacity),
                     isEnabled: !isSolidBackground
                 )
@@ -2382,7 +2404,7 @@ struct SettingsView: View {
                 .frame(height: 16)
         }
         .opacity(isEnabled ? 1 : 0.45)
-        .help("\(label)：0% 最透，100% 最实")
+        .help("\(label)：0% 底色最淡，100% 底色最浓")
     }
 
     /// The two slider names, in draw order. Data, not literals inside the body,
@@ -2392,7 +2414,7 @@ struct SettingsView: View {
 
     /// The 主题 card's footer: one sentence per slider, plus the 实色 caveat.
     static let appearanceOpacityFooter =
-        "背景不透明度控制窗口，板块不透明度控制卡片。0% 全透明，100% 完全不透明。实色固定不透明。"
+        "背景不透明度调整磨砂上的底色，板块不透明度调整卡片与列表。实色下两个滑条停用。"
 
     /// The line shown under the sliders while 风格 is 实色.
     static let appearanceSolidOpacityNote =

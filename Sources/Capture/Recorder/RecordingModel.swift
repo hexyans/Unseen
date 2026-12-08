@@ -62,6 +62,7 @@ struct RecordingConfiguration: Equatable, Sendable {
     var frameRate: Int = 30
     var bitrate: Int = 12_000_000
     var capturesMicrophone: Bool = false
+    var capturesSystemAudio: Bool = false
 
     static let frameRateOptions = [24, 30, 60]
     /// 4 / 8 / 12 / 20 Mbps. The default is 12 Mbps, enough for a Retina
@@ -216,6 +217,8 @@ struct RecordingResult: Equatable, Sendable {
     let framesWritten: Int
     let framesDropped: Int
     let microphone: Bool
+    let systemAudio: Bool
+    let audioWarning: String?
 }
 
 /// Errors with user-facing text, in the same style as `CaptureError`.

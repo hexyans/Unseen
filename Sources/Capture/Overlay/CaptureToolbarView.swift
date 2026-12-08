@@ -129,6 +129,9 @@ final class CaptureToolbarView: NSView {
     private let undo = CaptureToolbarHistoryButton(isRedo: false)
     private var helpPopover: NSPopover?
     private let help = CaptureToolbarIconButton(symbol: "questionmark", label: "长截图操作说明")
+    private let recordingSystemAudio = RecordingAudioButton(symbol: "speaker.wave.2", offSymbol: "speaker.slash", label: "录制系统声音")
+    private let recordingMicrophone = RecordingAudioButton(symbol: "mic", offSymbol: "mic.slash", label: "录制麦克风")
+    private weak var recordingSettings: AppSettings?
 
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
@@ -233,6 +236,29 @@ final class CaptureToolbarView: NSView {
         }
     }
 
+    func setRecordingAudioSettings(_ settings: AppSettings?) {
+        recordingSettings = settings
+        for button in [recordingSystemAudio, recordingMicrophone] { addSubview(button) }
+        recordingSystemAudio.onTap = { [weak self] in
+            self?.recordingSettings?.recordingSystemAudio.toggle()
+            self?.refreshRecordingAudio()
+        }
+        recordingMicrophone.onTap = { [weak self] in
+            self?.recordingSettings?.recordingMicrophone.toggle()
+            self?.refreshRecordingAudio()
+        }
+        if #unavailable(macOS 15.0) {
+            recordingMicrophone.isEnabled = false
+            recordingMicrophone.toolTip = "录制麦克风需要 macOS 15 或更新版本"
+        }
+        refreshRecordingAudio()
+    }
+
+    private func refreshRecordingAudio() {
+        recordingSystemAudio.isSelected = recordingSettings?.recordingSystemAudio == true
+        recordingMicrophone.isSelected = recordingMicrophone.isEnabled && recordingSettings?.recordingMicrophone == true
+    }
+
     func setHistoryState(canUndo: Bool, canRedo: Bool) {
         self.canUndo = canUndo
         self.canRedo = canRedo
@@ -246,7 +272,9 @@ final class CaptureToolbarView: NSView {
     func clearPointerHover() { for case let button as CaptureToolbarIconButton in subviews { button.isHovering = false } }
 
     private var strip: [CaptureToolbarIconButton] {
-        if isRecordingMode { return [.record, .cancel].compactMap { actionButtons[$0] } }
+        if isRecordingMode {
+            return [recordingSystemAudio, recordingMicrophone] + [.record, .cancel].compactMap { actionButtons[$0] }
+        }
         if isScrollingCapture { return [.cancel, .ocr, .save, .copyClosing].compactMap { actionButtons[$0] } }
         let actions: [CaptureToolbarAction] = [.ocr, .cancel] + (canStartScroll ? [.scroll] : []) + [.save, .copyClosing]
         return AnnotationToolbarLayout.visibleTools.compactMap { toolButtons[$0] }
@@ -303,6 +331,7 @@ final class CaptureToolbarView: NSView {
 
     override func layout() {
         super.layout()
+        if isRecordingMode { refreshRecordingAudio() }
         let geometry = toolbarLayout(forWidth: bounds.width)
         let plateFrame = geometry.plate
         plate.frame = plateFrame
@@ -330,7 +359,8 @@ final class CaptureToolbarView: NSView {
         plate.rim.dividers = items.indices.dropFirst().compactMap { index in
             let button = items[index]
             guard !isScrollingCapture, items[index - 1].frame.midY == button.frame.midY,
-                  button === actionButtons[.pin] || button === actionButtons[.ocr] else { return nil }
+                  button === actionButtons[.pin] || button === actionButtons[.ocr]
+                    || (isRecordingMode && button === actionButtons[.record]) else { return nil }
             let x = (items[index - 1].frame.maxX + button.frame.minX) / 2
             return plate.convert(CGRect(x: x - 0.5, y: button.frame.midY - 7, width: 1, height: 14), from: self)
         }
@@ -614,6 +644,7 @@ class CaptureToolbarIconButton: NSControl {
         didSet { setAccessibilityValue(isSelected ? 1 : 0); needsDisplay = true }
     }
     var showsToolSelection: Bool { false }
+    var glyphSymbol: String { symbol }
     var isHovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
     override var isEnabled: Bool {
@@ -696,9 +727,25 @@ class CaptureToolbarIconButton: NSControl {
         }
 
         let alpha: CGFloat = isEnabled ? (highlighted ? 1 : 0.85) : 0.32
-        CaptureToolbarGlyph(symbol: symbol, emphasized: showsToolSelection)
+        CaptureToolbarGlyph(symbol: glyphSymbol, emphasized: showsToolSelection)
             .draw(at: CGPoint(x: bounds.midX, y: bounds.midY), color: labelColor, opacity: alpha)
     }
+}
+
+@MainActor
+private final class RecordingAudioButton: CaptureToolbarIconButton {
+    private let offSymbol: String
+    override var glyphSymbol: String { isSelected ? symbol : offSymbol }
+    override var showsToolSelection: Bool { isSelected }
+
+    init(symbol: String, offSymbol: String, label: String) {
+        self.offSymbol = offSymbol
+        super.init(symbol: symbol, label: label)
+        setAccessibilityRole(.checkBox)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
 @MainActor

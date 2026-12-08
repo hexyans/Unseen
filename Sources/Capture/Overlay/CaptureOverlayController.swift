@@ -65,6 +65,7 @@ final class CaptureOverlayController {
     private var initialDisplayTask: Task<Void, Never>?
     private var deliveringRegionOn: NSScreen?
     private var deliveringWindowID: CGWindowID?
+    private var frozenWindow: FrozenWindow?
     private var recoveredRegion: (rect: CGRect, shot: CapturedScreenshot)?
     /// Only the wheel switch and its hint need independent hit testing.
     private var scrollWheelPanel: ScrollWheelPanelController?
@@ -112,13 +113,15 @@ final class CaptureOverlayController {
     var onRecordingPauseToggle: (() -> Void)?
     /// The HUD's stop button.
     var onRecordingStop: (() -> Void)?
+    /// Discard the current recording.
+    var onRecordingCancel: (() -> Void)?
     /// "Copy and keep". `CapturedScreenshot?` is `nil` only when neither the
     /// startup snapshot nor a temporary live capture produced pixels.
     var onCopyKeeping: ((CGRect, [Annotation], CapturedScreenshot?) -> Void)?
-    /// Multi-window mode: the full selection, with global frames.
-    var onWindowsConfirmed: (([(CGWindowID, CGRect)]) -> Void)?
-    /// Window pick confirmed: the window id and its global frame.
-    var onWindowPicked: ((CGWindowID, CGRect) -> Void)?
+    /// Multi-window mode: the full selection, with global frames and optional foreground pixels.
+    var onWindowsConfirmed: (([(CGWindowID, CGRect)], FrozenWindow?) -> Void)?
+    /// Window pick confirmed: the window id, global frame and optional frozen pixels.
+    var onWindowPicked: ((CGWindowID, CGRect, CapturedScreenshot?) -> Void)?
     /// Scroll entry: a new box is ready, in global points. The overlay stays
     /// open — the coordinator starts the session and drives the viewfinder.
     var onScrollSessionStarted: ((CGRect, NSScreen, CaptureOverlayView) -> Void)?
@@ -204,10 +207,14 @@ final class CaptureOverlayController {
         OverlayActivation.begin()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let snapshots = await ScreenCapture.captureDisplays(screens, includeCursor: self.includeCursor)
+            let snapshot = await ScreenCapture.captureOverlaySnapshot(
+                screens, includeCursor: self.includeCursor,
+                preservesForegroundWindow: self.windowPickEnabled || self.mode == .multiWindow
+            )
             self.isPreparing = false
             guard !self.didFinish, self.entries.isEmpty else { return }
-            self.buildPanels(screens: screens, snapshots: snapshots)
+            self.frozenWindow = snapshot.window
+            self.buildPanels(screens: screens, snapshots: snapshot.displays)
         }
     }
 
@@ -671,6 +678,7 @@ final class CaptureOverlayController {
         initialDisplayTask?.cancel()
         deliveringRegionOn = nil
         deliveringWindowID = nil
+        frozenWindow = nil
         recoveredRegion = nil
         // A direct close (cancel, a failed start) must never leave the
         // recording HUD or the pointer poller behind.
@@ -741,7 +749,9 @@ final class CaptureOverlayController {
         let panelIDs = Set(entries.map { CGWindowID($0.panel.windowNumber) })
         Task { @MainActor [weak self] in
             guard let self else { return }
-            var shot = await Self.regionWindowShot(windowID, matching: global.size, capture: captureRegionWindow) ?? cached
+            var shot = await Self.regionWindowShot(
+                windowID, matching: global, frozenWindow: frozenWindow, capture: captureRegionWindow
+            ) ?? cached
             if shot == nil {
                 shot = try? await ScreenCapture.captureArea(
                     global, on: screen, includeCursor: includeCursor, excludingWindowIDs: panelIDs
@@ -800,7 +810,9 @@ final class CaptureOverlayController {
     /// the user retries the same selection after dismissing the save panel.
     func pixelsForRegionDelivery(_ rect: CGRect, snapshot: CapturedScreenshot?) async throws -> CapturedScreenshot {
         guard let screen = deliveringRegionOn else { throw CaptureError.noDisplay }
-        let windowShot = await Self.regionWindowShot(deliveringWindowID, matching: rect.size, capture: captureRegionWindow)
+        let windowShot = await Self.regionWindowShot(
+            deliveringWindowID, matching: rect, frozenWindow: frozenWindow, capture: captureRegionWindow
+        )
         guard !didFinish else { throw CancellationError() }
         if let windowShot { return windowShot }
         if let snapshot { return Self.displayCrop(snapshot, windowID: deliveringWindowID) }
@@ -842,14 +854,15 @@ final class CaptureOverlayController {
     }
 
     static func regionWindowShot(
-        _ id: CGWindowID?, matching size: CGSize,
+        _ id: CGWindowID?, matching frame: CGRect, frozenWindow: FrozenWindow? = nil,
         capture: (CGWindowID) async throws -> CapturedScreenshot
     ) async -> CapturedScreenshot? {
+        if let shot = frozenWindow?.image(for: id, in: frame) { return shot }
         guard let id, let shot = try? await capture(id) else { return nil }
         let pixel = 1 / shot.scale
         // The window may have resized since the selection was made.
-        guard abs(shot.pointSize.width - size.width) <= pixel,
-              abs(shot.pointSize.height - size.height) <= pixel
+        guard abs(shot.pointSize.width - frame.width) <= pixel,
+              abs(shot.pointSize.height - frame.height) <= pixel
         else { return nil }
         return shot
     }
@@ -879,6 +892,7 @@ final class CaptureOverlayController {
         let indicator = RecordingIndicatorController()
         indicator.onPauseToggle = { [weak self] in self?.onRecordingPauseToggle?() }
         indicator.onStop = { [weak self] in self?.onRecordingStop?() }
+        indicator.onCancel = { [weak self] in self?.onRecordingCancel?() }
         indicator.show(state: .recording, elapsedText: "00:00", origin: hudOrigin)
         recordingIndicator = indicator
         // The stream's own-window exclusion is a snapshot taken a moment from
@@ -894,7 +908,7 @@ final class CaptureOverlayController {
         )
     }
 
-    /// Centre the HUD (208 × 40) on the toolbar frame it replaces, clamped to
+    /// Centre the HUD on the toolbar frame it replaces, clamped to
     /// the display. Pure, so the self test can prove the placement.
     static func recordingHUDOrigin(
         controlFrame: CGRect,
@@ -967,9 +981,10 @@ final class CaptureOverlayController {
         guard !didFinish else { return }
         didFinish = true
         let global = Self.globalRect(localRect, on: screen)
+        let shot = frozenWindow?.image(for: windowID, in: global)
         close()
         if let onWindowPicked {
-            onWindowPicked(windowID, global)
+            onWindowPicked(windowID, global, shot)
         } else {
             onCancelled?()
         }
@@ -983,9 +998,10 @@ final class CaptureOverlayController {
         didFinish = true
         // Click order is the z-order: the last window the user added is drawn
         // last, so it wins where two windows overlap.
+        let snapshot = frozenWindow
         close()
         if let onWindowsConfirmed {
-            onWindowsConfirmed(selection)
+            onWindowsConfirmed(selection, snapshot)
         } else {
             onCancelled?()
         }

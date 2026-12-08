@@ -37,10 +37,9 @@ import AppKit
 ///
 /// `restoreIfNeeded()` activates the recorded application again once the shot
 /// has been captured and delivered, so the keyboard goes back where the user
-/// left it instead of staying with an app that shows no window. Callers invoke
-/// it only after the pixels exist: sampling a region or window while this app
-/// is active is what gives those windows their inactive title bar, and
-/// switching apps first would change the file the user gets.
+/// left it instead of staying with an app that shows no window. The foreground
+/// window is sampled before the overlay activates, while the session itself
+/// retains focus until delivery so that save panels and retries can work.
 ///
 /// Nothing here changes a window's frame, level or key state; only the order
 /// of the recorded windows, and only while a capture is presenting.
