@@ -932,6 +932,10 @@ final class CaptureOverlayController {
         recordingIndicator?.update(state: state, elapsedText: elapsedText)
     }
 
+    func updateRecordingAudio(_ levels: RecordingAudioLevels) {
+        recordingIndicator?.updateAudio(levels)
+    }
+
     /// Tear the recording UI down: hide the HUD, return the panels to their
     /// normal click-through/visible state and close the overlay. Idempotent —
     /// stop, failure and cancel all funnel here.

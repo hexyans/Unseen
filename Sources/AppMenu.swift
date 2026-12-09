@@ -192,6 +192,9 @@ enum AppMenuBuilder {
             }
             let item = addStatusEntry(entry, to: menu, target: target, settings: settings)
             applyShortcut(entry, to: item, settings: settings)
+            if entry == .recording, let delegate = target as? AppDelegate {
+                add(to: menu, "恢复上次录屏…", #selector(AppDelegate.recoverRecordingFromMenu), "", target: delegate)
+            }
         }
 
         return menu
@@ -483,6 +486,7 @@ enum AppMenuBuilder {
         // One entry: the key opens the region overlay; selecting the whole
         // screen there is the full-screen recording.
         add(to: menu, "开始 / 停止录屏", #selector(AppDelegate.toggleRecordingFromMenu), "", target: delegate)
+        add(to: menu, "恢复上次录屏…", #selector(AppDelegate.recoverRecordingFromMenu), "", target: delegate)
         add(to: menu, "取色", #selector(AppDelegate.colorPickerFromMenu), "", target: delegate)
         menu.addItem(.separator())
         add(to: menu, "带壳截图", #selector(AppDelegate.beautifyFromMenu), "", target: delegate)

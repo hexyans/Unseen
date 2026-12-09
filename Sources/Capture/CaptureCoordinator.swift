@@ -111,6 +111,7 @@ final class CaptureCoordinator {
     private var recordingOverlay: CaptureOverlayController?
     private var recordingStartTask: Task<Void, Never>?
     private var recordingTicker: Task<Void, Never>?
+    private var recordingIsFinishing = false
     /// Mirrors the recorder's state for the status bar, menu and capture page.
     private(set) var recordingState: RecordingState = .idle
     private(set) var recordingElapsedText = "00:00"
@@ -133,7 +134,7 @@ final class CaptureCoordinator {
     /// True while ScreenCaptureKit is working, so a second hotkey press cannot
     /// stack two captures.
     private var captureInProgress = false
-    var isBusy: Bool { captureInProgress || ocrTask != nil }
+    var isBusy: Bool { captureInProgress || recordingIsFinishing || ocrTask != nil }
     /// Short human-readable result for the capture page / debug log.
     private(set) var lastMessage: String?
     private(set) var lastErrorMessage: String?
@@ -1144,6 +1145,7 @@ final class CaptureCoordinator {
             defer {
                 self.recordingStartTask = nil
                 self.captureInProgress = false
+                if self.recorder?.streamError != nil { self.stopRecording() }
             }
             // Let the window server actually order the HUD in: the stream's
             // own-window exclusion is a snapshot, and a panel that has not
@@ -1161,6 +1163,7 @@ final class CaptureCoordinator {
                 recorder.onStateChange = { [weak self] state in
                     self?.applyRecordingState(state)
                 }
+                recorder.onStreamInterrupted = { [weak self] in self?.stopRecording() }
                 self.lastErrorMessage = nil
                 self.recordingState = .recording
                 self.recordingElapsedText = "00:00"
@@ -1214,16 +1217,17 @@ final class CaptureCoordinator {
     /// Stop the running session and save the file. Safe to call twice: the
     /// second call is a logged no-op.
     func stopRecording() {
-        guard let recorder, recorder.isActive, !captureInProgress else {
+        guard let recorder, recorder.isActive, !recordingIsFinishing, recordingStartTask == nil else {
             DebugLog.log("recording: stop ignored, not recording")
             return
         }
         recordingTicker?.cancel()
         recordingTicker = nil
-        captureInProgress = true
+        recordingIsFinishing = true
+        let interruption = recorder.streamError
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.captureInProgress = false }
+            defer { self.recordingIsFinishing = false }
             do {
                 let result = try await recorder.stop()
                 self.recorder = nil
@@ -1237,7 +1241,12 @@ final class CaptureCoordinator {
                     + "\(ScreenRecorder.elapsedText(result.elapsed))，"
                     + "\(Int(result.pixelSize.width))×\(Int(result.pixelSize.height))）"
                     + (result.audioWarning.map { "。\($0)" } ?? "")
-                self.playCaptureSoundIfEnabled()
+                if let interruption {
+                    self.lastMessage = "录屏已中断，" + (self.lastMessage ?? "")
+                    self.showInterruptedRecording(interruption, result: result)
+                } else {
+                    self.playCaptureSoundIfEnabled()
+                }
                 self.onRecordingChanged?(.finished, self.recordingElapsedText)
                 DebugLog.log(
                     "recording: saved \(result.url.path) elapsed="
@@ -1251,10 +1260,25 @@ final class CaptureCoordinator {
                 self.hideRecordingDecorations()
                 self.stopKeyDisplaySession()
                 if self.cameraAutoStarted { self.stopCameraOverlay() }
-                self.report(error, title: "录屏失败")
+                if let interruption {
+                    self.report(RecordingError.interrupted("\(interruption)\n\(error.localizedDescription)"), title: "录屏中断")
+                } else {
+                    self.report(error, title: "录屏失败")
+                }
                 self.restoreFocusAfterCapture()
             }
         }
+    }
+
+    private func showInterruptedRecording(_ reason: String, result: RecordingResult) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "录屏已中断"
+        alert.informativeText = "已保存录到的部分：\(result.url.lastPathComponent)\n\n\(reason)"
+            + (result.audioWarning.map { "\n\n\($0)" } ?? "")
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     /// Cancel even during setup, including while the system asks for microphone access.
@@ -1266,17 +1290,17 @@ final class CaptureCoordinator {
             stopKeyDisplaySession()
             return
         }
-        guard let recorder, recorder.isActive, !captureInProgress else { return }
+        guard let recorder, recorder.isActive, !recordingIsFinishing else { return }
         recordingTicker?.cancel()
         recordingTicker = nil
-        captureInProgress = true
+        recordingIsFinishing = true
         if cameraAutoStarted { stopCameraOverlay() }
         recordingElapsedText = "00:00"
         applyRecordingState(.idle)
         stopKeyDisplaySession()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.captureInProgress = false }
+            defer { self.recordingIsFinishing = false }
             do {
                 try await recorder.cancel()
                 self.finishRecordingCancellation()
@@ -1301,7 +1325,7 @@ final class CaptureCoordinator {
     /// Pause / resume from the floating HUD. Paused time is not part of the
     /// file's duration; see `ScreenRecorder`.
     func toggleRecordingPause() {
-        guard let recorder else { return }
+        guard let recorder, !recordingIsFinishing else { return }
         if recorder.state == .paused {
             recorder.resume()
         } else {
@@ -1345,14 +1369,16 @@ final class CaptureCoordinator {
             while !Task.isCancelled {
                 guard let self, let recorder = self.recorder, recorder.isActive else { return }
                 let text = recorder.elapsedText()
-                self.recordingElapsedText = text
-                self.recordingIndicator?.update(state: self.recordingState, elapsedText: text)
-                self.recordingOverlay?.updateRecordingHUD(
-                    state: self.recordingState,
-                    elapsedText: text
-                )
-                self.onRecordingChanged?(self.recordingState, text)
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                let levels = recorder.audioLevels
+                self.recordingIndicator?.updateAudio(levels)
+                self.recordingOverlay?.updateRecordingAudio(levels)
+                if self.recordingElapsedText != text {
+                    self.recordingElapsedText = text
+                    self.recordingIndicator?.update(state: self.recordingState, elapsedText: text)
+                    self.recordingOverlay?.updateRecordingHUD(state: self.recordingState, elapsedText: text)
+                    self.onRecordingChanged?(self.recordingState, text)
+                }
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
     }

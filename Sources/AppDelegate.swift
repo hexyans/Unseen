@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var mainWindow: MainWindowController!
     private var statusItem: NSStatusItem!
     private var capture: CaptureCoordinator!
+    private var isRecoveringRecording = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Offscreen overlay verification. Gated by an environment variable;
@@ -519,6 +520,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func captureMultiWindowFromMenu() { startMultiWindow() }
     @objc func capturePresetFromMenu() { startPreset() }
     @objc func toggleRecordingFromMenu() { startRecording() }
+
+    @objc func recoverRecordingFromMenu() {
+        guard !isRecoveringRecording else { return }
+        isRecoveringRecording = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isRecoveringRecording = false }
+            let candidates = await RecordingRecovery.pending()
+            let alert = NSAlert()
+            alert.messageText = "恢复上次录屏"
+            if candidates.isEmpty {
+                alert.informativeText = "没有找到可以播放的未完成录像。"
+                alert.addButton(withTitle: "好")
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+                return
+            }
+
+            alert.informativeText = "选择要恢复的录像。已封装的片段会保存为一个视频。"
+            let picker = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
+            for candidate in candidates {
+                let name = RecordingNaming.fileName(date: candidate.file.date, format: candidate.file.format)
+                picker.addItem(withTitle: "\(name) · \(ScreenRecorder.elapsedText(candidate.duration))")
+            }
+            picker.setAccessibilityLabel("可恢复的录屏")
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "恢复")
+            alert.addButton(withTitle: "稍后")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn,
+                  candidates.indices.contains(picker.indexOfSelectedItem) else { return }
+
+            let resultAlert = NSAlert()
+            do {
+                let result = try await RecordingRecovery.recover(candidates[picker.indexOfSelectedItem])
+                resultAlert.messageText = "录屏已恢复"
+                resultAlert.informativeText = (["已保存到 \(result.url.path)"] + result.warnings).joined(separator: "\n\n")
+            } catch {
+                resultAlert.alertStyle = .warning
+                resultAlert.messageText = "暂时无法恢复录屏"
+                resultAlert.informativeText = error.localizedDescription
+            }
+            resultAlert.addButton(withTitle: "好")
+            NSApp.activate(ignoringOtherApps: true)
+            resultAlert.runModal()
+        }
+    }
     @objc func colorPickerFromMenu() { startColorPicker() }
     @objc func beautifyFromMenu() { startBeautify() }
     @objc func toggleCameraFromMenu() { capture.toggleCameraOverlay() }

@@ -3,7 +3,7 @@ import AppKit
 /// Where the recording HUD sits. Extracted so the self test can assert the
 /// bottom/top placement arithmetic without a window server.
 enum RecordingIndicatorPlacement {
-    static let panelSize = CGSize(width: 244, height: 40)
+    static let panelSize = CGSize(width: 244, height: 58)
     /// Distance from the top of the screen, below the menu bar.
     static let topInset: CGFloat = 44
 
@@ -100,6 +100,10 @@ final class RecordingIndicatorController {
         }
     }
 
+    func updateAudio(_ levels: RecordingAudioLevels) {
+        indicatorView?.updateAudio(levels)
+    }
+
     func hide() {
         guard isVisible else { return }
         isVisible = false
@@ -126,11 +130,13 @@ final class RecordingIndicatorView: NSView {
     var onStop: (() -> Void)?
     var onCancel: (() -> Void)?
 
-    private let dot = RecordingDotView(frame: NSRect(x: 14, y: 15, width: 10, height: 10))
+    private let dot = RecordingDotView(frame: NSRect(x: 14, y: 33, width: 10, height: 10))
     private let timeLabel = NSTextField(labelWithString: "00:00")
     private let pauseButton = NSButton()
     private let stopButton = NSButton()
     private let cancelButton = NSButton()
+    private let systemMeter = RecordingMeterView(symbol: "speaker.wave.2", label: "系统声音")
+    private let microphoneMeter = RecordingMeterView(symbol: "mic", label: "麦克风")
 
     private(set) var state: RecordingState = .idle
     /// Text currently drawn; exposed for the self test.
@@ -142,7 +148,7 @@ final class RecordingIndicatorView: NSView {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         timeLabel.textColor = NSColor.white.withAlphaComponent(0.95)
         timeLabel.alignment = .left
-        timeLabel.frame = NSRect(x: 32, y: 11, width: 82, height: 18)
+        timeLabel.frame = NSRect(x: 32, y: 29, width: 82, height: 18)
         addSubview(timeLabel)
 
         pauseButton.isBordered = false
@@ -152,7 +158,7 @@ final class RecordingIndicatorView: NSView {
         pauseButton.target = self
         pauseButton.action = #selector(pauseTapped)
         pauseButton.toolTip = "暂停 / 继续录制"
-        pauseButton.frame = NSRect(x: 128, y: 6, width: 32, height: 28)
+        pauseButton.frame = NSRect(x: 128, y: 24, width: 32, height: 28)
         addSubview(pauseButton)
 
         stopButton.isBordered = false
@@ -163,7 +169,7 @@ final class RecordingIndicatorView: NSView {
         stopButton.target = self
         stopButton.action = #selector(stopTapped)
         stopButton.toolTip = "停止并保存"
-        stopButton.frame = NSRect(x: 166, y: 6, width: 32, height: 28)
+        stopButton.frame = NSRect(x: 166, y: 24, width: 32, height: 28)
         addSubview(stopButton)
 
         cancelButton.isBordered = false
@@ -174,8 +180,13 @@ final class RecordingIndicatorView: NSView {
         cancelButton.target = self
         cancelButton.action = #selector(cancelTapped)
         cancelButton.toolTip = "取消录制并丢弃"
-        cancelButton.frame = NSRect(x: 202, y: 6, width: 32, height: 28)
+        cancelButton.frame = NSRect(x: 202, y: 24, width: 32, height: 28)
         addSubview(cancelButton)
+
+        systemMeter.frame = CGRect(x: 17, y: 7, width: 98, height: 15)
+        microphoneMeter.frame = CGRect(x: 129, y: 7, width: 98, height: 15)
+        addSubview(systemMeter)
+        addSubview(microphoneMeter)
 
         addSubview(dot)
         update(state: .recording, elapsedText: "00:00")
@@ -205,6 +216,11 @@ final class RecordingIndicatorView: NSView {
 
     func stopPulse() { dot.stopPulse() }
 
+    func updateAudio(_ levels: RecordingAudioLevels) {
+        systemMeter.level = levels.system
+        microphoneMeter.level = levels.microphone
+    }
+
     @objc private func pauseTapped() { onPauseToggle?() }
     @objc private func stopTapped() { onStop?() }
     @objc private func cancelTapped() { onCancel?() }
@@ -221,6 +237,49 @@ final class RecordingIndicatorView: NSView {
         NSColor.white.withAlphaComponent(0.16).setStroke()
         capsule.lineWidth = 1
         capsule.stroke()
+    }
+}
+
+@MainActor
+private final class RecordingMeterView: NSView {
+    private let icon: NSImage?
+    var level: Float? {
+        didSet {
+            guard level != oldValue else { return }
+            setAccessibilityValue(level.map { "\(Int($0 * 100))%" } ?? "未启用")
+            needsDisplay = true
+        }
+    }
+
+    init(symbol: String, label: String) {
+        icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .medium)
+                .applying(.init(paletteColors: [.white])))
+        super.init(frame: .zero)
+        toolTip = label
+        setAccessibilityElement(true)
+        setAccessibilityRole(.levelIndicator)
+        setAccessibilityLabel(label)
+        setAccessibilityValue("未启用")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if let icon {
+            let origin = CGPoint(x: (14 - icon.size.width) / 2, y: bounds.midY - icon.size.height / 2)
+            icon.draw(in: CGRect(origin: origin, size: icon.size), from: .zero,
+                      operation: .sourceOver, fraction: level == nil ? 0.38 : 0.86)
+        }
+        let track = CGRect(x: 20, y: bounds.midY - 2, width: max(0, bounds.width - 20), height: 4)
+        NSColor.white.withAlphaComponent(level == nil ? 0.10 : 0.23).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        guard let level, level > 0 else { return }
+        let width = max(2, track.width * CGFloat(level))
+        let fill = CGRect(x: track.minX, y: track.minY, width: width, height: track.height)
+        (level > 0.94 ? NSColor.systemOrange : NSColor.systemGreen).setFill()
+        NSBezierPath(roundedRect: fill, xRadius: 2, yRadius: 2).fill()
     }
 }
 

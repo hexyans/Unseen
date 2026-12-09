@@ -30,7 +30,7 @@ enum RecordingState: String, Sendable, Equatable, CaseIterable {
 /// Container/codec choice for the recording. Both options are H.264; only the
 /// container changes, which is why the settings picker is a format choice
 /// rather than a codec choice.
-enum RecordingFormat: String, Sendable, Equatable, CaseIterable, Identifiable {
+enum RecordingFormat: String, Codable, Sendable, Equatable, CaseIterable, Identifiable {
     case mp4
     case mov
 
@@ -51,6 +51,14 @@ enum RecordingFormat: String, Sendable, Equatable, CaseIterable, Identifiable {
         case .mp4: .mp4
         }
     }
+}
+
+enum RecordingAudioSource: String, CaseIterable, Sendable {
+    case system, microphone
+
+    var title: String { self == .system ? "系统声音" : "麦克风" }
+    var channels: Int { self == .system ? 2 : 1 }
+    var bitrate: Int { self == .system ? 192_000 : 96_000 }
 }
 
 /// Everything the recorder needs besides the screen and destination folder.
@@ -231,6 +239,7 @@ enum RecordingError: LocalizedError, Equatable {
     case writerUnavailable(String)
     case encoderFailed(String)
     case noFramesCaptured
+    case interrupted(String)
 
     var errorDescription: String? {
         switch self {
@@ -250,7 +259,43 @@ enum RecordingError: LocalizedError, Equatable {
             return "视频编码失败：\(detail)"
         case .noFramesCaptured:
             return "没有捕获到任何画面，未生成录像文件。"
+        case .interrupted(let reason):
+            return "录制中断，未能保存录像。\n\(reason)"
         }
+    }
+}
+
+/// The watcher only sees a finished recording after it moves to its final name.
+struct RecordingFile: Codable, Sendable {
+    static let temporaryPrefix = ".unseen-recording-"
+    let id: UUID
+    let directory: URL
+    let date: Date
+    let format: RecordingFormat
+
+    init(directory: URL, date: Date, format: RecordingFormat) {
+        id = UUID()
+        self.directory = directory
+        self.date = date
+        self.format = format
+    }
+
+    var workingURL: URL {
+        directory.appendingPathComponent(Self.temporaryPrefix + id.uuidString)
+            .appendingPathExtension(format.fileExtension)
+    }
+
+    func audioURL(for source: RecordingAudioSource) -> URL {
+        directory.appendingPathComponent(Self.temporaryPrefix + id.uuidString + "-" + source.rawValue)
+            .appendingPathExtension("mp4")
+    }
+
+    var suggestedURL: URL { RecordingNaming.url(in: directory, date: date, format: format) }
+
+    func publish() throws -> URL {
+        let destination = suggestedURL
+        try FileManager.default.moveItem(at: workingURL, to: destination)
+        return destination
     }
 }
 

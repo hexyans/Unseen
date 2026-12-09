@@ -838,9 +838,7 @@ final class AppSettings {
     var autoImportRespectSubfolders: Bool {
         didSet { defaults.set(autoImportRespectSubfolders, forKey: Key.autoImportRespectSubfolders) }
     }
-    /// Only import files whose extension looks like an image. Off lets every
-    /// file be attempted, which is only useful for odd extensions; non-images
-    /// are still rejected, because the album stores pictures.
+    /// Limit the watched folder to images. Turning this off also imports videos.
     var autoImportOnlyImages: Bool {
         didSet { defaults.set(autoImportOnlyImages, forKey: Key.autoImportOnlyImages) }
     }
@@ -1535,7 +1533,7 @@ final class AppSettings {
             Key.watchedFolderPath: "",
             Key.autoImportKeepOriginal: true,
             Key.autoImportRespectSubfolders: false,
-            Key.autoImportOnlyImages: true,
+            Key.autoImportOnlyImages: false,
             Key.autoImportOpenPanel: false,
             Key.recordingFormat: "mp4",
             Key.recordingFrameRate: 30,
@@ -1667,8 +1665,7 @@ final class AppSettings {
         autoImportKeepOriginal = defaults.object(forKey: Key.autoImportKeepOriginal) == nil
             ? true : defaults.bool(forKey: Key.autoImportKeepOriginal)
         autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
-        autoImportOnlyImages = defaults.object(forKey: Key.autoImportOnlyImages) == nil
-            ? true : defaults.bool(forKey: Key.autoImportOnlyImages)
+        autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
         autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
         recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
         recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)
@@ -1944,8 +1941,7 @@ final class AppSettings {
         autoImportKeepOriginal = defaults.object(forKey: Key.autoImportKeepOriginal) == nil
             ? true : defaults.bool(forKey: Key.autoImportKeepOriginal)
         autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
-        autoImportOnlyImages = defaults.object(forKey: Key.autoImportOnlyImages) == nil
-            ? true : defaults.bool(forKey: Key.autoImportOnlyImages)
+        autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
         autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
         recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
         recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)

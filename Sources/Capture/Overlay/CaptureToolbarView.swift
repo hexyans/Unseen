@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 enum CaptureToolbarAction: String, CaseIterable {
@@ -131,6 +132,7 @@ final class CaptureToolbarView: NSView {
     private let help = CaptureToolbarIconButton(symbol: "questionmark", label: "长截图操作说明")
     private let recordingSystemAudio = RecordingAudioButton(symbol: "speaker.wave.2", offSymbol: "speaker.slash", label: "录制系统声音")
     private let recordingMicrophone = RecordingAudioButton(symbol: "mic", offSymbol: "mic.slash", label: "录制麦克风")
+    private let recordingDevice = NSTextField(labelWithString: "")
     private weak var recordingSettings: AppSettings?
 
     private let plate: CaptureToolbarPlate
@@ -239,6 +241,20 @@ final class CaptureToolbarView: NSView {
     func setRecordingAudioSettings(_ settings: AppSettings?) {
         recordingSettings = settings
         for button in [recordingSystemAudio, recordingMicrophone] { addSubview(button) }
+        recordingDevice.font = .systemFont(ofSize: 10.5, weight: .medium)
+        recordingDevice.textColor = .secondaryLabelColor
+        recordingDevice.alignment = .center
+        recordingDevice.lineBreakMode = .byTruncatingTail
+        if #available(macOS 15.0, *) {
+            let name = offscreen ? "测试麦克风" : AVCaptureDevice.default(for: .audio)?.localizedName
+            let label = name.map { "麦克风 · \($0)" } ?? "未检测到默认麦克风"
+            recordingDevice.stringValue = label
+            recordingDevice.toolTip = label
+            recordingMicrophone.toolTip = "录制麦克风 · \(name ?? "未检测到默认设备")"
+        } else {
+            recordingDevice.stringValue = "麦克风需要 macOS 15"
+        }
+        addSubview(recordingDevice)
         recordingSystemAudio.onTap = { [weak self] in
             self?.recordingSettings?.recordingSystemAudio.toggle()
             self?.refreshRecordingAudio()
@@ -302,7 +318,8 @@ final class CaptureToolbarView: NSView {
 
     private func toolbarLayout(forWidth width: CGFloat) -> ToolbarLayout {
         let availableWidth = max(Self.pitch + edgePadding * 2, width - helpLane)
-        let main = arrangement(width: availableWidth).size
+        var main = arrangement(width: availableWidth).size
+        if isRecordingMode { main.height += 18 }
         // The secondary controls wrap inside the existing strip. The separate
         // scrolling-help button occupies its own lane outside both plates.
         let accessory = presentedStyle == nil ? CGSize.zero : (styleBar?.fittingSize(forWidth: main.width) ?? .zero)
@@ -336,6 +353,10 @@ final class CaptureToolbarView: NSView {
         let plateFrame = geometry.plate
         plate.frame = plateFrame
         styleBar?.frame = geometry.accessory
+        if isRecordingMode {
+            recordingDevice.frame = CGRect(x: plateFrame.minX + 8, y: plateFrame.minY + 6,
+                                           width: max(0, plateFrame.width - 16), height: 15)
+        }
         for case let button as CaptureToolbarIconButton in subviews { button.isHidden = true }
         let items = strip
         let layout = arrangement(width: plateFrame.width)

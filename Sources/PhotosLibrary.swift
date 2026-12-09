@@ -12,7 +12,7 @@ import Photos
 /// and all that is requested: the app never enumerates or reads the user's
 /// existing library.
 enum PhotosLibrary {
-    /// What happened to one image.
+    /// What happened to one Photos import.
     enum Outcome: Equatable, Sendable {
         /// Written to 照片. `localIdentifier` is nil only if Photos did not hand
         /// one back, which does not mean the write failed.
@@ -56,6 +56,19 @@ enum PhotosLibrary {
     /// `pngData` is passed as a resource with an `originalFilename`, so 照片
     /// shows the screenshot's real name rather than a UUID.
     static func addImage(_ pngData: Data, filename: String?) async -> Outcome {
+        await addAsset(.image(pngData, filename ?? "Unseen.png"))
+    }
+
+    static func addVideo(at url: URL) async -> Outcome {
+        await addAsset(.video(url))
+    }
+
+    private enum Resource: Sendable {
+        case image(Data, String)
+        case video(URL)
+    }
+
+    private static func addAsset(_ resource: Resource) async -> Outcome {
         guard await requestAccess() else { return .denied }
 
         // `performChanges` runs its block on a background queue; a class box is
@@ -70,8 +83,14 @@ enum PhotosLibrary {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
-                options.originalFilename = filename ?? "Unseen.png"
-                request.addResource(with: .photo, data: pngData, options: options)
+                switch resource {
+                case .image(let data, let filename):
+                    options.originalFilename = filename
+                    request.addResource(with: .photo, data: data, options: options)
+                case .video(let url):
+                    options.originalFilename = url.lastPathComponent
+                    request.addResource(with: .video, fileURL: url, options: options)
+                }
                 box.value = request.placeholderForCreatedAsset?.localIdentifier
             }
             return .added(localIdentifier: box.value)
@@ -87,6 +106,7 @@ protocol PhotosImporting: Sendable {
     /// Ask for add-only access. Returns false when the user has refused.
     func requestAccess() async -> Bool
     func addImage(_ pngData: Data, filename: String?) async -> PhotosLibrary.Outcome
+    func addVideo(at url: URL) async -> PhotosLibrary.Outcome
 }
 
 /// Production implementation — the real system photo library.
@@ -97,5 +117,9 @@ struct SystemPhotosLibrary: PhotosImporting {
 
     func addImage(_ pngData: Data, filename: String?) async -> PhotosLibrary.Outcome {
         await PhotosLibrary.addImage(pngData, filename: filename)
+    }
+
+    func addVideo(at url: URL) async -> PhotosLibrary.Outcome {
+        await PhotosLibrary.addVideo(at: url)
     }
 }

@@ -25,7 +25,7 @@ struct AlbumPage: View {
 
     private var folderPane: some View {
         page(
-            "选一个文件夹，之后保存进去的截图会自动存进「照片」。",
+            "选一个文件夹，之后保存进去的图片和视频会自动存进「照片」。",
             action: ("打开照片", {
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {
                     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -33,7 +33,7 @@ struct AlbumPage: View {
             })
         ) {
             GroupSlab(
-                footer: "只认图片文件（png / jpg / heic 等）。开启的那一刻，文件夹里已有的图片不会被导入。"
+                footer: "支持 PNG、JPG、HEIC 等图片和 MP4、MOV、M4V 视频。开启监听后导入新文件。"
             ) {
                 GroupRow(
                     symbol: "folder.badge.plus",
@@ -77,7 +77,7 @@ struct AlbumPage: View {
                     symbol: "arrow.triangle.branch",
                     color: .blue,
                     title: "包含子文件夹",
-                    subtitle: "开启后连子文件夹里的图片一起收"
+                    subtitle: "开启后也导入子文件夹里的图片和视频"
                 ) {
                     toggle(Binding(
                         get: { model.settings.autoImportRespectSubfolders },
@@ -96,7 +96,7 @@ struct AlbumPage: View {
         }
         var parts = ["监听中"]
         if let name = watcher.lastImportedName { parts.append("最近 \(name)") }
-        parts.append("本次已导入 \(watcher.importedCount) 张")
+        parts.append("本次已导入 \(watcher.importedCount) 项")
         return parts.joined(separator: " · ")
     }
 
@@ -126,8 +126,8 @@ struct AlbumPage: View {
                     color: .indigo,
                     title: "只导入图片",
                     subtitle: model.settings.autoImportOnlyImages
-                        ? "跳过非图片文件"
-                        : "尝试读取所有文件（非图片仍会被拒绝）"
+                        ? "仅导入图片，跳过视频"
+                        : "导入图片和视频"
                 ) {
                     toggle(Binding(
                         get: { model.settings.autoImportOnlyImages },
@@ -140,7 +140,7 @@ struct AlbumPage: View {
                 GroupRow(
                     symbol: "macwindow",
                     color: .orange,
-                    title: "导入后打开面板",
+                    title: "导入图片后打开面板",
                     subtitle: "方便马上把刚收的截图粘出去"
                 ) {
                     toggle(Binding(

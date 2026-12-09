@@ -94,6 +94,9 @@ enum OverlaySelfTest {
             if let fixture = environment["UNSEEN_TEST_RECORDING_FIXTURES"] {
                 await runRecordingAudioMixTests(fixtures: URL(fileURLWithPath: fixture), into: outputDirectory)
             }
+            if let fixture = environment["UNSEEN_TEST_RECOVERY_FIXTURES"] {
+                await runRecordingRecoveryTests(fixtures: URL(fileURLWithPath: fixture), into: outputDirectory)
+            }
             check("recording: the offscreen test has no visible windows",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
             return result()
@@ -13288,6 +13291,7 @@ enum OverlaySelfTest {
         private var mode: Mode = .succeed
         private var savedBytes: [Data] = []
         private var filenameCounts: [String: Int] = [:]
+        private(set) var videos: [String] = []
 
         var savedCount: Int { savedBytes.count }
         var savedFilenames: [String] {
@@ -13299,6 +13303,7 @@ enum OverlaySelfTest {
         func reset() {
             savedBytes = []
             filenameCounts = [:]
+            videos = []
             mode = .succeed
         }
 
@@ -13312,6 +13317,16 @@ enum OverlaySelfTest {
                 return .denied
             case .fail(let message):
                 return .failed(message)
+            }
+        }
+
+        func addVideo(at url: URL) async -> PhotosLibrary.Outcome {
+            switch mode {
+            case .succeed:
+                videos.append(url.lastPathComponent)
+                return .added(localIdentifier: "fake-\(UUID().uuidString)")
+            case .deny: return .denied
+            case .fail(let message): return .failed(message)
             }
         }
     }
@@ -13373,6 +13388,8 @@ enum OverlaySelfTest {
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = AppSettings(defaults: defaults)
+        check("photos: new preferences include videos in the watched folder",
+              !settings.autoImportOnlyImages)
         settings.autoImportKeepOriginal = true
         settings.autoImportOnlyImages = true
         settings.autoImportOpenPanel = false
@@ -13542,6 +13559,47 @@ enum OverlaySelfTest {
             )
         } else {
             check("photos: 存入「照片」 has an image row to test with", false, "no image row")
+        }
+
+        if let path = environment["UNSEEN_TEST_RECORDING_FIXTURES"] {
+            let fixture = URL(fileURLWithPath: path).appendingPathComponent("dual.mp4")
+            let movie = watched.appendingPathComponent("capture.mp4")
+            let retry = watched.appendingPathComponent("retry.mov")
+            do {
+                model.folderWatcher.restart(watching: watched.path)
+                try fm.copyItem(at: fixture, to: movie)
+                await model.folderWatcher.scanNowAndWait()
+                let imagesOnly = await fake.videos
+                check("photos: image-only preferences skip videos", imagesOnly.isEmpty)
+                settings.autoImportOnlyImages = false
+                let unfinished = RecordingFile(directory: watched, date: Date(), format: .mp4)
+                try fm.copyItem(at: fixture, to: unfinished.workingURL)
+                await model.folderWatcher.scanNowAndWait()
+                let firstScan = await fake.videos
+                check("photos: a new video must be stable across scans", firstScan.isEmpty)
+                await model.folderWatcher.scanNowAndWait()
+                let videoImports = await fake.videos
+                check("photos: imports the complete movie by URL and skips private recording files",
+                      videoImports == [movie.lastPathComponent] && fm.fileExists(atPath: unfinished.workingURL.path))
+                check("photos: successful move removes the source after Photos accepts the video",
+                      !fm.fileExists(atPath: movie.path))
+
+                await fake.setMode(.fail("video rejected"))
+                try fm.copyItem(at: fixture.deletingLastPathComponent().appendingPathComponent("dual.mov"), to: retry)
+                await model.folderWatcher.scanNowAndWait()
+                await model.folderWatcher.scanNowAndWait()
+                check("photos: a rejected video keeps the original",
+                      fm.fileExists(atPath: retry.path) && model.folderWatcher.lastError?.contains("video rejected") == true)
+                await fake.setMode(.succeed)
+                settings.autoImportKeepOriginal = true
+                await model.folderWatcher.scanNowAndWait()
+                await model.folderWatcher.scanNowAndWait()
+                let afterRetry = await fake.videos
+                check("photos: a video can retry once, with the original kept",
+                      afterRetry == [movie.lastPathComponent, retry.lastPathComponent] && fm.fileExists(atPath: retry.path))
+            } catch {
+                check("photos: prepare supported video fixtures", false, error.localizedDescription)
+            }
         }
 
         // 11. Stopping the watcher disarms the timer.
@@ -18170,6 +18228,18 @@ enum OverlaySelfTest {
         if let toolbar, let image = renderImage(of: toolbar) {
             writePNG(image, to: directory.appendingPathComponent("recording-audio-toolbar.png"))
         }
+        if #available(macOS 15.0, *) {
+            check("recording: the microphone name is visible in the toolbar plate",
+                  toolbar?.subviews.compactMap { $0 as? NSTextField }.contains {
+                      $0.stringValue.contains("测试麦克风") && (toolbar?.bounds.contains($0.frame) ?? false)
+                  } == true)
+        }
+
+        var meter = RecordingAudioMeter()
+        meter.observe(peak: 0.35, at: 1)
+        check("recording: audio meter maps silence and full scale and releases its last peak",
+              RecordingAudioMeter.scale(0) == 0 && RecordingAudioMeter.scale(1) == 1
+                && meter.value(at: 1) > 0.6 && meter.value(at: 1.5) == 0)
 
         let screenshotToolbar = CaptureToolbarView(offscreen: true)
         screenshotToolbar.frame = CGRect(origin: .zero, size: screenshotToolbar.preferredSize)
@@ -18192,6 +18262,11 @@ enum OverlaySelfTest {
               discard.map { hud.bounds.contains($0.frame) } == true && stop == 0 && cancelled == 2)
         if let image = renderImage(of: hud) {
             writePNG(image, to: directory.appendingPathComponent("recording-paused-hud.png"))
+        }
+        hud.update(state: .recording, elapsedText: "00:07")
+        hud.updateAudio(.init(system: 0.65, microphone: 0.4))
+        if let image = renderImage(of: hud) {
+            writePNG(image, to: directory.appendingPathComponent("recording-audio-meters.png"))
         }
         hud.stopPulse()
     }
@@ -18250,6 +18325,29 @@ enum OverlaySelfTest {
     }
 
     private static func runRecordingAudioMixTests(fixtures: URL, into directory: URL) async {
+        do {
+            let fixture = AVURLAsset(url: fixtures.appendingPathComponent("dual.mp4"))
+            let tracks = try await fixture.loadTracks(withMediaType: .audio)
+            let reader = try AVAssetReader(asset: fixture)
+            let outputs = tracks.prefix(2).enumerated().map { index, track in
+                AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    AVFormatIDKey: kAudioFormatLinearPCM,
+                    AVLinearPCMIsFloatKey: index == 0,
+                    AVLinearPCMBitDepthKey: index == 0 ? 32 : 16
+                ])
+            }
+            for output in outputs where reader.canAdd(output) { reader.add(output) }
+            let started = reader.outputs.count == 2 && reader.startReading()
+            let peaks = started ? outputs.map { output -> Float in
+                (0..<4).compactMap { _ in output.copyNextSampleBuffer() }
+                    .map { RecordingAudioMeter.peak(in: $0) }.max() ?? 0
+            } : []
+            check("recording: audio meter reads stereo Float32 and mono Int16 PCM",
+                  peaks.count == 2 && peaks.allSatisfy { (0.10...0.32).contains($0) }, "peaks=\(peaks)")
+            reader.cancelReading()
+        } catch {
+            check("recording: audio meter reads stereo Float32 and mono Int16 PCM", false, error.localizedDescription)
+        }
         for format in RecordingFormat.allCases {
             let input = fixtures.appendingPathComponent("dual.\(format.fileExtension)")
             let output = directory.appendingPathComponent("mixed.\(format.fileExtension)")
@@ -18266,6 +18364,92 @@ enum OverlaySelfTest {
                 check("recording: \(format.rawValue) exports one playable mix alongside the video",
                       false, error.localizedDescription)
             }
+        }
+    }
+
+    private static func runRecordingRecoveryTests(fixtures: URL, into directory: URL) async {
+        let files = FileManager.default
+        let sandbox = directory.appendingPathComponent("recovery-\(UUID().uuidString)", isDirectory: true)
+        let registry = sandbox.appendingPathComponent("registry", isDirectory: true)
+        let destination = sandbox.appendingPathComponent("saved", isDirectory: true)
+        defer { try? files.removeItem(at: sandbox) }
+        do {
+            try files.createDirectory(at: destination, withIntermediateDirectories: true)
+            for format in RecordingFormat.allCases {
+                let source = fixtures.appendingPathComponent("separate.\(format.fileExtension)")
+                let session = RecordingFile(directory: destination, date: Date(), format: format)
+                let original = session.suggestedURL
+                let collision = Data("existing movie".utf8)
+                try collision.write(to: original)
+                var live: RecordingRecovery.Lease? = try RecordingRecovery.register(session, in: registry)
+                try files.copyItem(at: source, to: session.workingURL)
+                for audio in RecordingAudioSource.allCases {
+                    let fragment = fixtures.appendingPathComponent("separate.\(format.fileExtension)-\(audio.rawValue).mp4")
+                    try files.copyItem(at: fragment, to: session.audioURL(for: audio))
+                }
+                let active = await RecordingRecovery.pending(in: registry)
+                check("recovery: \(format.rawValue) never offers a writer whose lease is held", live != nil && active.isEmpty)
+                live = nil
+
+                let pending = await RecordingRecovery.pending(in: registry)
+                guard let candidate = pending.first, pending.count == 1 else {
+                    check("recovery: \(format.rawValue) can read fragments after its writer was killed", false)
+                    return
+                }
+                check("recovery: \(format.rawValue) can read fragments after its writer was killed",
+                      candidate.file.id == session.id && candidate.duration >= 20 && candidate.duration < 27,
+                      "duration=\(candidate.duration)")
+                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                let artifact = directory.appendingPathComponent("recovered-fragments.\(format.fileExtension)")
+                if files.fileExists(atPath: artifact.path) { try files.removeItem(at: artifact) }
+                try files.copyItem(at: recovered.url, to: artifact)
+                let asset = AVURLAsset(url: recovered.url)
+                let video = try await asset.loadTracks(withMediaType: .video)
+                let audio = try await asset.loadTracks(withMediaType: .audio)
+                let duration = try await asset.load(.duration).seconds
+                let preserved = try Data(contentsOf: original) == collision
+                let after = await RecordingRecovery.pending(in: registry)
+                check("recovery: \(format.rawValue) publishes one playable movie without overwriting an existing file",
+                      video.count == 1 && audio.count == 1 && abs(duration - candidate.duration) < 0.1
+                        && recovered.warnings.isEmpty && recovered.url != original && preserved
+                        && !files.fileExists(atPath: session.workingURL.path) && after.isEmpty
+                        && RecordingAudioSource.allCases.allSatisfy { !files.fileExists(atPath: session.audioURL(for: $0).path) })
+            }
+
+            let missingMicrophone = RecordingFile(directory: destination, date: Date(), format: .mp4)
+            do {
+                let lease = try RecordingRecovery.register(missingMicrophone, in: registry)
+                try files.copyItem(at: fixtures.appendingPathComponent("separate-missing.mp4"), to: missingMicrophone.workingURL)
+                for audio in RecordingAudioSource.allCases {
+                    let fragment = fixtures.appendingPathComponent("separate-missing.mp4-\(audio.rawValue).mp4")
+                    if files.fileExists(atPath: fragment.path) {
+                        try files.copyItem(at: fragment, to: missingMicrophone.audioURL(for: audio))
+                    }
+                }
+                withExtendedLifetime(lease) {}
+            }
+            if let candidate = await RecordingRecovery.pending(in: registry).first {
+                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                let asset = AVURLAsset(url: recovered.url)
+                let video = try await asset.loadTracks(withMediaType: .video)
+                let audio = try await asset.loadTracks(withMediaType: .audio)
+                check("recovery: missing microphone samples do not block video and system audio",
+                      video.count == 1 && audio.count == 1 && candidate.duration >= 20)
+            } else {
+                check("recovery: missing microphone samples do not block video and system audio", false)
+            }
+
+            let cancelled = RecordingFile(directory: destination, date: Date(), format: .mov)
+            do {
+                let lease = try RecordingRecovery.register(cancelled, in: registry)
+                try files.copyItem(at: fixtures.appendingPathComponent("crashed.mov"), to: cancelled.workingURL)
+                try lease.markDiscarded()
+            }
+            let afterCancel = await RecordingRecovery.pending(in: registry)
+            check("recovery: a cancellation survives process exit and is never offered again",
+                  afterCancel.isEmpty && !files.fileExists(atPath: cancelled.workingURL.path))
+        } catch {
+            check("recovery: finalize a crashed recording from disk", false, error.localizedDescription)
         }
     }
 
@@ -18389,7 +18573,8 @@ enum OverlaySelfTest {
         )
         check(
             "recording: the HUD is centred on the toolbar frame it replaces",
-            hudSlot == CGPoint(x: toolbarSlot.midX - RecordingIndicatorPlacement.panelSize.width / 2, y: 397),
+            hudSlot == CGPoint(x: toolbarSlot.midX - RecordingIndicatorPlacement.panelSize.width / 2,
+                               y: toolbarSlot.midY - RecordingIndicatorPlacement.panelSize.height / 2),
             "origin=\(NSStringFromPoint(hudSlot)) toolbar=\(format(toolbarSlot))"
         )
         check(
@@ -18421,13 +18606,14 @@ enum OverlaySelfTest {
             CaptureOverlayController.recordingHUDOrigin(
                 controlFrame: CGRect(x: 500, y: 780, width: 118, height: 34),
                 screenFrame: frame
-            ).y == 754,
+            ).y == frame.maxY - RecordingIndicatorPlacement.panelSize.height - 6,
             "origin=\(NSStringFromPoint(CaptureOverlayController.recordingHUDOrigin(controlFrame: CGRect(x: 500, y: 780, width: 118, height: 34), screenFrame: frame)))"
         )
         check(
             "recording: the standalone HUD (no overlay) keeps the legacy top-centre spot",
             RecordingIndicatorPlacement.origin(screenFrame: frame)
-                == CGPoint(x: frame.midX - RecordingIndicatorPlacement.panelSize.width / 2, y: 716),
+                == CGPoint(x: frame.midX - RecordingIndicatorPlacement.panelSize.width / 2,
+                           y: frame.maxY - RecordingIndicatorPlacement.panelSize.height - RecordingIndicatorPlacement.topInset),
             "origin=\(NSStringFromPoint(RecordingIndicatorPlacement.origin(screenFrame: frame)))"
         )
 

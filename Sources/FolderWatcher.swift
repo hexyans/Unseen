@@ -1,8 +1,9 @@
 import AppKit
+import AVFoundation
 import Foundation
 import Observation
 
-/// Watches one folder and saves new images into **Apple Photos** (相册).
+/// Watches one folder and saves new images and videos into Apple Photos.
 ///
 /// Why a poller instead of `FSEventStream` / `DispatchSource`: the user picks
 /// the folder at runtime, so a single long-lived stream would have to be torn
@@ -17,7 +18,7 @@ import Observation
 /// * **autoImportKeepOriginal** — keep the file after importing (off = delete it
 ///   once 照片 has accepted the image; see below)
 /// * **autoImportRespectSubfolders** — recurse into subfolders
-/// * **autoImportOnlyImages** — ignore non-image files (default on)
+/// * **autoImportOnlyImages** — skip videos when enabled
 /// * **autoImportOpenPanel** — reveal the history panel after an import
 ///
 /// Nothing is ever deleted unless `autoImportKeepOriginal` is off **and** Photos
@@ -46,12 +47,14 @@ final class FolderWatcher {
 
     /// Absolute paths already imported in this session.
     @ObservationIgnored private var seen: [String: Seen] = [:]
+    @ObservationIgnored private var observedVideos: [String: Seen] = [:]
     /// Paths sitting in the folder when watching started. The first scan treats
     /// them as "already there" — turning the feature on must not dump the
     /// user's existing screenshot archive into the album.
     @ObservationIgnored private var baselinePaths: Set<String> = []
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var isScanning = false
+    @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private weak var model: AppModel?
     /// Where images are written. Injectable so the self-test can drive the whole
     /// import path without prompting for 照片 permission.
@@ -61,12 +64,11 @@ final class FolderWatcher {
         self.photos = photos
     }
 
-    /// Extensions treated as pictures. Everything else is skipped even when
-    /// `autoImportOnlyImages` is off — the album only stores images.
     static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "heic", "heif", "gif", "tiff", "tif",
         "bmp", "webp", "ico", "jpx", "jp2", "avif"
     ]
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
 
     /// The interval is deliberately coarse: screenshots land one at a time and a
     /// whole-directory scan of a screenshot folder is a few milliseconds.
@@ -94,6 +96,7 @@ final class FolderWatcher {
         timer = nil
         isWatching = false
         baselinePaths = []
+        generation = UUID()
     }
 
     private func start(folder: String? = nil) {
@@ -118,6 +121,7 @@ final class FolderWatcher {
         // appear *after* watching starts.
         baselinePaths = Set(scanPaths(in: path, recursive: model.settings.autoImportRespectSubfolders))
         seen = [:]
+        observedVideos = [:]
 
         let t = Timer.scheduledTimer(withTimeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.scanOnce() }
@@ -161,25 +165,24 @@ final class FolderWatcher {
 
         isScanning = true
         defer { isScanning = false }
-        await importNewFiles(in: path)
+        await importNewFiles(in: path, generation: generation)
     }
 
-    private func importNewFiles(in path: String) async {
+    private func importNewFiles(in path: String, generation: UUID) async {
         guard let model else { return }
         let recursive = model.settings.autoImportRespectSubfolders
         let onlyImages = model.settings.autoImportOnlyImages
         let keepOriginal = model.settings.autoImportKeepOriginal
 
-        for filePath in scanPaths(in: path, recursive: recursive) {
+        let paths = scanPaths(in: path, recursive: recursive)
+        let currentPaths = Set(paths)
+        observedVideos = observedVideos.filter { currentPaths.contains($0.key) }
+        for filePath in paths {
+            guard self.generation == generation else { return }
             let url = URL(fileURLWithPath: filePath)
             let ext = url.pathExtension.lowercased()
-            if onlyImages, !Self.imageExtensions.contains(ext) { continue }
-            guard Self.imageExtensions.contains(ext) else { continue }
-
-            let attrs = try? FileManager.default.attributesOfItem(atPath: filePath)
-            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            let modified = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let signature = Seen(path: filePath, size: size, modified: modified)
+            let video = !onlyImages && Self.videoExtensions.contains(ext)
+            guard video || Self.imageExtensions.contains(ext), let signature = Self.signature(for: url) else { continue }
 
             // Files present before watching started are ignored once; after that
             // they are treated like any other file so a re-save is picked up.
@@ -189,12 +192,18 @@ final class FolderWatcher {
             }
             if seen[filePath] == signature { continue }
 
-            // Wait for the write to finish: a screenshot is often written in
-            // more than one step, and importing half a PNG produces an asset the
-            // user cannot open.
-            if !isSettled(path: filePath, size: size) { continue }
+            // A video can take several passes to finish copying or writing.
+            // Require a stable signature before opening the container.
+            if video {
+                let previous = observedVideos.updateValue(signature, forKey: filePath)
+                guard previous == signature else { continue }
+            } else {
+                guard Self.signature(for: url) == signature else { continue }
+            }
 
-            guard await importFile(at: url, keepOriginal: keepOriginal) else { continue }
+            guard await importFile(at: url, signature: signature, video: video,
+                                   keepOriginal: keepOriginal, generation: generation) else { continue }
+            guard self.generation == generation else { return }
             seen[filePath] = signature
             importedCount += 1
             lastImportedName = url.lastPathComponent
@@ -202,12 +211,11 @@ final class FolderWatcher {
         }
     }
 
-    private func isSettled(path: String, size: Int64) -> Bool {
-        // Compare against the size recorded a moment ago: if it grew, another
-        // pass will pick it up after the writer closes the file.
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let now = (attrs[.size] as? NSNumber)?.int64Value else { return true }
-        return now == size
+    private static func signature(for url: URL) -> Seen? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else { return nil }
+        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return Seen(path: url.path, size: size, modified: modified)
     }
 
     private func scanPaths(in directory: String, recursive: Bool) -> [String] {
@@ -215,12 +223,17 @@ final class FolderWatcher {
         guard recursive else {
             let children = (try? fm.contentsOfDirectory(atPath: directory)) ?? []
             return children
+                .filter { !Self.isRecordingTemporaryFile($0) }
                 .map { (directory as NSString).appendingPathComponent($0) }
                 .filter { !Self.isDirectory($0) }
         }
         guard let enumerator = fm.enumerator(atPath: directory) else { return [] }
         var paths: [String] = []
         for case let child as String in enumerator {
+            if Self.isRecordingTemporaryFile((child as NSString).lastPathComponent) {
+                enumerator.skipDescendants()
+                continue
+            }
             let full = (directory as NSString).appendingPathComponent(child)
             if Self.isDirectory(full) { continue }
             // Skip the app's own album mirror, if the user happens to point the
@@ -229,6 +242,10 @@ final class FolderWatcher {
             paths.append(full)
         }
         return paths
+    }
+
+    private static func isRecordingTemporaryFile(_ name: String) -> Bool {
+        name.hasPrefix(RecordingFile.temporaryPrefix) || name.hasPrefix(".unseen-audio-")
     }
 
     private static func isDirectory(_ path: String) -> Bool {
@@ -242,15 +259,62 @@ final class FolderWatcher {
     /// remove the source. Returns false for anything that should be retried or
     /// reported — a denied permission keeps the file and stops the pass from
     /// spamming Photos with the same request.
-    private func importFile(at url: URL, keepOriginal: Bool) async -> Bool {
+    private func importFile(at url: URL, signature: Seen, video: Bool,
+                            keepOriginal: Bool, generation: UUID) async -> Bool {
         guard let model else { return false }
+        let png = video ? nil : imageData(at: url)
+        let outcome: PhotosLibrary.Outcome
+        if video {
+            let asset = AVURLAsset(url: url)
+            do {
+                let duration = try await asset.load(.duration)
+                let tracks = try await asset.loadTracks(withMediaType: .video)
+                guard self.generation == generation else { return false }
+                guard duration.isNumeric, duration > .zero, !tracks.isEmpty,
+                      Self.signature(for: url) == signature else {
+                    lastError = "视频无法读取或仍在写入：\(url.lastPathComponent)"
+                    return false
+                }
+            } catch {
+                if self.generation == generation { lastError = "视频无法读取或仍在写入：\(url.lastPathComponent)" }
+                return false
+            }
+            outcome = await photos.addVideo(at: url)
+        } else if let png {
+            outcome = await photos.addImage(png, filename: url.lastPathComponent)
+        } else { return false }
+
+        switch outcome {
+        case .added(let assetID):
+            if let png {
+                model.recordPhotoImport(png, sourceName: url.lastPathComponent,
+                                        sourceFolder: url.deletingLastPathComponent().path,
+                                        photoAssetID: assetID)
+            }
+            lastError = nil
+            if !keepOriginal, Self.signature(for: url) == signature {
+                do { try FileManager.default.removeItem(at: url) }
+                catch { lastError = "已存入「照片」但无法删除原文件：\(url.lastPathComponent)" }
+            }
+            if png != nil, model.settings.autoImportOpenPanel { model.onRequestOpenPanel?() }
+            return true
+        case .denied:
+            reportPermissionDenied()
+            return false
+        case .failed(let message):
+            lastError = "保存到「照片」失败：\(message)"
+            return false
+        }
+    }
+
+    private func imageData(at url: URL) -> Data? {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             lastError = "无法读取：\(url.lastPathComponent)"
-            return false
+            return nil
         }
         guard let image = NSImage(data: data) else {
             lastError = "不是有效图片：\(url.lastPathComponent)"
-            return false
+            return nil
         }
 
         // Photos stores one canonical image per asset; normalising to PNG keeps
@@ -264,40 +328,9 @@ final class FolderWatcher {
             png = converted
         } else {
             lastError = "无法转换图片：\(url.lastPathComponent)"
-            return false
+            return nil
         }
 
-        switch await photos.addImage(png, filename: url.lastPathComponent) {
-        case .added(let assetID):
-            // Photos has the picture; only now is it safe to record it locally
-            // and (if asked) delete the source.
-            model.recordPhotoImport(
-                png,
-                sourceName: url.lastPathComponent,
-                sourceFolder: url.deletingLastPathComponent().path,
-                photoAssetID: assetID
-            )
-            lastError = nil
-            if !keepOriginal {
-                do {
-                    try FileManager.default.removeItem(at: url)
-                } catch {
-                    lastError = "已存入「照片」但无法删除原文件：\(url.lastPathComponent)"
-                }
-            }
-            if model.settings.autoImportOpenPanel {
-                model.onRequestOpenPanel?()
-            }
-            return true
-
-        case .denied:
-            lastError = "没有「照片」访问权限。请在 系统设置 → 隐私与安全性 → 照片 中允许 Unseen。"
-            // Stop this pass: every remaining file would fail the same way.
-            return false
-
-        case .failed(let message):
-            lastError = "保存到「照片」失败：\(message)"
-            return false
-        }
+        return png
     }
 }

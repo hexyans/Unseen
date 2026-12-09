@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.4.25</string>
+	<string>1.4.27</string>
 	<key>CFBundleVersion</key>
-	<string>65</string>
+	<string>67</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSApplicationCategoryType</key>
@@ -36,7 +36,7 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>hexyans</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>把截图自动保存到「照片」App。只会添加图片，不会读取或修改你的其他照片。</string>
+	<string>把截图和录屏自动保存到「照片」App。只会添加文件，不会读取或修改现有照片与视频。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>录屏时把摄像头画面作为画中画显示在屏幕角落。不录屏时只有你手动开启才会使用摄像头。</string>
 	<key>NSMicrophoneUsageDescription</key>

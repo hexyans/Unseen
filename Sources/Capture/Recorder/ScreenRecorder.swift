@@ -24,18 +24,13 @@ import ScreenCaptureKit
 /// that maps AppKit screens to ScreenCaptureKit displays and one-shot pixels.
 @MainActor
 final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
-    private enum AudioSource: CaseIterable {
-        case system, microphone
-
-        var title: String { self == .system ? "系统声音" : "麦克风" }
-        var channels: Int { self == .system ? 2 : 1 }
-        var bitrate: Int { self == .system ? 192_000 : 96_000 }
-    }
-
     private struct AudioTrack {
+        let writer: AVAssetWriter
         let input: AVAssetWriterInput
+        var sessionStarted = false
         var lastEnd: CMTime = .zero
         var buffersWritten = 0
+        var meter = RecordingAudioMeter()
     }
 
     /// Writer state touched from the stream queue. The queue is serial, so all
@@ -43,7 +38,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private final class WriterBox: @unchecked Sendable {
         var writer: AVAssetWriter?
         var videoInput: AVAssetWriterInput?
-        var audioTracks: [AudioSource: AudioTrack] = [:]
+        var audioTracks: [RecordingAudioSource: AudioTrack] = [:]
         var frameRate = 30
         var accepting = true
         var isPaused = false
@@ -51,6 +46,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         var baseSource: CMTime?
         var lastVideoSource: CMTime?
         var lastVideoOutput: CMTime?
+        var lastScreenSample: CMSampleBuffer?
+        var lastScreenSampleTime: TimeInterval = 0
+        var lastVideoWriteTime: TimeInterval = 0
         var pausedOffset: CMTime = .zero
         /// Source timestamp of the last frame written before pausing.
         var pauseSource: CMTime?
@@ -61,8 +59,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private let box = WriterBox()
     private let queue = DispatchQueue(label: "com.hexyans.unseen.recorder")
+    private var stillFrameTimer: DispatchSourceTimer?
     private var stream: SCStream?
-    private var outputURL: URL?
+    private var recordingFile: RecordingFile?
+    private var recoveryLease: RecordingRecovery.Lease?
     private var machine = RecordingStateMachine()
     private var activityToken: NSObjectProtocol?
 
@@ -79,12 +79,23 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// Called on every state transition.
     @ObservationIgnored var onStateChange: ((RecordingState) -> Void)?
+    @ObservationIgnored var onStreamInterrupted: (() -> Void)?
 
     var state: RecordingState { machine.state }
     var isActive: Bool { machine.state.isActive }
     /// Last finished session's active duration (excludes pauses).
     var lastElapsed: TimeInterval { machine.lastElapsed }
     var framesWritten: Int { queue.sync { box.framesOut } }
+    var audioLevels: RecordingAudioLevels {
+        let time = ProcessInfo.processInfo.systemUptime
+        return queue.sync {
+            let live = box.accepting && !box.isPaused
+            return RecordingAudioLevels(
+                system: box.audioTracks[.system].map { live ? $0.meter.value(at: time) : 0 },
+                microphone: box.audioTracks[.microphone].map { live ? $0.meter.value(at: time) : 0 }
+            )
+        }
+    }
 
     // MARK: - Lifecycle
 
@@ -143,8 +154,18 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         try Task.checkCancellation()
 
-        let url = RecordingNaming.url(in: directory, date: date, format: configuration.format)
+        let file = RecordingFile(directory: directory, date: date, format: configuration.format)
+        let url = file.workingURL
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lease: RecordingRecovery.Lease?
+        do { lease = try RecordingRecovery.register(file) }
+        catch {
+            lease = nil
+            warnings.append("无法登记录像恢复记录，本次录像在应用意外退出后可能无法恢复。")
+            DebugLog.log("recorder: registering recovery failed: \(error.localizedDescription)")
+        }
+        var handedOff = false
+        defer { if !handedOff { lease?.clear() } }
 
         let writer: AVAssetWriter
         do {
@@ -152,6 +173,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         } catch {
             throw RecordingError.writerUnavailable(error.localizedDescription)
         }
+        RecordingRecovery.prepareWriter(writer)
 
         let frameRate = configuration.effectiveFrameRate
         let videoSettings: [String: Any] = [
@@ -161,6 +183,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: configuration.effectiveBitrate,
                 AVVideoMaxKeyFrameIntervalKey: max(1, frameRate * 2),
+                AVVideoMaxKeyFrameIntervalDurationKey: 2.0,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoExpectedSourceFrameRateKey: frameRate
             ]
@@ -172,33 +195,22 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         writer.add(videoInput)
 
-        let requestedAudio = AudioSource.allCases.filter {
+        let requestedAudio = RecordingAudioSource.allCases.filter {
             $0 == .system ? configuration.capturesSystemAudio : microphone
         }
-        var audioTracks: [AudioSource: AudioTrack] = [:]
+        var audioTracks: [RecordingAudioSource: AudioTrack] = [:]
         for source in requestedAudio {
-            let audioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVNumberOfChannelsKey: source.channels,
-                AVSampleRateKey: 48_000,
-                AVEncoderBitRateKey: source.bitrate
-            ]
-            guard writer.canApply(outputSettings: audioSettings, forMediaType: .audio) else {
-                warnings.append("无法编码\(source.title)，本次未录入该声音。")
-                continue
-            }
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            input.expectsMediaDataInRealTime = true
-            if writer.canAdd(input) {
-                writer.add(input)
-                audioTracks[source] = AudioTrack(input: input)
-            } else {
+            do {
+                audioTracks[source] = try Self.audioTrack(for: source, file: file)
+            } catch {
+                try? FileManager.default.removeItem(at: file.audioURL(for: source))
                 warnings.append("无法创建\(source.title)音轨，本次未录入该声音。")
             }
         }
 
         guard writer.startWriting() else {
-            writer.cancelWriting()
+            for track in audioTracks.values where track.writer.status == .writing { track.writer.cancelWriting() }
+            try? RecordingRecovery.removeWorkingFiles(for: file)
             throw RecordingError.writerUnavailable(
                 writer.error?.localizedDescription ?? "AVAssetWriter.startWriting 失败"
             )
@@ -227,6 +239,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
         let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
         let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
+        self.stream = stream
+        streamError = nil
 
         queue.sync {
             box.writer = writer
@@ -239,6 +253,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             box.baseSource = nil
             box.lastVideoSource = nil
             box.lastVideoOutput = nil
+            box.lastScreenSample = nil
+            box.lastScreenSampleTime = 0
+            box.lastVideoWriteTime = 0
             box.pausedOffset = .zero
             box.pauseSource = nil
             box.framesIn = 0
@@ -256,29 +273,35 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             try await stream.startCapture()
         } catch {
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: url)
+            self.stream = nil
+            queue.sync { box.accepting = false }
+            try? await stream.stopCapture()
+            if writer.status == .writing { writer.cancelWriting() }
+            for track in audioTracks.values where track.writer.status == .writing { track.writer.cancelWriting() }
+            try? RecordingRecovery.removeWorkingFiles(for: file)
             queue.sync {
                 box.writer = nil
                 box.videoInput = nil
                 box.audioTracks.removeAll()
+                box.lastScreenSample = nil
                 box.accepting = false
             }
             try Task.checkCancellation()
             throw RecordingError.writerUnavailable(error.localizedDescription)
         }
 
-        self.stream = stream
-        self.outputURL = url
+        self.recordingFile = file
+        self.recoveryLease = lease
+        handedOff = true
         self.pixelSize = pixelSize
         self.microphoneActive = microphone
         self.systemAudioActive = systemAudio
         self.warning = warnings.isEmpty ? nil : warnings.joined(separator: " ")
         self.configuration = configuration
-        self.streamError = nil
         machine.reset()
         _ = machine.start(at: Date().timeIntervalSinceReferenceDate)
         beginActivity()
+        startStillFrameTimer()
         onStateChange?(state)
 
         DebugLog.log(
@@ -291,11 +314,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // valid file instead of a zero-sample writer.
         let firstFrame = await waitForFirstFrame(timeout: 1.5)
         guard firstFrame, !Task.isCancelled else {
+            let reason = streamError
             try await discardSession()
             try Task.checkCancellation()
+            if let reason { throw RecordingError.interrupted(reason) }
             throw RecordingError.noFramesCaptured
         }
-        return url
+        return file.suggestedURL
     }
 
     /// Freeze the timeline and stop accepting frames. Returns `false` when the
@@ -334,9 +359,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             throw RecordingError.notRecording
         }
         let elapsed = machine.lastElapsed
+        stillFrameTimer?.cancel()
+        stillFrameTimer = nil
         queue.sync {
+            Self.repeatStillFrame(box: box, minimumGap: 0.04)
             box.accepting = false
             box.isPaused = true
+            box.lastScreenSample = nil
         }
 
         if let stream {
@@ -352,22 +381,31 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             box.audioTracks.removeAll()
             return inputs
         }
-        videoInput?.markAsFinished()
-        for track in audioTracks.values { track.input.markAsFinished() }
-
         let counters = queue.sync {
             (written: box.framesOut, dropped: box.framesDropped, seen: box.framesIn)
         }
-        let url = outputURL
-        outputURL = nil
-        let format = configuration.format
+        let file = recordingFile
+        recordingFile = nil
+        let lease = recoveryLease
+        recoveryLease = nil
+        defer { withExtendedLifetime(lease) {} }
         var warnings = warning.map { [$0] } ?? []
 
-        guard let writer, let url else {
+        guard let writer, let file else {
             throw RecordingError.writerUnavailable("录像写入器已释放")
         }
-
-        await writer.finishWriting()
+        if writer.status == .writing {
+            videoInput?.markAsFinished()
+            await writer.finishWriting()
+        }
+        for track in audioTracks.values where track.writer.status == .writing {
+            if track.buffersWritten > 0 {
+                track.input.markAsFinished()
+                await track.writer.finishWriting()
+            } else {
+                track.writer.cancelWriting()
+            }
+        }
         let status = writer.status
         DebugLog.log(
             "recorder: finish status=\(status.rawValue) frames=\(counters.written)/\(counters.seen) "
@@ -377,31 +415,33 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         onStateChange?(state)
 
         guard status == .completed else {
-            try? FileManager.default.removeItem(at: url)
+            let recoveryHint = lease == nil ? "" : "。可在「恢复上次录屏」查看已写入的片段。"
             throw RecordingError.encoderFailed(
-                writer.error?.localizedDescription ?? "AVAssetWriter 状态 \(status.rawValue)"
+                (writer.error?.localizedDescription ?? "AVAssetWriter 状态 \(status.rawValue)") + recoveryHint
             )
         }
         guard counters.written > 0 else {
-            try? FileManager.default.removeItem(at: url)
+            try? RecordingRecovery.removeWorkingFiles(for: file)
+            lease?.clear()
             throw RecordingError.noFramesCaptured
         }
 
         let recorded = audioTracks.filter { $0.value.buffersWritten > 0 }
-        for source in AudioSource.allCases where audioTracks[source] != nil && recorded[source] == nil {
+        for source in RecordingAudioSource.allCases where audioTracks[source] != nil && recorded[source] == nil {
             warnings.append("没有收到\(source.title)的音频数据。")
         }
-        if recorded.count > 1 {
-            do {
-                try await RecordingAudioMix.combineTracks(in: url, format: format)
-            } catch {
-                DebugLog.log("recorder: audio mix failed: \(error.localizedDescription)")
-                warnings.append("音频混合失败，已将系统声音和麦克风保留为两条音轨。")
-            }
+
+        let published: RecordingRecovery.Result
+        do { published = try await RecordingRecovery.finalize(file, remuxVideo: false) }
+        catch {
+            let hint = lease == nil ? "临时录像保留在 \(file.workingURL.path)。" : "可从「恢复上次录屏」重试。"
+            throw RecordingError.writerUnavailable("\(error.localizedDescription)。\(hint)")
         }
+        warnings.append(contentsOf: published.warnings)
+        lease?.clear()
 
         return RecordingResult(
-            url: url,
+            url: published.url,
             elapsed: elapsed,
             pixelSize: pixelSize,
             framesWritten: counters.written,
@@ -453,7 +493,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         switch type {
         case .screen:
             guard Self.isCompleteFrame(sampleBuffer) else { return }
-            Self.appendVideo(sampleBuffer, box: box)
+            guard box.accepting else { return }
+            let time = ProcessInfo.processInfo.systemUptime
+            box.lastScreenSample = sampleBuffer
+            box.lastScreenSampleTime = time
+            Self.appendVideo(sampleBuffer, source: sampleBuffer.presentationTimeStamp, observedAt: time, box: box)
         case .audio:
             Self.appendAudio(sampleBuffer, from: .system, box: box)
         case .microphone:
@@ -467,10 +511,19 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         let message = error.localizedDescription
+        let source = ObjectIdentifier(stream)
         DebugLog.log("recorder: stream stopped with error: \(message)")
         Task { @MainActor [weak self] in
-            self?.streamError = message
+            guard let self, let stream = self.stream, ObjectIdentifier(stream) == source else { return }
+            self.handleStreamInterruption(message)
         }
+    }
+
+    private func handleStreamInterruption(_ message: String) {
+        guard streamError == nil else { return }
+        streamError = message
+        queue.sync { box.accepting = false }
+        onStreamInterrupted?()
     }
 
     /// ScreenCaptureKit also emits idle/blank frames; only `.complete` carries
@@ -487,7 +540,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return status == .complete
     }
 
-    nonisolated private static func appendVideo(_ sampleBuffer: CMSampleBuffer, box: WriterBox) {
+    nonisolated private static func appendVideo(
+        _ sampleBuffer: CMSampleBuffer, source: CMTime, observedAt time: TimeInterval, box: WriterBox
+    ) {
         box.framesIn += 1
         guard box.accepting,
               let input = box.videoInput,
@@ -497,7 +552,6 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             box.framesDropped += 1
             return
         }
-        let source = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         guard source.isValid else { return }
 
         if !box.sessionStarted {
@@ -530,15 +584,37 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
               let retimed = retimed(sampleBuffer, to: output),
               input.append(retimed) else { return }
         box.lastVideoOutput = output
+        box.lastVideoWriteTime = time
         box.framesOut += 1
     }
 
+    /// A static screen can produce no complete frames for minutes. Keep the
+    /// video timeline and its periodic fragments moving with the last image.
+    nonisolated private static func repeatStillFrame(
+        box: WriterBox, at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        minimumGap: TimeInterval = 0.35
+    ) {
+        guard box.accepting, !box.isPaused, let sample = box.lastScreenSample,
+              time - box.lastVideoWriteTime >= minimumGap else { return }
+        let delta = CMTime(seconds: max(0, time - box.lastScreenSampleTime), preferredTimescale: 60_000)
+        appendVideo(sample, source: sample.presentationTimeStamp + delta, observedAt: time, box: box)
+    }
+
+    private func startStillFrameTimer() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(30))
+        timer.setEventHandler { [box] in Self.repeatStillFrame(box: box) }
+        stillFrameTimer = timer
+        timer.resume()
+    }
+
     nonisolated private static func appendAudio(
-        _ sampleBuffer: CMSampleBuffer, from audioSource: AudioSource, box: WriterBox
+        _ sampleBuffer: CMSampleBuffer, from audioSource: RecordingAudioSource, box: WriterBox
     ) {
         guard box.accepting,
               !box.isPaused, box.pauseSource == nil,
-              var track = box.audioTracks[audioSource], box.writer?.status == .writing else { return }
+              var track = box.audioTracks[audioSource], box.writer?.status == .writing,
+              track.writer.status == .writing else { return }
         // Audio may arrive before the first video frame; the writer session
         // only exists after that frame.
         guard let base = box.baseSource else { return }
@@ -547,6 +623,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
         var output = CMTimeSubtract(CMTimeSubtract(source, base), box.pausedOffset)
         guard output.isNumeric, output >= .zero else { return }
+        if !track.sessionStarted {
+            track.writer.startSession(atSourceTime: .zero)
+            track.sessionStarted = true
+            box.audioTracks[audioSource] = track
+        }
         if output < track.lastEnd {
             // A tiny clock conversion rounding error is safe to snap. Drop
             // larger overlaps, such as buffers queued around a pause boundary.
@@ -560,6 +641,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         track.lastEnd = duration.isNumeric && duration > .zero
             ? output + duration : output + CMTime(value: 1, timescale: 48_000)
         track.buffersWritten += 1
+        track.meter.observe(peak: RecordingAudioMeter.peak(in: sampleBuffer), at: ProcessInfo.processInfo.systemUptime)
         box.audioTracks[audioSource] = track
     }
 
@@ -605,6 +687,26 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     // MARK: - Helpers
+
+    private static func audioTrack(for source: RecordingAudioSource, file: RecordingFile) throws -> AudioTrack {
+        let writer = try AVAssetWriter(outputURL: file.audioURL(for: source), fileType: .mp4)
+        RecordingRecovery.prepareWriter(writer)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVNumberOfChannelsKey: source.channels,
+            AVSampleRateKey: 48_000,
+            AVEncoderBitRateKey: source.bitrate
+        ]
+        guard writer.canApply(outputSettings: settings, forMediaType: .audio) else {
+            throw RecordingError.writerUnavailable(source.title)
+        }
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { throw RecordingError.writerUnavailable(source.title) }
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? RecordingError.writerUnavailable(source.title) }
+        return AudioTrack(writer: writer, input: input)
+    }
 
     private static func authorizeMicrophone() async -> Bool {
         // TCC terminates the process if a development or modified app bundle
@@ -657,41 +759,48 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func waitForFirstFrame(timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while !Task.isCancelled, Date() < deadline {
-            if queue.sync(execute: { box.framesIn > 0 }) { return true }
+        while !Task.isCancelled, streamError == nil, Date() < deadline {
+            if framesWritten > 0 { return true }
             try? await Task.sleep(nanoseconds: 30_000_000)
         }
-        return queue.sync { box.framesIn > 0 }
+        return framesWritten > 0
     }
 
     /// Stop delivery before releasing the inputs and deleting the partial file.
     private func discardSession() async throws {
         machine.reset()
+        stillFrameTimer?.cancel()
+        stillFrameTimer = nil
+        let lease = recoveryLease
+        recoveryLease = nil
+        try? lease?.markDiscarded()
         defer {
             endActivity()
             onStateChange?(state)
+            withExtendedLifetime(lease) {}
         }
         queue.sync {
             box.accepting = false
             box.isPaused = true
+            box.lastScreenSample = nil
         }
         if let stream {
             self.stream = nil
             try? await stream.stopCapture()
         }
         let writer = box.writer
-        let url = outputURL
-        outputURL = nil
+        let file = recordingFile
+        recordingFile = nil
+        let tracks = queue.sync { box.audioTracks }
         queue.sync {
             box.writer = nil
             box.videoInput = nil
             box.audioTracks.removeAll()
         }
         if let writer, writer.status == .writing { writer.cancelWriting() }
-        if let url {
-            do { try FileManager.default.removeItem(at: url) }
-            catch let error as CocoaError where error.code == .fileNoSuchFile {}
-        }
+        for track in tracks.values where track.writer.status == .writing { track.writer.cancelWriting() }
+        if let file { try RecordingRecovery.removeWorkingFiles(for: file) }
+        lease?.clear()
     }
 
     private func beginActivity() {

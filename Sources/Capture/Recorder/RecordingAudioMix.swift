@@ -64,11 +64,11 @@ enum RecordingAudioMix {
         return track
     }
 
-    private static func export(
+    static func export(
         _ asset: AVAsset, preset: String, to url: URL, as type: AVFileType, mix: AVAudioMix? = nil
     ) async throws {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else {
-            throw RecordingError.encoderFailed("无法创建音频导出任务")
+            throw RecordingError.encoderFailed("无法创建媒体导出任务")
         }
         session.audioMix = mix
         if #available(macOS 15.0, *) {
@@ -78,7 +78,7 @@ enum RecordingAudioMix {
             session.outputFileType = type
             await session.export()
             guard session.status == .completed else {
-                throw session.error ?? RecordingError.encoderFailed("无法导出混合音轨")
+                throw session.error ?? RecordingError.encoderFailed("无法完成媒体导出任务")
             }
         }
     }
