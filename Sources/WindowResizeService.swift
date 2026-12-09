@@ -13,7 +13,7 @@ enum WindowResizeError: LocalizedError, Equatable {
         case .minimized: return "请先从程序坞还原目标窗口，再调整尺寸。"
         case .notResizable: return "这个窗口不支持调整大小。"
         case .notMovable: return "这个窗口不支持移动。"
-        case .invalidSize: return "请输入有效的宽度和高度，两项都应为大于零的整数（单位：点）。"
+        case .invalidSize: return "请输入有效的长和宽，两项都应为大于零的整数（单位：点）。"
         case .unavailable: return "目标窗口已关闭或不可用。请重新选择窗口。"
         case .unresponsive: return "目标应用未响应，请稍后重试。"
         case .rejected: return "目标应用未能完成窗口尺寸调整。"
@@ -163,7 +163,12 @@ struct WindowResizeService {
         // Terminal cells and minimum sizes can overshoot or undershoot a tile.
         // Preserve its chosen edge with the size the application actually uses.
         let direction = zone.direction
-        let x = direction.dx > 0 ? frame.maxX - actual.width : frame.minX
+        let x: CGFloat
+        switch zone {
+        case .top, .bottom: x = (visibleFrame.midX - actual.width / 2).rounded(.down)
+        case .right, .topRight, .bottomRight: x = frame.maxX - actual.width
+        default: x = frame.minX
+        }
         let y = direction.dy < 0 ? frame.minY + actual.height : frame.maxY
         // If the window exceeds even the working area, keep the title bar and
         // the leading edge reachable. The far edges cannot both fit.

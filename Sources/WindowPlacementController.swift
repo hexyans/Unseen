@@ -1,7 +1,7 @@
 import AppKit
 
 enum WindowPlacementMode {
-    case held, menu
+    case held, controlHeld, menu
 }
 
 struct WindowPlacementPointer {
@@ -18,9 +18,10 @@ struct WindowPlacementChoice: Equatable {
 
     var frame: CGRect { zone.frame(in: visibleFrame, cycle: cycle) }
 
-    init?(_ pointer: WindowPlacementPointer?) {
+    init?(_ pointer: WindowPlacementPointer?, previous: WindowPlacementChoice? = nil) {
         guard let pointer, !pointer.visibleFrame.isEmpty,
-              let zone = WindowPlacementLayout.zone(at: pointer.location, in: pointer.screenFrame)
+              let zone = WindowPlacementLayout.zone(at: pointer.location, in: pointer.screenFrame,
+                                                     previous: previous?.screenFrame == pointer.screenFrame ? previous?.zone : nil)
         else { return nil }
         self.zone = zone
         screenFrame = pointer.screenFrame
@@ -31,7 +32,7 @@ struct WindowPlacementChoice: Equatable {
 @MainActor
 protocol WindowPlacementSurface: AnyObject {
     func sample() -> WindowPlacementPointer?
-    func start(_ event: @escaping (WindowPlacementInputEvent) -> Void)
+    func start(mode: WindowPlacementMode, _ event: @escaping (WindowPlacementInputEvent) -> Void)
     func preview(_ choice: WindowPlacementChoice)
     func stop()
 }
@@ -51,7 +52,9 @@ private final class DesktopPlacementSurface: WindowPlacementSurface {
         return WindowPlacementPointer(location: location, screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
     }
 
-    func start(_ event: @escaping (WindowPlacementInputEvent) -> Void) { input.start(onEvent: event) }
+    func start(mode: WindowPlacementMode, _ event: @escaping (WindowPlacementInputEvent) -> Void) {
+        input.start(capturesInput: mode != .controlHeld, onEvent: event)
+    }
 
     func preview(_ choice: WindowPlacementChoice) {
         overlay.show(zone: choice.zone, screenFrame: choice.screenFrame,
@@ -75,15 +78,20 @@ final class WindowPlacementController {
 
     private let service: WindowResizeService
     private let surface: any WindowPlacementSurface
+    private let selectionFeedback: @MainActor () -> Void
     private let report: @MainActor (Error) -> Void
     private var session: Session?
     private var applying = false
 
     init(service: WindowResizeService = WindowResizeService(),
          surface: any WindowPlacementSurface = DesktopPlacementSurface(),
+         selectionFeedback: @escaping @MainActor () -> Void = {
+             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+         },
          report: @escaping @MainActor (Error) -> Void) {
         self.service = service
         self.surface = surface
+        self.selectionFeedback = selectionFeedback
         self.report = report
     }
 
@@ -95,20 +103,27 @@ final class WindowPlacementController {
             guard let choice = WindowPlacementChoice(surface.sample()) else { return }
             let started = Session(target: target, mode: mode, choice: choice)
             session = started
-            surface.start { [weak self] event in
+            surface.start(mode: mode) { [weak self] event in
                 guard let self, self.session?.id == started.id else { return }
                 self.handle(event)
             }
-            if let active = session, active.id == started.id { surface.preview(active.choice) }
-        } catch { report(error) }
+            if let active = session, active.id == started.id {
+                surface.preview(active.choice)
+                selectionFeedback()
+            }
+        } catch {
+            // Control also starts ordinary app shortcuts. A passive hold over
+            // the desktop or a nonresizable window must leave focus untouched.
+            if mode != .controlHeld { report(error) }
+        }
     }
 
     func releaseHotKey() {
-        if session?.mode == .held { confirm() }
+        if let session, session.mode != .menu { confirm() }
     }
 
     func cancelHotKey() {
-        if session?.mode == .held { cancel() }
+        if let session, session.mode != .menu { cancel() }
     }
 
     func cancel() {
@@ -120,9 +135,9 @@ final class WindowPlacementController {
     private func handle(_ event: WindowPlacementInputEvent) {
         switch event {
         case .pointerMoved: updateSelection()
-        case .cycle: cycle()
+        case .cycle: updateSelection(cycling: true)
         case .click:
-            if session?.mode == .held { cycle() } else { confirm() }
+            if session?.mode == .held { updateSelection(cycling: true) } else { confirm() }
         case .confirm: confirm()
         case .cancel: cancel()
         }
@@ -131,31 +146,25 @@ final class WindowPlacementController {
     /// Re-sample on a click or release as well: a final pointer move can arrive
     /// after the Carbon release event. The preview and the commit use one mapping.
     @discardableResult
-    private func updateSelection() -> Bool {
+    private func updateSelection(cycling: Bool = false, feedback: Bool = true) -> Bool {
         guard let previous = session?.choice else { return false }
-        guard var current = WindowPlacementChoice(surface.sample()) else {
+        guard var current = WindowPlacementChoice(surface.sample(), previous: previous) else {
             cancel()
             return false
         }
-        if current.zone == previous.zone && current.screenFrame == previous.screenFrame {
-            current.cycle = previous.cycle
-        }
+        let sameSector = current.zone == previous.zone && current.screenFrame == previous.screenFrame
+        if sameSector { current.cycle = previous.cycle }
+        if cycling && current.zone.supportsCycle { current.cycle = (current.cycle + 1) % 3 }
         if current != previous {
             session?.choice = current
             surface.preview(current)
+            if feedback && (!sameSector || current.cycle != previous.cycle) { selectionFeedback() }
         }
         return true
     }
 
-    private func cycle() {
-        guard updateSelection(), var choice = session?.choice, choice.zone.supportsCycle else { return }
-        choice.cycle = (choice.cycle + 1) % 3
-        session?.choice = choice
-        surface.preview(choice)
-    }
-
     private func confirm() {
-        guard updateSelection(), let finished = session else { return }
+        guard updateSelection(feedback: false), let finished = session else { return }
         applying = true
         cancel()
         Task {

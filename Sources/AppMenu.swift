@@ -247,6 +247,9 @@ enum AppMenuBuilder {
         guard let shortcut = shortcut(for: entry, settings: settings) else {
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
+            if entry == .windowPlacement, settings.windowPlacementHotKeyConfiguration.isControlOnly {
+                item.toolTip = "按住 \(settings.windowPlacementHotKeyConfiguration.displayString)，松开放置窗口"
+            }
             return
         }
         item.keyEquivalent = shortcut.key

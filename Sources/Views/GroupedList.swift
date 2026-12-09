@@ -92,6 +92,41 @@ struct GroupDivider: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var usesAdaptiveSettingsRows = false
+}
+
+/// Keeps each control in the same view hierarchy when resizing the settings window.
+private struct SettingsRowLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let layout = measure(subviews, width: proposal.width)
+        return CGSize(width: layout.width, height: layout.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = measure(subviews, width: bounds.width)
+        let labelY = layout.stacked ? bounds.minY : bounds.midY - layout.label.height / 2
+        let controlsY = layout.stacked ? bounds.maxY - layout.controls.height : bounds.midY - layout.controls.height / 2
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: labelY), proposal: ProposedViewSize(layout.label))
+        subviews[1].place(at: CGPoint(x: bounds.maxX - layout.controls.width, y: controlsY), proposal: ProposedViewSize(layout.controls))
+    }
+
+    private func measure(_ subviews: Subviews, width proposed: CGFloat?) -> (width: CGFloat, height: CGFloat, label: CGSize, controls: CGSize, stacked: Bool) {
+        let idealLabel = subviews[0].sizeThatFits(.unspecified)
+        let idealControls = subviews[1].sizeThatFits(.unspecified)
+        let gap: CGFloat = idealControls.width > 0 ? 22 : 0
+        let naturalWidth = idealLabel.width + gap + idealControls.width
+        let width = proposed.flatMap { $0.isFinite ? $0 : nil } ?? naturalWidth
+        let controls = subviews[1].sizeThatFits(ProposedViewSize(width: min(width, idealControls.width), height: nil))
+        let remaining = width - controls.width - gap
+        // Reserve enough space for the icon and a readable run of label text.
+        let stacked = gap > 0 && remaining < min(144, idealLabel.width)
+        let label = subviews[0].sizeThatFits(ProposedViewSize(width: stacked ? width : max(0, remaining), height: nil))
+        let height = stacked ? label.height + 7 + controls.height : max(label.height, controls.height)
+        return (width, height, label, controls, stacked)
+    }
+}
+
 /// One row: coloured glyph, title (and optional second line), trailing value
 /// and/or chevron, optionally a control.
 struct GroupRow<Trailing: View>: View {
@@ -106,6 +141,7 @@ struct GroupRow<Trailing: View>: View {
     var isEnabled: Bool = true
     var action: (() -> Void)?
     @ViewBuilder var trailing: Trailing
+    @Environment(\.usesAdaptiveSettingsRows) private var adaptive
 
     /// A row earns hover feedback only when it can actually be operated:
     /// either the whole row is a button (`action`), or it carries a control in
@@ -115,8 +151,8 @@ struct GroupRow<Trailing: View>: View {
         isEnabled && (action != nil || Trailing.self != EmptyView.self)
     }
 
-    var body: some View {
-        let row = HStack(spacing: 11) {
+    private var rowLabel: some View {
+        HStack(spacing: 11) {
             if let thumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
@@ -158,8 +194,11 @@ struct GroupRow<Trailing: View>: View {
                 }
             }
 
-            Spacer(minLength: 10)
+        }
+    }
 
+    private var accessories: some View {
+        HStack(spacing: 11) {
             trailing
 
             if let value {
@@ -174,6 +213,23 @@ struct GroupRow<Trailing: View>: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    var body: some View {
+        let row = Group {
+            if adaptive {
+                SettingsRowLayout {
+                    rowLabel
+                    accessories
+                }
+            } else {
+                HStack(spacing: 11) {
+                    rowLabel
+                    Spacer(minLength: 10)
+                    accessories
+                }
             }
         }
         .padding(.horizontal, 14)

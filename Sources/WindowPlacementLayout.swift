@@ -14,28 +14,31 @@ enum WindowPlacementZone: CaseIterable {
 
     func title(cycle: Int) -> String {
         guard supportsCycle else { return title }
-        switch max(0, cycle) % 3 {
-        case 1: return "\(title.prefix(1)) 1/3"
-        case 2: return "\(title.prefix(1)) 2/3"
-        default: return title
+        let step = max(0, cycle) % 3
+        guard step != 0 else { return title }
+        let fraction = step == 1 ? "1/3" : "2/3"
+        switch self {
+        case .top: return "上方 \(fraction) 宽"
+        case .bottom: return "下方 \(fraction) 宽"
+        default: return "\(title.prefix(1)) \(fraction)"
         }
     }
 
     var title: String {
         switch self {
         case .topLeft: "左上角"
-        case .top: "上半屏"
+        case .top: "上方居中"
         case .topRight: "右上角"
         case .left: "左半屏"
         case .maximize: "最大化"
         case .right: "右半屏"
         case .bottomLeft: "左下角"
-        case .bottom: "下半屏"
+        case .bottom: "下方居中"
         case .bottomRight: "右下角"
         }
     }
 
-    /// AppKit coordinates. The same directions drive the grid, ring glyphs and output frames.
+    /// AppKit coordinates, shared by the ring glyphs and output frames.
     var direction: CGVector {
         switch self {
         case .topLeft: CGVector(dx: -1, dy: 1)
@@ -59,31 +62,65 @@ enum WindowPlacementZone: CaseIterable {
         case 2: ratio = (2, 3)
         default: ratio = (1, 2)
         }
-        let xParts = direction.dx > 0 ? ratio.total - ratio.part : ratio.part
-        let yParts = direction.dy > 0 ? ratio.total - ratio.part : ratio.part
-        let splitX = available.minX + (available.width * xParts / ratio.total).rounded(.down)
-        let splitY = available.minY + (available.height * yParts / ratio.total).rounded(.down)
-        let minX = direction.dx > 0 ? splitX : available.minX
-        let maxX = direction.dx < 0 ? splitX : available.maxX
+        let splitY = available.minY + (available.height / 2).rounded(.down)
         let minY = direction.dy > 0 ? splitY : available.minY
         let maxY = direction.dy < 0 ? splitY : available.maxY
+        if self == .top || self == .bottom {
+            let width = (available.width * ratio.part / ratio.total).rounded(.down)
+            let x = available.minX + ((available.width - width) / 2).rounded(.down)
+            return CGRect(x: x, y: minY, width: width, height: maxY - minY)
+        }
+        let xParts = direction.dx > 0 ? ratio.total - ratio.part : ratio.part
+        let splitX = available.minX + (available.width * xParts / ratio.total).rounded(.down)
+        let minX = direction.dx > 0 ? splitX : available.minX
+        let maxX = direction.dx < 0 ? splitX : available.maxX
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 }
 
 enum WindowPlacementLayout {
-    /// The thirds belong to the entire display, including menu bar and Dock.
-    static func zone(at pointer: CGPoint, in screenFrame: CGRect) -> WindowPlacementZone? {
+    static let hubRadius: CGFloat = 51
+    static let ringRadius: CGFloat = 73
+    private static let sectors: [WindowPlacementZone] = [
+        .right, .topRight, .top, .topLeft, .left, .bottomLeft, .bottom, .bottomRight
+    ]
+
+    /// The menu is centered on the physical display, including the menu bar and Dock.
+    static func zone(at pointer: CGPoint, in screenFrame: CGRect,
+                     previous: WindowPlacementZone? = nil) -> WindowPlacementZone? {
         guard screenFrame.width > 0, screenFrame.height > 0,
               pointer.x >= screenFrame.minX, pointer.x <= screenFrame.maxX,
               pointer.y >= screenFrame.minY, pointer.y <= screenFrame.maxY else { return nil }
-        func direction(_ fraction: CGFloat) -> CGFloat {
-            if fraction < 1.0 / 3 { return -1 }
-            if fraction >= 2.0 / 3 { return 1 }
-            return 0
+        let dx = pointer.x - screenFrame.midX
+        let dy = pointer.y - screenFrame.midY
+        let shortRadius = min(screenFrame.width, screenFrame.height) / 2
+        let ring = min(ringRadius, shortRadius / 2)
+        let hub = ring * hubRadius / ringRadius
+        let radialSlop = min(4, hub * 0.1)
+        let threshold = switch previous {
+        case nil: hub
+        case .maximize: hub + radialSlop
+        default: hub - radialSlop
         }
-        let x = direction((pointer.x - screenFrame.minX) / screenFrame.width)
-        let y = direction((pointer.y - screenFrame.minY) / screenFrame.height)
-        return WindowPlacementZone.allCases.first { $0.direction == CGVector(dx: x, dy: y) }
+        if hypot(dx, dy) <= threshold { return .maximize }
+
+        // Keep the circular controls under the cursor. Beyond the rim, scale each
+        // axis toward a square so that even an ultrawide display has four usable corners.
+        func scaled(_ delta: CGFloat, halfExtent: CGFloat) -> CGFloat {
+            let distance = abs(delta)
+            guard distance > ring else { return delta }
+            let length = ring + (distance - ring) * (shortRadius - ring) / (halfExtent - ring)
+            return delta < 0 ? -length : length
+        }
+        let x = scaled(dx, halfExtent: screenFrame.width / 2)
+        let y = scaled(dy, halfExtent: screenFrame.height / 2)
+        let octant = atan2(y, x) / (.pi / 4)
+        let position = octant < 0 ? octant + 8 : octant
+        if let previous, let index = sectors.firstIndex(of: previous) {
+            let difference = abs(position - CGFloat(index))
+            // Keep the previous sector for an additional three degrees across its seam.
+            if min(difference, 8 - difference) <= 0.5 + 3.0 / 45 { return previous }
+        }
+        return sectors[Int(position.rounded()) % sectors.count]
     }
 }

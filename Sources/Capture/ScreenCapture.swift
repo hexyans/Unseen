@@ -217,6 +217,14 @@ enum OwnWindowCapture {
         ownerPID == ownPID && !capturable.contains(Int(windowNumber))
     }
 
+    nonisolated static func isRecordingChrome(
+        windowNumber: CGWindowID, ownerPID: pid_t?, ownPID: pid_t,
+        mainWindows: Set<Int>, cameraWindows: Set<CGWindowID>
+    ) -> Bool {
+        isCaptureChrome(windowNumber: windowNumber, ownerPID: ownerPID, ownPID: ownPID, capturable: mainWindows)
+            && !cameraWindows.contains(windowNumber)
+    }
+
     /// The same rule over an explicit window list, so callers and the self test
     /// can state the policy without depending on what else is on screen.
     static func numbers(in windows: [NSWindow]) -> Set<Int> {
@@ -1006,30 +1014,24 @@ enum ScreenCapture {
 
     // MARK: - Streaming lookup
 
-    /// The ScreenCaptureKit display for an AppKit screen plus every window
-    /// owned by this process.
-    ///
-    /// The recorder builds its `SCContentFilter` from these: passing the
-    /// current own-window list keeps the recording indicator, the history
-    /// panel and pinned images out of the video. The filter snapshots the list,
-    /// so callers that want the HUD excluded must order it on screen *before*
-    /// starting the stream.
-    static func displayAndOwnWindows(
-        matching screen: NSScreen,
-        keepingWindowNumbers: Set<CGWindowID> = []
-    ) async throws -> (display: SCDisplay, ownWindows: [SCWindow]) {
+    /// Snapshot the recording chrome after the indicator and selector are visible.
+    static func recordingDisplay(
+        matching screen: NSScreen
+    ) async throws -> (display: SCDisplay, excludedWindows: [SCWindow]) {
         let content = try await shareableContent()
         guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
             throw CaptureError.noDisplay
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        // `keepingWindowNumbers` is the camera overlay: it is registered for
-        // screenshot exclusion but must stay in the recording.
-        let ownWindows = content.windows.filter {
-            $0.owningApplication?.processID == ownPID
-                && !keepingWindowNumbers.contains($0.windowID)
+        let mainWindows = OwnWindowCapture.capturableWindowNumbers
+        let cameraWindows = CameraOverlayRegistry.activeWindowNumbers
+        let excluded = content.windows.filter {
+            OwnWindowCapture.isRecordingChrome(
+                windowNumber: $0.windowID, ownerPID: $0.owningApplication?.processID,
+                ownPID: ownPID, mainWindows: mainWindows, cameraWindows: cameraWindows
+            )
         }
-        return (display, ownWindows)
+        return (display, excluded)
     }
 
     // MARK: - Shared plumbing

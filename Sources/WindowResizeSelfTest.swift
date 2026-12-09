@@ -60,7 +60,7 @@ enum WindowResizeSelfTest {
         let pid: pid_t = 712345
         let access = Access()
         let first = Window("First")
-        let second = Window("Second")
+        let second = Window("项目笔记")
         let service = WindowResizeService(access: access)
         access.focused = first
         do {
@@ -131,6 +131,7 @@ enum WindowResizeSelfTest {
         check("window resize: the editor opens prefilled with the bound window's size",
               input.flatMap { WindowResizePanel.parseSize($0.stringValue) } == second.frameSize)
         check("window resize: opening the editor leaves the target untouched", second.writes.isEmpty && !panel.isVisible)
+        checkForm(controller, panel: panel, access: access, pid: pid, check)
         checkPaste(in: panel, check)
         if let input {
             input.stringValue = "400*300"
@@ -146,10 +147,192 @@ enum WindowResizeSelfTest {
             _ = controller.prepare(for: pid)
             let beforeCancel = first.writes
             let cancelled = controller.control(input, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:)))
-            check("window resize: Escape dismisses without modifying the window", cancelled && first.writes == beforeCancel)
+            // A second Return would write to the fake target if Escape left it bound.
+            _ = controller.control(input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+            await Task.yield()
+            check("window resize: Escape dismisses without modifying the window",
+                  cancelled && first.writes == beforeCancel && !panel.isVisible)
         }
+        await checkTwoStepEntry(check)
         checkLocalGeometry(check)
         checkEntryPoints(check)
+    }
+
+    private static func checkTwoStepEntry(_ check: (String, Bool) -> Void) async {
+        let access = Access()
+        let window = Window("尺寸输入测试")
+        access.focused = window
+        let controller = WindowResizePanel(service: WindowResizeService(access: access))
+
+        func openEditor() -> NSTextView? {
+            let panel = controller.prepare(for: 712346)
+            guard let view = panel.contentView else { return nil }
+            view.layoutSubtreeIfNeeded()
+            guard let input = textField(in: view), input.delegate === controller,
+                  panel.makeFirstResponder(input), !panel.isVisible else { return nil }
+            return input.currentEditor() as? NSTextView
+        }
+        func typeWidth(_ width: String, in editor: NSTextView, keypad: Bool = false) {
+            editor.selectAll(nil)
+            editor.insertText(width, replacementRange: editor.selectedRange())
+            let characters = keypad ? "\u{3}" : "\r"
+            guard let panel = editor.window as? NSPanel, !panel.isVisible,
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: keypad ? .numericPad : [],
+                                               timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                                               characters: characters, charactersIgnoringModifiers: characters,
+                                               isARepeat: false, keyCode: UInt16(keypad ? kVK_ANSI_KeypadEnter : kVK_Return)) else {
+                check("window resize: create the hidden panel's Return event", false)
+                return
+            }
+            check("window resize: the size field receives \(keypad ? "keypad Enter" : "Return") before the default button",
+                  panel.performKeyEquivalent(with: event))
+        }
+        func waitForWrite(_ count: Int) async {
+            let timeout = ContinuousClock.now + .seconds(1)
+            while window.writes.count < count && ContinuousClock.now < timeout {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        guard let editor = openEditor() else {
+            check("window resize: the hidden size field starts its real AppKit editing session", false)
+            return
+        }
+        typeWidth("400", in: editor)
+        await Task.yield()
+        check("window resize: first Return selects the current height after the typed width without applying",
+              editor.string == "400 × 600" && editor.selectedRange() == NSRange(location: 6, length: 3) && window.writes.isEmpty)
+        editor.insertText("300", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await waitForWrite(1)
+        check("window resize: second Return applies the replacement height",
+              window.writes == [CGSize(width: 400, height: 300)])
+
+        guard let keep = openEditor() else {
+            check("window resize: the field can be edited again after applying", false)
+            return
+        }
+        typeWidth("720", in: keep, keypad: true)
+        check("window resize: reopening offers the newly bound window's current height",
+              keep.string == "720 × 300" && keep.selectedRange() == NSRange(location: 6, length: 3) && window.writes.count == 1)
+        keep.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await waitForWrite(2)
+        check("window resize: pressing Return again accepts the offered height",
+              window.writes == [CGSize(width: 400, height: 300), CGSize(width: 720, height: 300)])
+
+        guard let cancel = openEditor() else {
+            check("window resize: the size field can start another edit", false)
+            return
+        }
+        typeWidth("0", in: cancel)
+        check("window resize: an invalid single width stays in the field for correction",
+              cancel.string == "0" && window.writes.count == 2)
+        typeWidth("500", in: cancel)
+        cancel.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        cancel.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await Task.yield()
+        check("window resize: Escape between width and height cancels the pending edit", window.writes.count == 2)
+    }
+
+    private static func checkForm(_ controller: WindowResizePanel, panel: NSPanel, access: Access,
+                                  pid: pid_t, _ check: (String, Bool) -> Void) {
+        guard let view = panel.contentView, let input = textField(in: view) else {
+            check("window resize: the size editor is available for offscreen layout checks", false)
+            return
+        }
+        func editableFields(in root: NSView) -> [NSTextField] {
+            if let field = root as? NSTextField, field.isEditable { return [field] }
+            return root.subviews.flatMap { editableFields(in: $0) }
+        }
+        func fittedHeight(_ state: String, fieldCount: Int) -> CGFloat {
+            view.layoutSubtreeIfNeeded()
+            let height = view.bounds.height
+            let fields = editableFields(in: view)
+            let fieldsFit = fields.allSatisfy { view.bounds.contains($0.convert($0.bounds, to: view)) }
+            print("[resize-layout] \(state) form=\(view.bounds.size) panel=\(panel.frame.size) top=\(panel.frame.maxY) fields=\(fields.count)")
+            check("window resize: \(state) has the expected editable controls inside the panel",
+                  height > 50 && abs(panel.frame.height - height) <= 1 &&
+                  fields.count == fieldCount && fieldsFit && !panel.isVisible)
+            return height
+        }
+        func edit(_ text: String) {
+            input.stringValue = text
+            input.currentEditor()?.string = text
+            controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: input))
+        }
+
+        let regular = fittedHeight("normal form", fieldCount: 1)
+        let originalTop = panel.frame.maxY
+        let originalText = input.stringValue
+        let originalWrites = access.focused?.writes
+        edit("0 × 300")
+        let handled = controller.control(input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        let invalid = fittedHeight("invalid size", fieldCount: 1)
+        check("window resize: invalid Return expands the form without applying or moving its top",
+              handled && invalid > regular && panel.frame.maxY == originalTop && access.focused?.writes == originalWrites)
+        edit(originalText)
+        check("window resize: correcting the input removes the message and restores the compact height",
+              fittedHeight("corrected size", fieldCount: 1) == regular && panel.frame.maxY == originalTop)
+
+        let light = renderForm(panel, appearance: .aqua)
+        let dark = renderForm(panel, appearance: .darkAqua)
+        if let path = ProcessInfo.processInfo.environment["UNSEEN_TEST_OUT"] {
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            for (name, bitmap) in [("light", light), ("dark", dark)] {
+                do {
+                    guard let data = bitmap?.representation(using: .png, properties: [:]) else {
+                        check("window resize: render the \(name) form", false)
+                        continue
+                    }
+                    try data.write(to: directory.appendingPathComponent("window-resize-\(name).png"), options: .atomic)
+                } catch { check("window resize: write the \(name) form (\(error))", false) }
+            }
+        }
+        check("window resize: the normal form renders distinctly in light and dark appearance",
+              light != nil && dark != nil && light?.representation(using: .png, properties: [:]) != dark?.representation(using: .png, properties: [:]))
+
+        func previewPixels() -> Data? {
+            guard let image = renderForm(panel, appearance: .darkAqua)?.cgImage else { return nil }
+            // The right quarter contains the miniature. The editor is to its left.
+            let inset = image.width * 3 / 4
+            let crop = CGRect(x: inset, y: 0, width: image.width - inset, height: image.height)
+            guard let miniature = image.cropping(to: crop) else { return nil }
+            return NSBitmapImageRep(cgImage: miniature).representation(using: .png, properties: [:])
+        }
+        edit("800 × 200")
+        let wide = previewPixels()
+        edit("200 × 800")
+        let tall = previewPixels()
+        check("window resize: editing dimensions redraws the aspect preview without a window write",
+              wide != nil && tall != nil && wide != tall && access.focused?.writes == originalWrites)
+
+        access.isTrusted = false
+        _ = controller.prepare(for: pid)
+        let permission = fittedHeight("permission request", fieldCount: 0)
+        access.isTrusted = true
+        _ = controller.prepare(for: nil)
+        let missing = fittedHeight("missing target", fieldCount: 0)
+        check("window resize: permission and target messages size themselves without reserving the input card",
+              missing < regular && permission < invalid && panel.frame.maxY == originalTop)
+        _ = controller.prepare(for: pid)
+        check("window resize: resolving a target restores the form and its original dimensions",
+              fittedHeight("resolved target", fieldCount: 1) == regular && input.stringValue == originalText)
+    }
+
+    /// Capture the real hosting view at Retina resolution without presenting its panel.
+    private static func renderForm(_ panel: NSPanel, appearance name: NSAppearance.Name) -> NSBitmapImageRep? {
+        guard let view = panel.contentView, let appearance = NSAppearance(named: name) else { return nil }
+        let previous = panel.appearance
+        defer { panel.appearance = previous }
+        panel.appearance = appearance
+        view.layoutSubtreeIfNeeded()
+        let size = view.bounds.size
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width * 2)),
+                                            pixelsHigh: Int(ceil(size.height * 2)), bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                            bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        bitmap.size = size
+        appearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: bitmap) }
+        return bitmap
     }
 
     private static func checkPaste(in panel: NSPanel, _ check: (String, Bool) -> Void) {
@@ -235,9 +418,13 @@ enum WindowResizeSelfTest {
         let upgraded = AppSettings.normalizedMenuBarOrder(customOrder.map(\.rawValue))
         check("window resize: upgrading a custom menu places the new action beside the keyboard tool",
               upgraded == [.keyDisplay, .windowResize] + oldOrder)
-        check("window resize: menu entry is visible by default and has no factory shortcut",
+        let factoryItem = AppMenuBuilder.statusMenu(settings: settings, target: NSApp).items.first {
+            $0.action == #selector(AppDelegate.resizeWindowFromMenu(_:))
+        }
+        check("window resize: the default menu and shortcut both use Command-O",
               !settings.isMenuBarEntryHidden(entry) && entry.hotKeyID == .windowResize &&
-                  !settings.hotKeyState(.windowResize).configuration.isBound)
+                  settings.hotKeyState(.windowResize).configuration.displayString == "⌘O" &&
+                  factoryItem?.keyEquivalent == "o" && factoryItem?.keyEquivalentModifierMask == [.command])
         settings[keyPath: fields.keyCode] = kVK_ANSI_1
         settings[keyPath: fields.modifiers] = controlKey | optionKey
         let reopened = AppSettings(defaults: defaults)
@@ -246,8 +433,17 @@ enum WindowResizeSelfTest {
         check("window resize: a user binding survives reload and appears on the menu command",
               item?.action == #selector(AppDelegate.resizeWindowFromMenu(_:)) && item?.keyEquivalent == "1" &&
                   item?.keyEquivalentModifierMask == [.control, .option])
-        reopened.restoreDefaultHotKey(.windowResize)
-        check("window resize: restoring the factory shortcut clears the binding",
-              !reopened.hotKeyState(.windowResize).configuration.isBound)
+        reopened[keyPath: fields.keyCode] = Int(HotKeyConfiguration.unbound.keyCode)
+        reopened[keyPath: fields.modifiers] = Int(HotKeyConfiguration.unbound.modifiers)
+        let cleared = AppSettings(defaults: defaults)
+        let clearedItem = AppMenuBuilder.statusMenu(settings: cleared, target: NSApp).items.first {
+            $0.action == #selector(AppDelegate.resizeWindowFromMenu(_:))
+        }
+        check("window resize: an explicitly cleared shortcut survives reopening and clears the menu",
+              cleared.hotKeyState(.windowResize).configuration == .unbound && clearedItem?.keyEquivalent == "")
+        cleared.restoreDefaultHotKey(.windowResize)
+        check("window resize: restoring the factory shortcut persists Command-O",
+              cleared.hotKeyState(.windowResize).configuration.displayString == "⌘O" &&
+              AppSettings(defaults: defaults).windowResizeHotKeyConfiguration == cleared.windowResizeHotKeyConfiguration)
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 @MainActor
 enum WindowPlacementInteractionTests {
@@ -40,12 +41,14 @@ enum WindowPlacementInteractionTests {
         var pointer: WindowPlacementPointer?
         var lastChoice: WindowPlacementChoice?
         var event: ((WindowPlacementInputEvent) -> Void)?
+        var lastMode: WindowPlacementMode?
         var starts = 0
         var stops = 0
 
         func sample() -> WindowPlacementPointer? { pointer }
-        func start(_ event: @escaping (WindowPlacementInputEvent) -> Void) {
+        func start(mode: WindowPlacementMode, _ event: @escaping (WindowPlacementInputEvent) -> Void) {
             self.event = event
+            lastMode = mode
             starts += 1
         }
         func preview(_ choice: WindowPlacementChoice) { lastChoice = choice }
@@ -64,8 +67,10 @@ enum WindowPlacementInteractionTests {
         let surface = Surface()
         let access = Access()
         var errors: [Error] = []
+        var feedbackCount = 0
         let controller = WindowPlacementController(service: WindowResizeService(access: access),
-                                                   surface: surface, report: { errors.append($0) })
+                                                   surface: surface, selectionFeedback: { feedbackCount += 1 },
+                                                   report: { errors.append($0) })
 
         func aim(_ x: CGFloat, _ y: CGFloat, display: CGRect = screen, workArea: CGRect = visible) {
             surface.pointer = WindowPlacementPointer(location: CGPoint(x: x, y: y),
@@ -82,10 +87,22 @@ enum WindowPlacementInteractionTests {
         check("placement gesture: press previews the pointer's existing zone immediately",
               surface.starts == 1 && surface.lastChoice?.zone == .left &&
               surface.lastChoice?.frame == CGRect(x: 0, y: 40, width: 600, height: 830) && bound.writes == 0)
+        aim(96, 455)
+        surface.event?(.pointerMoved)
+        check("placement feedback: opening produces one tick and movement within a sector is quiet", feedbackCount == 1)
+        // Straddle the left / upper-left seam on the ring itself.
+        for degrees in [156.0, 159.0, 156.0] {
+            let angle = degrees * .pi / 180
+            aim(screen.midX + 62 * cos(angle), screen.midY + 62 * sin(angle))
+            surface.event?(.pointerMoved)
+        }
+        check("placement feedback: small reversals around a seam keep the selection and haptic count stable",
+              surface.lastChoice?.zone == .left && feedbackCount == 1)
         aim(1140, 790)
         surface.event?(.pointerMoved)
         check("placement gesture: moving updates the preview only",
               surface.lastChoice?.zone == .topRight && bound.writes == 0)
+        check("placement feedback: entering a new sector produces one tick", feedbackCount == 2)
         // The release may arrive before the run loop delivered the final mouse-moved event.
         aim(80, 30)
         access.focus = Window()
@@ -94,6 +111,7 @@ enum WindowPlacementInteractionTests {
         check("placement gesture: release samples the final pointer and changes only the initially bound window",
               bound.frame == WindowPlacementZone.bottomLeft.frame(in: visible) && access.focus.writes == 0 &&
               access.lookups == 1 && surface.stops > 0)
+        check("placement feedback: releasing does not double-trigger the last selection", feedbackCount == 2)
 
         aim(75, 470)
         let next = access.focus
@@ -109,6 +127,7 @@ enum WindowPlacementInteractionTests {
         staleEvent?(.cancel)
         check("placement gesture: a prior session's callbacks cannot act on a new session",
               surface.event != nil && next.writes == 0)
+        let beforeCycle = feedbackCount
         surface.event?(.click)
         check("placement gesture: one held click previews one third",
               surface.lastChoice?.zone == .left && surface.lastChoice?.frame.width == 400 && next.writes == 0)
@@ -116,6 +135,7 @@ enum WindowPlacementInteractionTests {
         check("placement gesture: two held clicks preview two thirds", surface.lastChoice?.frame.width == 800)
         surface.event?(.click)
         check("placement gesture: a third click restores the half", surface.lastChoice?.frame.width == 600)
+        check("placement feedback: each explicit proportion change ticks once", feedbackCount == beforeCycle + 3)
         surface.event?(.click)
         aim(-1140, 450, display: second, workArea: secondVisible)
         surface.event?(.pointerMoved)
@@ -136,17 +156,71 @@ enum WindowPlacementInteractionTests {
         check("placement gesture: a menu click confirms the current zone", next.frame == WindowPlacementZone.right.frame(in: visible))
         aim(90, 450)
         controller.begin(for: pid, mode: .menu)
-        aim(650, 450)
+        aim(600, 450)
         surface.event?(.confirm)
         await waitFor { next.frame == visible }
         check("placement gesture: Return confirms a menu session using the current pointer", next.frame == visible)
 
+        // Feed the production gesture state machine directly, without installing
+        // a global monitor, posting an event, or opening a desktop surface.
+        let noTargetStarts = surface.starts
+        controller.begin(for: nil, mode: .controlHeld)
+        check("placement Control: holding over an app with no target leaves focus and alerts alone",
+              surface.starts == noTargetStarts && errors.isEmpty)
+
+        let control = HeldHotKey(registrationID: 17, onPress: {
+            controller.begin(for: pid, mode: .controlHeld)
+        }, onRelease: controller.releaseHotKey, onCancel: controller.cancelHotKey)
+        let gesture = WindowPlacementControlHold(control)
+        let startCount = surface.starts
+        let writesBefore = next.writes
+        func pressControl(_ code: Int = kVK_Control) {
+            gesture.receive(.flagsChanged, flags: .maskControl, modifierCode: code)
+        }
+        func releaseControl() {
+            gesture.receive(.flagsChanged, flags: [], modifierCode: kVK_Control)
+        }
+        pressControl()
+        releaseControl()
+        gesture.beginPendingHold()
+        check("placement Control: a short tap performs no action", surface.starts == startCount)
+        gesture.receive(.keyDown, flags: [])
+        pressControl()
+        gesture.beginPendingHold()
+        gesture.receive(.keyUp, flags: .maskControl)
+        releaseControl()
+        check("placement Control: a key held before Control cannot arm placement", surface.starts == startCount)
+        pressControl()
+        gesture.receive(.keyDown, flags: .maskControl)
+        gesture.receive(.keyUp, flags: .maskControl)
+        gesture.beginPendingHold()
+        releaseControl()
+        check("placement Control: a shortcut during the hold delay stays with its application", surface.starts == startCount)
+        for eventType: CGEventType in [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel] {
+            pressControl()
+            gesture.beginPendingHold()
+            gesture.receive(eventType, flags: .maskControl)
+            if eventType == .keyDown { gesture.receive(.keyUp, flags: .maskControl) }
+            releaseControl()
+            check("placement Control: input \(eventType.rawValue) cancels the passive preview without placing",
+                  surface.lastMode == .controlHeld && surface.event == nil && next.writes == writesBefore)
+        }
+        pressControl(kVK_RightControl)
+        gesture.beginPendingHold()
+        aim(95, 450)
+        releaseControl()
+        await waitFor { next.writes > writesBefore }
+        check("placement Control: the right Control key also commits the selected zone on release",
+              next.frame == WindowPlacementZone.left.frame(in: visible))
+
         access.isTrusted = false
         let startsBefore = surface.starts
+        let feedbackBefore = feedbackCount
         let lookupsBefore = access.lookups
         controller.begin(for: pid, mode: .held)
         check("placement gesture: a missing grant reports permission before installing the surface",
               errors.count == 1 && errors.first as? WindowResizeError == .permissionRequired &&
-              surface.starts == startsBefore && access.lookups == lookupsBefore && surface.event == nil)
+              surface.starts == startsBefore && access.lookups == lookupsBefore && surface.event == nil &&
+              feedbackCount == feedbackBefore)
     }
 }

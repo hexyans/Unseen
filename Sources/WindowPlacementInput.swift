@@ -14,7 +14,7 @@ final class WindowPlacementInput: NSObject, NSWindowDelegate {
     private var lastPointer: CGPoint?
     private var foregroundPID: pid_t?
 
-    func start(onEvent: @escaping (WindowPlacementInputEvent) -> Void) {
+    func start(capturesInput: Bool, onEvent: @escaping (WindowPlacementInputEvent) -> Void) {
         stop()
         let screens = NSScreen.screens
         guard !screens.isEmpty else { onEvent(.cancel); return }
@@ -22,25 +22,11 @@ final class WindowPlacementInput: NSObject, NSWindowDelegate {
         let pointer = NSEvent.mouseLocation
         lastPointer = pointer
         foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        for screen in screens {
-            let panel = WindowPlacementInputPanel(screenFrame: screen.frame)
-            panel.delegate = self
-            panel.handler = { [weak self] event in self?.handler?(event) }
-            panels.append(panel)
-            panel.orderFrontRegardless()
-        }
-        let keyPanel = panels.first { $0.frame.contains(pointer) } ?? panels.first
-        keyPanel?.makeKey()
+        if capturesInput { installPanels(on: screens, pointer: pointer) }
 
-        // Catch modified Tab/Return before AppKit tries the front application's menu.
-        // Keyboard traffic for any other window is left in its original responder chain.
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self,
-                  let panel = self.panels.first(where: { $0 === event.window || (event.window == nil && $0.isKeyWindow) }),
-                  panel.handleKey(event) else { return event }
-            return nil
-        }
-        let clock = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+        // Sample movement without taking focus during a Control hold. In an
+        // interactive session the timer also covers gaps between input panels.
+        let clock = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.samplePointer() }
         }
         clock.tolerance = 0.003
@@ -56,6 +42,29 @@ final class WindowPlacementInput: NSObject, NSWindowDelegate {
                               name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(environmentChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    private func installPanels(on screens: [NSScreen], pointer: CGPoint) {
+        for screen in screens {
+            let panel = WindowPlacementInputPanel(screenFrame: screen.frame)
+            panel.delegate = self
+            panel.handler = { [weak self] event in
+                if event == .pointerMoved { self?.samplePointer() } else { self?.handler?(event) }
+            }
+            panels.append(panel)
+            panel.orderFrontRegardless()
+        }
+        let keyPanel = panels.first { $0.frame.contains(pointer) } ?? panels.first
+        keyPanel?.makeKey()
+
+        // Catch modified Tab/Return before AppKit tries the front application's menu.
+        // Keyboard traffic for any other window is left in its original responder chain.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self,
+                  let panel = self.panels.first(where: { $0 === event.window || (event.window == nil && $0.isKeyWindow) }),
+                  panel.handleKey(event) else { return event }
+            return nil
+        }
     }
 
     func stop() {
@@ -121,6 +130,7 @@ final class WindowPlacementInputPanel: NSPanel {
         hasShadow = false
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = false
+        acceptsMouseMovedEvents = true
         title = "快捷放置窗口"
     }
 
@@ -146,6 +156,8 @@ final class WindowPlacementInputPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
+            handler?(.pointerMoved)
         case .leftMouseDown, .rightMouseDown:
             mouseButtonDown = event.buttonNumber
         case .leftMouseUp, .rightMouseUp:

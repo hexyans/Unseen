@@ -29,6 +29,22 @@ enum WindowPlacementBindingTests {
         check("placement shortcut: a new gesture can succeed after cancellation",
               Array(events.suffix(2)) == ["down", "up"])
 
+        let bothControls = [kVK_Control, kVK_RightControl].allSatisfy { code in
+            var recorder = ControlShortcutRecording()
+            let flags: [NSEvent.ModifierFlags] = [[], .control, [], []]
+            return flags.map { recorder.releasedAlone(keyCode: UInt16(code), flags: $0) } == [false, false, true, false]
+        }
+        check("placement recorder: either Control key records once on an uninterrupted release", bothControls)
+        var recorder = ControlShortcutRecording()
+        let chord: [(Int, NSEvent.ModifierFlags)] = [(kVK_Control, .control), (kVK_Option, [.control, .option]),
+                                                     (kVK_Option, .control), (kVK_Control, [])]
+        let chordResults = chord.map { code, flags in recorder.releasedAlone(keyCode: UInt16(code), flags: flags) }
+        check("placement recorder: a Control-Option chord does not record as Control", !chordResults.contains(true))
+        _ = recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: .control)
+        recorder.interrupt()
+        check("placement recorder: a key-down or click interrupts the Control candidate",
+              !recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: []))
+
         let suite = "UnseenPlacementBindings-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             check("placement: isolated preferences are available", false)
@@ -36,20 +52,35 @@ enum WindowPlacementBindingTests {
         }
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        check("placement shortcut: ships as Control-Option-Space",
-              settings.windowPlacementHotKeyConfiguration.displayString == "⌃⌥空格")
-        settings.windowResizeHotKeyKeyCode = kVK_ANSI_O
+        func menuItem(_ prefs: AppSettings) -> NSMenuItem? {
+            AppMenuBuilder.statusMenu(settings: prefs, target: NSApp)
+                .items.first { $0.action == #selector(AppDelegate.placeWindowFromMenu(_:)) }
+        }
+        let control = HotKeyConfiguration(keyCode: UInt32(kVK_Control), modifiers: UInt32(controlKey))
+        check("placement shortcut: new installations use Control alone",
+              settings.windowPlacementHotKeyConfiguration == control && control.displayString == "⌃ Control")
+        settings.windowResizeHotKeyKeyCode = kVK_ANSI_L
         settings.windowResizeHotKeyModifiers = cmdKey
         settings.windowPlacementHotKeyKeyCode = kVK_ANSI_4
         settings.windowPlacementHotKeyModifiers = optionKey
         let saved = AppSettings(defaults: defaults)
         check("window tools: bindings persist independently",
-              saved.windowResizeHotKeyConfiguration.displayString == "⌘O" &&
+              saved.windowResizeHotKeyConfiguration.displayString == "⌘L" &&
                   saved.windowPlacementHotKeyConfiguration.displayString == "⌥4")
+        let custom = menuItem(saved)
+        check("placement shortcut: the status command shows a custom key equivalent",
+              custom?.keyEquivalent == "4" && custom?.keyEquivalentModifierMask == [.option])
+        saved.windowPlacementHotKeyKeyCode = Int(HotKeyConfiguration.unbound.keyCode)
+        saved.windowPlacementHotKeyModifiers = Int(HotKeyConfiguration.unbound.modifiers)
+        let cleared = AppSettings(defaults: defaults)
+        let clearItem = menuItem(cleared)
+        check("placement shortcut: an explicitly cleared slot stays clear after reopening",
+              cleared.windowPlacementHotKeyConfiguration == .unbound &&
+                  clearItem?.keyEquivalent == "" && clearItem?.toolTip?.contains("⌃ Control") != true)
         saved.restoreDefaultHotKey(.windowPlacement)
         check("window tools: restoring placement preserves the resize binding",
               saved.windowResizeHotKeyConfiguration == settings.windowResizeHotKeyConfiguration &&
-                  saved.windowPlacementHotKeyConfiguration == .windowPlacement)
+                  saved.windowPlacementHotKeyConfiguration == control && AppSettings(defaults: defaults).windowPlacementHotKeyConfiguration == control)
 
         let oldOrder: [MenuBarEntry] = [.ocr, .windowResize, .keyDisplay, .settings, .quit]
         saved.menuBarItemOrder = oldOrder.map(\.rawValue)
@@ -58,11 +89,11 @@ enum WindowPlacementBindingTests {
         check("placement: upgraded custom menus keep existing order and hidden rows",
               Array(upgraded.prefix(4)) == [.ocr, .windowResize, .windowPlacement, .keyDisplay] &&
                   saved.isMenuBarEntryHidden(.windowResize) && saved.isMenuBarEntryHidden(.ocr))
-        let item = AppMenuBuilder.statusMenu(settings: saved, target: NSApp)
-            .items.first { $0.title == MenuBarEntry.windowPlacement.title }
+        let item = menuItem(saved)
         check("placement: the status command names its bound gesture",
               item?.action == #selector(AppDelegate.placeWindowFromMenu(_:)) &&
-                  item?.keyEquivalent == " " && item?.keyEquivalentModifierMask == [.control, .option])
+                  item?.keyEquivalent == "" && item?.keyEquivalentModifierMask == [] &&
+                  item?.toolTip?.contains("⌃ Control") == true)
     }
 
     private static func rendersSymbol(_ symbol: String) -> Bool {

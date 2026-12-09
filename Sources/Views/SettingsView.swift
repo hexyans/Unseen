@@ -105,6 +105,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             content
         }
+        .environment(\.usesAdaptiveSettingsRows, true)
         .overlay(alignment: .bottom) { toastView }
         .onAppear(perform: refreshPermissions)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -140,7 +141,7 @@ struct SettingsView: View {
         case .appearance: appearanceTab
         case .privacy: privacyTab
         case .storage: storageTab
-        case .usage: UsagePage(model: model)
+        case .usage: UsagePage(model: model, groupID: groupID)
         }
     }
 
@@ -302,7 +303,7 @@ struct SettingsView: View {
             .toggleStyle(NeutralSwitchStyle())
     }
 
-    /// One scrolling page with the header pinned to the top of the content.
+    /// The header and all selected groups share a continuous vertical scroll.
     private func page<Content: View>(
         _ subtitle: String,
         maxWidth: CGFloat? = 720,
@@ -319,6 +320,7 @@ struct SettingsView: View {
             .frame(maxWidth: maxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .id(groupID)
     }
 
     // MARK: - 截图
@@ -1559,7 +1561,7 @@ struct SettingsView: View {
                         subtitle: "用取色快捷键打开放大镜，点一下屏幕"
                     )
                 } else {
-                    HStack(spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
                         ForEach(settings.recentPickedColors, id: \.self) { hex in
                             Button {
                                 copyRecentColor(hex)
@@ -1580,7 +1582,6 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
                             .help("复制 #\(hex)")
                         }
-                        Spacer(minLength: 0)
                     }
                     .padding(14)
 
@@ -1616,7 +1617,7 @@ struct SettingsView: View {
     private var windowResizeTab: some View {
         page("选中一个窗口，输入精确尺寸，或将它快速放到屏幕指定位置。") {
             if isSelected(PageGroupID.windowResizeShortcut) {
-                group("快捷键与权限", footer: "调整大小可输入 400 × 300，单位为点，包含标题栏。按住快捷键，移动指针选择位置，松开放置窗口。在上下左右区域，单击或按 Tab 可切换半屏、三分之一和三分之二。通过菜单启动时，按 Tab 切换，单击或按回车确认。Esc 取消。") {
+                group("快捷键与权限", footer: "输入 400*300 后按回车应用。只输入长度时，回车会选中当前宽度。尺寸以点为单位，包含标题栏。按住放置快捷键，用指针选方向，松开确认。从菜单启动时，可按 Tab 切换分屏比例，单击或回车确认，Esc 取消。") {
                     hotKeyRow(hotKeySlot(.windowResize))
                     GroupDivider()
                     hotKeyRow(hotKeySlot(.windowPlacement))
@@ -1882,7 +1883,7 @@ struct SettingsView: View {
             page("启动、菜单栏内容、面板行为、钉图手势和偏好备份。") {
                 if isSelected(PageGroupID.startup) { generalStartupGroup }
                 if isSelected(PageGroupID.menuBar) {
-                    menuBarGroup(renameWidth: min(128, max(64, pane.size.width - 360)))
+                    menuBarGroup(renameWidth: min(128, max(64, pane.size.width - 210)))
                 }
                 if isSelected(PageGroupID.generalBehavior) { generalBehaviorGroup }
                 if isSelected(PageGroupID.pin) { generalPinGroup }
@@ -2114,7 +2115,9 @@ struct SettingsView: View {
             "框选前可用数字键锁定宽高比。框选后可用上面设置的快捷键切换标注工具。"
         case .capture:
             "全局键位，走系统 Hot Key API，不需要辅助功能权限。"
-        case .tools, .application:
+        case .tools:
+            "工具快捷键全局生效。快捷放置窗口支持单独按住 Control。"
+        case .application:
             "全局键位，走系统 Hot Key API。"
         }
     }
@@ -2151,7 +2154,8 @@ struct SettingsView: View {
                     conflictLabel: conflictLabel(for: slot.id),
                     isEnabled: slot.isEnabled,
                     showsDefaultButton: false,
-                    allowsBareDigits: slot.id.annotationTool != nil
+                    allowsBareDigits: slot.id.annotationTool != nil,
+                    allowsControlOnly: slot.id == .windowPlacement
                 ) { model.hotKeySettingsDidChange() }
                 .frame(width: HotKeyListMetrics.shortcutColumn, alignment: .leading)
                 .overlay(alignment: .leading) {
@@ -2496,6 +2500,8 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                         .help("从忽略名单里移除")
                     }
+                    .lineLimit(2)
+                    .help(bundleID)
 
                     if index < settings.ignoredBundleIDs.count - 1 {
                         GroupDivider()

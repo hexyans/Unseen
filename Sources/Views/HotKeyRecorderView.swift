@@ -2,6 +2,22 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
+/// A Control chord can also be recorded here. Commit Control alone only when
+/// its release closes a press that no other key or mouse button interrupted.
+struct ControlShortcutRecording {
+    private var candidate = false
+
+    mutating func releasedAlone(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        let isControl = keyCode == kVK_Control || keyCode == kVK_RightControl
+        let held = flags.intersection([.control, .shift, .option, .command, .function])
+        let complete = isControl && held.isEmpty && candidate
+        candidate = isControl && held == .control
+        return complete
+    }
+
+    mutating func interrupt() { candidate = false }
+}
+
 /// Click-to-record control for a global hotkey.
 ///
 /// This is the one shortcut slot the whole settings area uses. It has four
@@ -39,10 +55,13 @@ struct HotKeyRecorderView: View {
     /// the slot. Every other surface keeps the paired button.
     var showsDefaultButton: Bool = true
     var allowsBareDigits: Bool = false
+    var allowsControlOnly: Bool = false
     var onChange: () -> Void = {}
 
     @State private var isRecording = false
     @State private var monitor: Any?
+    @State private var controlRecording = ControlShortcutRecording()
+    @MainActor private static var endActiveRecording: (() -> Void)?
 
     /// The label area keeps this width, bound or not; the capsule adds 9 pt of
     /// padding on each side, for the 136 pt column the 快捷键 page reserves.
@@ -87,6 +106,9 @@ struct HotKeyRecorderView: View {
         // the slot would keep saying 按下快捷键… with a fresh binding behind it.
         .onChange(of: keyCode) { stopRecording() }
         .onChange(of: modifiers) { stopRecording() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            stopRecording()
+        }
         .onDisappear { stopRecording() }
     }
 
@@ -189,17 +211,33 @@ struct HotKeyRecorderView: View {
     }
 
     private var buttonHelp: String {
-        if isRecording { return "按下组合键；Esc 取消，Delete 清除" }
+        if isRecording {
+            return allowsControlOnly ? "按下组合键，或单独按下并松开 Control。Esc 取消，Delete 清除。"
+                : "按下组合键。Esc 取消，Delete 清除。"
+        }
         if let conflictLabel { return conflictLabel }
         return isBound ? "点击重新录制；右键可清除" : "点击录制快捷键"
     }
 
     private func startRecording() {
-        stopRecording()
+        Self.endActiveRecording?()
         isRecording = true
+        Self.endActiveRecording = { stopRecording() }
+        GlobalHotKeyCenter.shared.setModifierRecording(true)
 
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
-            guard event.type == .keyDown else { return nil }  // swallow modifier-only presses
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            switch event.type {
+            case .flagsChanged:
+                if allowsControlOnly, controlRecording.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) {
+                    record(.controlOnly)
+                }
+                return nil
+            case .keyDown:
+                controlRecording.interrupt()
+            default:
+                controlRecording.interrupt()
+                return event
+            }
 
             if Int(event.keyCode) == kVK_Escape {
                 MainActor.assumeIsolated { stopRecording() }
@@ -222,22 +260,26 @@ struct HotKeyRecorderView: View {
                 return nil
             }
 
-            let code = Int(event.keyCode)
-            let carbon = Int(mask)
-            MainActor.assumeIsolated {
-                keyCode = code
-                modifiers = carbon
-                stopRecording()
-                onChange()
-            }
+            record(pressed)
             return nil
         }
     }
 
+    private func record(_ configuration: HotKeyConfiguration) {
+        keyCode = Int(configuration.keyCode)
+        modifiers = Int(configuration.modifiers)
+        stopRecording()
+        onChange()
+    }
+
     private func stopRecording() {
+        guard isRecording else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         isRecording = false
+        controlRecording.interrupt()
+        Self.endActiveRecording = nil
+        GlobalHotKeyCenter.shared.setModifierRecording(false)
     }
 
     private func applyDefault() {

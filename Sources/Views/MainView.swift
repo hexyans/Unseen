@@ -75,7 +75,7 @@ struct MainView: View {
     /// exception: its middle column lists the four blocks and the right pane
     /// draws the selected one.
     @ViewBuilder
-    private var middleColumn: some View {
+    var middleColumn: some View {
         switch navigation.section {
         case .history, .pins: contentColumn
         // 相册 uses the ordinary three-column shape: the middle column lists
@@ -90,25 +90,30 @@ struct MainView: View {
 
     private var navColumn: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(NavItem.groups, id: \.0) { header, items in
-                        Text(header)
-                            .font(.system(size: 10, weight: .semibold))
-                            // Section labels are structure, not decoration: at
-                            // `.tertiary` they measured ~2.2:1 on the dark wash
-                            // and the four groups stopped reading as headings.
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 12)
-                            .padding(.bottom, 4)
-                        ForEach(items) { item in
-                            navRow(item)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(NavItem.groups, id: \.0) { header, items in
+                            Text(header)
+                                .font(.system(size: 10, weight: .semibold))
+                                // Section labels are structure, not decoration: at
+                                // `.tertiary` they measured ~2.2:1 on the dark wash
+                                // and the four groups stopped reading as headings.
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 12)
+                                .padding(.bottom, 4)
+                            ForEach(items) { item in
+                                navRow(item).id(item)
+                            }
                         }
                     }
+                    .padding(.top, 2)
+                    .padding(.horizontal, 8)
                 }
-                .padding(.top, 2)
-                .padding(.horizontal, 8)
+                .onChange(of: navigation.sidebarRevealRequest, initial: true) {
+                    proxy.scrollTo(navigation.item)
+                }
             }
 
             VStack(alignment: .leading, spacing: 3) {

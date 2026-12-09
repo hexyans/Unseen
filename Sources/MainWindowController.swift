@@ -263,10 +263,14 @@ enum PageGroupID {
 @MainActor
 @Observable
 final class NavigationState {
+    /// Includes requests to reopen the currently selected page after manually scrolling away.
+    private(set) var sidebarRevealRequest = 0
+
     var item: NavItem = .history {
         // Changing page must land on that page's first group, otherwise the
         // middle column would highlight a name the detail pane does not draw.
         didSet {
+            sidebarRevealRequest &+= 1
             guard item != oldValue else { return }
             groupID = Self.firstGroupID(for: item)
         }
@@ -310,7 +314,9 @@ final class NavigationState {
         case .pins: item = .pins
         case .album: item = .album
         case .capture: item = .capture
-        case .settings: if item.settingsSection == nil { item = .general }
+        case .settings:
+            if item.settingsSection == nil { item = .general }
+            else { sidebarRevealRequest &+= 1 }
         }
     }
 }
@@ -708,6 +714,7 @@ enum MainWindowTrafficLights {
 /// filters, list, mode bar) and a detail pane on the right.
 @MainActor
 final class MainWindowController {
+    static let minimumSize = NSSize(width: 820, height: 520)
     private let model: AppModel
     private let navigation: NavigationState
     private var window: MainWindow?
@@ -770,7 +777,7 @@ final class MainWindowController {
         // AppKit offers Enter Full Screen and the green button behaves as
         // users expect (full screen = no rounded corners, see `MainWindow`).
         window.collectionBehavior.insert(.fullScreenPrimary)
-        window.minSize = NSSize(width: 820, height: 520)
+        window.minSize = Self.minimumSize
         window.setFrameAutosaveName("MainWindow")
         // 纯色 is opaque; 半透明/液态玻璃 must stay transparent for the backdrop.
         window.applyBackgroundStyle(model.settings.backgroundStyleValue)

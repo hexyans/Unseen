@@ -58,7 +58,7 @@ enum OverlaySelfTest {
     }
 
     static var isOffscreenOnly: Bool {
-        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "scroll-appearance", "window-crop-offscreen", "window-resize-offscreen", "window-placement-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
+        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "settings-navigation-offscreen", "settings-architecture-offscreen", "scroll-appearance", "window-crop-offscreen", "window-resize-offscreen", "window-placement-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
     }
 
     @discardableResult
@@ -87,6 +87,23 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .solid
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
+        if focused == "settings-architecture-offscreen" {
+            runShortcutProfileTests()
+            runStatusMenuShortcutTests(into: outputDirectory)
+            runSettingsArchitectureTests(into: outputDirectory)
+            runHotKeyListTests(into: outputDirectory)
+            check("settings: architecture and shortcut layout fixtures stayed offscreen",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
+        if focused == "settings-navigation-offscreen" {
+            runSettingsNavigationTests()
+            await runSettingsNavigationLayoutTests(into: outputDirectory)
+            await SettingsScrollingSelfTest.run { check($0, $1) }
+            check("settings: the navigation suite has no visible windows",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
         if focused == "window-placement-offscreen" {
             WindowPlacementBindingTests.run { check($0, $1) }
             WindowPlacementLayoutSelfTest.run { check($0, $1) }
@@ -103,7 +120,10 @@ enum OverlaySelfTest {
             return result()
         }
         if focused == "recording-offscreen" {
+            runRecordingWindowFilterTests()
+            await RecordingFrameSelfTest.run { check($0, $1) }
             runRecordingStateMachineTests()
+            runRecordingSelectionTests(into: outputDirectory)
             runRecordingToolbarActionsTests(into: outputDirectory)
             runRecordingAudioPreferencesTests(into: outputDirectory)
             if let fixture = environment["UNSEEN_TEST_RECORDING_FIXTURES"] {
@@ -207,6 +227,7 @@ enum OverlaySelfTest {
         await runWindowPickTests(into: outputDirectory)
         runSizeChipTests(into: outputDirectory)
         runWindowChromeTests()
+        await runSettingsNavigationLayoutTests(into: outputDirectory)
         runSettingsArchitectureTests(into: outputDirectory)
         await runHotKeyClearEntryTests(into: outputDirectory)
         runStatusMenuShortcutTests(into: outputDirectory)
@@ -1039,7 +1060,7 @@ enum OverlaySelfTest {
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
             .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
-            .windowPlacement: "⌃⌥空格", .openPanel: "⌘P", .pin: "⇧⌘P"
+            .windowResize: "⌘O", .windowPlacement: "⌃ Control", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
               !settings.captureCursor && settings.captureCornerRadiusEnabled && settings.exportCornerRadius == 12
@@ -9629,9 +9650,143 @@ enum OverlaySelfTest {
 
     // MARK: - Settings information architecture (2026-10)
 
-    /// The left column's new grouping, the middle-column page groups, and the
-    /// fact that every settings page really draws a `GroupSlab`.
-    private static func runSettingsArchitectureTests(into directory: URL) {
+    private static func runSettingsNavigationLayoutTests(into directory: URL) async {
+        let suite = "UnseenNavigation-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("settings: initialize navigation fixture", false)
+            return
+        }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let previous = ProcessInfo.processInfo.environment["UNSEEN_HOME"]
+        setenv("UNSEEN_HOME", home.path, 1)
+        defer {
+            if let previous { setenv("UNSEEN_HOME", previous, 1) } else { unsetenv("UNSEEN_HOME") }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: home)
+        }
+        let model = AppModel(settings: AppSettings(defaults: defaults))
+        model.stopMonitoring()
+        let navigation = NavigationState()
+        let root = MainView(model: model, navigation: navigation)
+        let frame = NSRect(origin: .zero, size: MainWindowController.minimumSize)
+        let content = NSWindow.contentRect(forFrameRect: frame, styleMask: .titled)
+        let available = content.height - 2 * MainColumnMetrics.outerPadding
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: content, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func settle() async {
+            for _ in 0..<3 {
+                host.layoutSubtreeIfNeeded()
+                host.displayIfNeeded()
+                try? await Task.sleep(for: .milliseconds(12))
+            }
+        }
+
+        func scroller(at x: CGFloat, in view: NSView) -> NSScrollView? {
+            let rect = view.convert(view.bounds, to: host)
+            if let scroll = view as? NSScrollView, rect.minX <= x && x < rect.maxX { return scroll }
+            return view.subviews.lazy.compactMap { scroller(at: x, in: $0) }.first
+        }
+
+        func scroll(_ scroll: NSScrollView, fraction: CGFloat) {
+            guard let doc = scroll.documentView else { return }
+            let distance = max(0, doc.bounds.height - scroll.documentVisibleRect.height)
+            let y = doc.bounds.minY + distance * (doc.isFlipped ? fraction : 1 - fraction)
+            let origin = doc.convert(NSPoint(x: 0, y: y), to: scroll.contentView)
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+
+        func atEnd(_ scroll: NSScrollView) -> Bool {
+            guard let doc = scroll.documentView else { return false }
+            let visible = scroll.documentVisibleRect
+            return doc.bounds.height > visible.height + 1 && (doc.isFlipped
+                ? abs(visible.maxY - doc.bounds.maxY) < 2
+                : abs(visible.minY - doc.bounds.minY) < 2)
+        }
+
+        check("settings: history remains the first screen", navigation.item == .history && navigation.section == .history)
+        await settle()
+        let sidebarX = MainColumnMetrics.outerPadding + MainColumnMetrics.navigation / 2
+        guard let sidebar = scroller(at: sidebarX, in: host) else {
+            check("settings: sidebar exposes its native vertical scroll view", false)
+            return
+        }
+        scroll(sidebar, fraction: 0)
+        let initial = sidebar.documentVisibleRect.minY
+        scroll(sidebar, fraction: 0.5)
+        let halfway = sidebar.documentVisibleRect.minY
+        scroll(sidebar, fraction: 1)
+        check("settings: continuous scrolling reaches the last sidebar item in the minimum window",
+              abs(halfway - initial) > 1 && abs(sidebar.documentVisibleRect.minY - halfway) > 1
+                && atEnd(sidebar) && NavItem.groups.last?.1.last == .usage && navigation.item == .history,
+              "start=\(initial) middle=\(halfway) end=\(sidebar.documentVisibleRect.minY)")
+        scroll(sidebar, fraction: 0)
+        navigation.item = .usage
+        await settle()
+        check("settings: a deep link reveals the last sidebar item", atEnd(sidebar))
+        let end = sidebar.documentVisibleRect.minY
+        navigation.item = .storage
+        await settle()
+        check("settings: selecting an already visible neighbor preserves the offset",
+              abs(sidebar.documentVisibleRect.minY - end) < 1)
+        navigation.item = .usage
+        navigation.groupID = PageGroupID.usageSummary
+        await settle()
+        scroll(sidebar, fraction: 0)
+        navigation.show(.settings)
+        await settle()
+        check("settings: reopening the current page reveals it and keeps its selected group",
+              atEnd(sidebar) && navigation.groupID == PageGroupID.usageSummary)
+
+        let middleX = sidebarX + MainColumnMetrics.navigation / 2 + MainColumnMetrics.gutter + MainColumnMetrics.middle / 2
+        // These short lists already fit the supported window. Constrain their viewport
+        // to exercise actual movement in each shipping list, including the album groups.
+        window.setContentSize(NSSize(width: frame.width, height: 100))
+        for page in [NavItem.general, .capture, .album] {
+            navigation.item = page
+            await settle()
+            if let middle = scroller(at: middleX, in: host) {
+                scroll(middle, fraction: 0)
+                let start = middle.documentVisibleRect.minY
+                scroll(middle, fraction: 1)
+                check("settings: \(page.title) middle column scrolls to its last row",
+                      abs(middle.documentVisibleRect.minY - start) > 1 && atEnd(middle) && navigation.item == page,
+                      "start=\(start) end=\(middle.documentVisibleRect.minY)")
+            } else {
+                check("settings: \(page.title) has a native middle-column scroll view", false)
+            }
+        }
+        let shortcutRow = GroupRow(symbol: "keyboard", title: "调整窗口大小") {
+            Color.clear.frame(width: HotKeyListMetrics.shortcutColumn + HotKeyListMetrics.controlGap + HotKeyListMetrics.defaultColumn, height: 28)
+        }
+        .environment(\.usesAdaptiveSettingsRows, true)
+        func rowHeight(width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: shortcutRow.frame(width: width).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        check("settings: narrow rows put the controls below their label and wide shortcut rows keep their original height",
+              rowHeight(width: 294) >= 70 && rowHeight(width: 538) == HotKeyListMetrics.rowMinHeight)
+
+        for (page, group, filename) in [
+            (NavItem.hotkeys, PageGroupID.hotKeyGroup(.tools), "settings-navigation-minimum"),
+            (.general, PageGroupID.menuBar, "settings-menu-minimum"),
+            (.colorPicker, PageGroupID.colorPickerFormat, "settings-color-minimum")
+        ] {
+            navigation.item = page
+            navigation.groupID = group
+            let host = NSHostingView(rootView: root)
+            host.frame = NSRect(x: 0, y: 0, width: frame.width, height: available + 2 * MainColumnMetrics.outerPadding)
+            if let image = renderImage(of: host, appearance: .aqua) {
+                writePNG(image, to: directory.appendingPathComponent(filename + ".png"))
+            }
+        }
+    }
+
+    private static func runSettingsNavigationTests() {
         print("[settings] --- left column grouping ---")
         let groups = Dictionary(uniqueKeysWithValues: NavItem.groups)
         let screenshot = groups["截图与录屏"] ?? []
@@ -9774,7 +9929,15 @@ enum OverlaySelfTest {
             "sidebar=\(sidebarPages.count) modes=\(modePages.count) "
                 + "all=\(SettingsSection.allCases.count)"
         )
+    }
 
+    // Give whole-page fixtures room for every shortcut row, card heading and footer.
+    private static var fullSettingsFixtureHeight: CGFloat {
+        CGFloat(HotKeyBindingID.allCases.count) * (HotKeyListMetrics.rowMinHeight + 1) + 600
+    }
+
+    private static func runSettingsArchitectureTests(into directory: URL) {
+        runSettingsNavigationTests()
         print("[settings] --- middle-column page groups ---")
         check(
             "settings: there are eighteen settings pages (相册 is a separate page)",
@@ -9941,7 +10104,8 @@ enum OverlaySelfTest {
             guard let firstGroup = section.pageGroups.first else { continue }
             let root = SettingsView(model: model, section: section, groupID: firstGroup.id)
             let hosting = NSHostingView(rootView: root)
-            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: 620)
+            let height: CGFloat = section == .hotkeys ? Self.fullSettingsFixtureHeight : 620
+            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: height)
             hosting.appearance = NSAppearance(named: .darkAqua)
             hosting.layoutSubtreeIfNeeded()
             hosting.displayIfNeeded()
@@ -9981,7 +10145,7 @@ enum OverlaySelfTest {
                 section: tool.settingsSection
             )
             let hosting = NSHostingView(rootView: full)
-            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: 900)
+            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: Self.fullSettingsFixtureHeight)
             hosting.appearance = NSAppearance(named: .darkAqua)
             hosting.layoutSubtreeIfNeeded()
             hosting.displayIfNeeded()
@@ -10413,7 +10577,7 @@ enum OverlaySelfTest {
                     groupID: group.map(PageGroupID.hotKeyGroup) ?? PageGroupID.none
                 )
             )
-            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: 900)
+            hosting.frame = CGRect(x: 0, y: 0, width: 760, height: Self.fullSettingsFixtureHeight)
             hosting.appearance = NSAppearance(named: .darkAqua)
             hosting.layoutSubtreeIfNeeded()
             hosting.displayIfNeeded()
@@ -15763,14 +15927,14 @@ enum OverlaySelfTest {
             (.recording, "q", [.option], "⌥Q"),
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
-            (.windowPlacement, " ", [.control, .option], "⌃⌥空格"),
+            (.windowResize, "o", [.command], "⌘O"),
+            (.windowPlacement, "", [], ""),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),
             (.quit, "q", [.command], "⌘Q"),
             // No shortcut anywhere: no key, and therefore no glyph.
             (.camera, "", [], ""),
-            (.windowResize, "", [], ""),
             (.about, "", [], "")
         ]
 
@@ -15796,7 +15960,7 @@ enum OverlaySelfTest {
             mismatches.isEmpty ? "\(expected.count) rows" : mismatches.joined(separator: " ")
         )
 
-        let unboundEntries = expected.filter { $0.key.isEmpty }.map(\.entry)
+        let unboundEntries = expected.filter { $0.key.isEmpty && $0.entry != .windowPlacement }.map(\.entry)
         check(
             "status menu: an unbound row reserves no key and draws no placeholder",
             unboundEntries.allSatisfy { text(find($0, in: status)).isEmpty },
@@ -15810,6 +15974,11 @@ enum OverlaySelfTest {
             guard let id = entry.hotKeyID else { continue }
             let state = settings.hotKeyState(id)
             guard state.enabled, state.configuration.isBound else { continue }
+            if state.configuration.isControlOnly {
+                check("status menu: a held modifier is described in the placement tooltip",
+                      entry == .windowPlacement && find(entry, in: status)?.toolTip?.contains(state.configuration.displayString) == true)
+                continue
+            }
             boundRows += 1
             let shown = text(find(entry, in: status))
             if shown != state.configuration.displayString {
@@ -15958,7 +16127,7 @@ enum OverlaySelfTest {
             groupID: String = PageGroupID.none,
             appearance: NSAppearance.Name = .aqua,
             width: CGFloat,
-            height: CGFloat = 1800
+            height: CGFloat = OverlaySelfTest.fullSettingsFixtureHeight
         ) -> PageRender {
             let frame = CGRect(x: 0, y: 0, width: width, height: height)
             let container = NSView(frame: frame)
@@ -16167,7 +16336,7 @@ enum OverlaySelfTest {
             // for this render, then restore it.
             NSApp.appearance = NSAppearance(named: appearanceName)
 
-            let hotkeysPage = render(appearance: appearanceName, width: 1120, height: 1800)
+            let hotkeysPage = render(appearance: appearanceName, width: 1120, height: Self.fullSettingsFixtureHeight)
             let pageBytes = write(
                 hotkeysPage.image, as: "settings-hotkeys-full-\(name).png"
             )
@@ -16179,7 +16348,7 @@ enum OverlaySelfTest {
 
             let gap: CGFloat = 16
             let combined = NSView(
-                frame: CGRect(x: 0, y: 0, width: pane * 2 + gap, height: 1800)
+                frame: CGRect(x: 0, y: 0, width: pane * 2 + gap, height: Self.fullSettingsFixtureHeight)
             )
             combined.appearance = NSAppearance(named: appearanceName)
             combined.wantsLayer = true
@@ -16194,7 +16363,7 @@ enum OverlaySelfTest {
                     x: CGFloat(index) * (pane + gap),
                     y: 0,
                     width: pane,
-                    height: 1800
+                    height: Self.fullSettingsFixtureHeight
                 )
                 hosting.appearance = NSAppearance(named: appearanceName)
                 combined.addSubview(hosting)
@@ -18470,6 +18639,18 @@ enum OverlaySelfTest {
         }
     }
 
+    private static func runRecordingWindowFilterTests() {
+        let ownPID: pid_t = 42
+        func excluded(_ window: CGWindowID, ownerPID: pid_t) -> Bool {
+            OwnWindowCapture.isRecordingChrome(windowNumber: window, ownerPID: ownerPID,
+                                               ownPID: ownPID, mainWindows: [10], cameraWindows: [20])
+        }
+        check("recording: a visible Unseen main window stays in the recording", !excluded(10, ownerPID: ownPID))
+        check("recording: camera content stays visible while our other panels are excluded",
+              !excluded(20, ownerPID: ownPID) && excluded(30, ownerPID: ownPID))
+        check("recording: other applications stay in the recording", !excluded(40, ownerPID: 43))
+    }
+
     private static func runRecordingStateMachineTests() {
         var machine = RecordingStateMachine()
         check("recording: initial state is idle", machine.state == .idle)
@@ -19099,8 +19280,8 @@ enum OverlaySelfTest {
         )
         var ownProbeExcluded = false
         do {
-            let exclusion = try await ScreenCapture.displayAndOwnWindows(matching: screen)
-            ownProbeExcluded = exclusion.ownWindows.contains {
+            let exclusion = try await ScreenCapture.recordingDisplay(matching: screen)
+            ownProbeExcluded = exclusion.excludedWindows.contains {
                 $0.windowID == CGWindowID(magentaWindow.windowNumber)
             }
             check(
@@ -19344,7 +19525,7 @@ enum OverlaySelfTest {
                     )
                 }
 
-                if let (_, ownWindows) = try? await ScreenCapture.displayAndOwnWindows(
+                if let (_, ownWindows) = try? await ScreenCapture.recordingDisplay(
                     matching: screen
                 ) {
                     let overlayNumbers = Set(controller.panelWindowNumbersForTesting.map {

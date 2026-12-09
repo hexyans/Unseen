@@ -1475,9 +1475,7 @@ final class CaptureCoordinator {
         controller.onRecordingStarted = { [weak self] rect, _ in
             guard let self else { return }
             // Deliberately keeps `overlay`/`recordingOverlay`: the selector is
-            // the recording UI. The stream's own content filter excludes every
-            // window this process owns, so neither the mask, the border, the
-            // handles, the size chip nor the HUD can land in the video.
+            // the recording UI. The content filter excludes the selector and HUD.
             self.startRecording(region: rect)
         }
         controller.onRecordingPauseToggle = { [weak self] in

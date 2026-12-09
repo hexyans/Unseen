@@ -752,7 +752,7 @@ final class AppSettings {
             GlobalShortcutFields(\.cameraHotKeyKeyCode, \.cameraHotKeyModifiers, .cameraOverlay,
                                  (Key.cameraHotKeyKeyCode, Key.cameraHotKeyModifiers))
         case .windowResize:
-            GlobalShortcutFields(\.windowResizeHotKeyKeyCode, \.windowResizeHotKeyModifiers, .unbound,
+            GlobalShortcutFields(\.windowResizeHotKeyKeyCode, \.windowResizeHotKeyModifiers, .windowResize,
                                  (Key.windowResizeHotKeyKeyCode, Key.windowResizeHotKeyModifiers))
         case .windowPlacement:
             GlobalShortcutFields(\.windowPlacementHotKeyKeyCode, \.windowPlacementHotKeyModifiers, .windowPlacement,
@@ -1566,8 +1566,8 @@ final class AppSettings {
             Key.multiWindowHotKeyModifiers: Int(HotKeyConfiguration.multiWindowCapture.modifiers),
             Key.cameraHotKeyKeyCode: Int(HotKeyConfiguration.cameraOverlay.keyCode),
             Key.cameraHotKeyModifiers: Int(HotKeyConfiguration.cameraOverlay.modifiers),
-            Key.windowResizeHotKeyKeyCode: Int(HotKeyConfiguration.unbound.keyCode),
-            Key.windowResizeHotKeyModifiers: Int(HotKeyConfiguration.unbound.modifiers),
+            Key.windowResizeHotKeyKeyCode: Int(HotKeyConfiguration.windowResize.keyCode),
+            Key.windowResizeHotKeyModifiers: Int(HotKeyConfiguration.windowResize.modifiers),
             Key.windowPlacementHotKeyKeyCode: Int(HotKeyConfiguration.windowPlacement.keyCode),
             Key.windowPlacementHotKeyModifiers: Int(HotKeyConfiguration.windowPlacement.modifiers),
             Key.openSettingsHotKeyKeyCode: Int(HotKeyConfiguration.openSettings.keyCode),

@@ -269,6 +269,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func applicationBecameActive() {
         model.refreshAccessibilityStatus()
+        if model.settings.windowPlacementHotKeyConfiguration.isControlOnly, model.accessibilityTrusted,
+           GlobalHotKeyCenter.shared.lastErrors[.windowPlacement] != nil {
+            applyHotKeys()
+        }
     }
 
     /// Support hook: pop the status-bar menu open after launch so a screenshot
@@ -864,7 +868,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                  onRelease: { [weak self] in self?.windowPlacement.releaseHotKey() },
                  onCancel: { [weak self] in self?.windowPlacement.cancelHotKey() }) { [weak self] in
             guard let self else { return }
-            windowPlacement.begin(for: windowTargetPID(nil), mode: .held)
+            let mode: WindowPlacementMode = settings.windowPlacementHotKeyConfiguration.isControlOnly ? .controlHeld : .held
+            windowPlacement.begin(for: windowTargetPID(nil), mode: mode)
         }
 
         register(.capturePreset, true, settings.capturePresetHotKeyConfiguration) { [weak self] in

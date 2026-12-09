@@ -147,6 +147,11 @@ enum WindowPlacementServiceTests {
                   gridded.height == 460 && gridded.minY == visible.minY && gridded.maxX == visible.maxX)
 
             selected.rowHeight = nil
+            let top = WindowPlacementZone.top.frame(in: visible, cycle: 1)
+            let centered = try await service.place(target, in: top, zone: .top, visibleFrame: visible)
+            check("placement: a minimum-width top window stays centered on the working area",
+                  top.width == 480 && centered.width == 520 && centered.midX == visible.midX &&
+                  centered.maxY == visible.maxY)
             selected.minimum = CGSize(width: 1510, height: 1000)
             let oversize = try await service.place(target, in: bottom, zone: .bottomRight, visibleFrame: visible)
             check("placement: an oversized minimum keeps the title bar and left edge on the selected screen",

@@ -4,6 +4,7 @@ import SwiftUI
 /// database, plus a summary line underneath.
 struct UsagePage: View {
     @Bindable var model: AppModel
+    let groupID: String
 
     @State private var counts: [Date: Int] = [:]
     @State private var total = 0
@@ -12,21 +13,34 @@ struct UsagePage: View {
     private let weeks = 26
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
-                header
-                heatmapCard
-                summary
-                breakdown
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
+                    header.id(PageGroupID.usageHeatmap)
+                    heatmapCard
+                    summary.id(PageGroupID.usageSummary)
+                    breakdown.id(PageGroupID.usageWeek)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, SettingsPageMetrics.headerTopPadding)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, SettingsPageMetrics.headerTopPadding)
-            .padding(.bottom, 24)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .onChange(of: scrollTarget, initial: true) { _, target in
+                proxy.scrollTo(target, anchor: .top)
+            }
         }
         .task { load() }
         .onChange(of: model.totalCount) { _, _ in load() }
+    }
+
+    private var scrollTarget: String {
+        switch groupID {
+        case PageGroupID.usageWeek: PageGroupID.usageWeek
+        case PageGroupID.usageSummary where total > 0: PageGroupID.usageSummary
+        default: PageGroupID.usageHeatmap
+        }
     }
 
     private var header: some View {
@@ -193,15 +207,14 @@ struct Heatmap: View {
                             let count = counts[day] ?? 0
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                                 .fill(Self.color(for: count))
-                                .frame(width: cell, height: cell)
+                                .frame(minWidth: 0, maxWidth: cell, minHeight: cell, maxHeight: cell)
                                 .help("\(day.formatted(.dateTime.year().month().day()))：\(count) 条")
                         } else {
-                            Color.clear.frame(width: cell, height: cell)
+                            Color.clear.frame(minWidth: 0, maxWidth: cell, minHeight: cell, maxHeight: cell)
                         }
                     }
                 }
             }
         }
-        .fixedSize()
     }
 }

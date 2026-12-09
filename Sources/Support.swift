@@ -107,7 +107,8 @@ enum KeyCodeFormatter {
 
     /// e.g. `⌥⌘V`
     static func display(keyCode: UInt32, modifiers mask: UInt32) -> String {
-        modifierSymbols(mask) + keySymbol(keyCode)
+        if HotKeyConfiguration(keyCode: keyCode, modifiers: mask).isControlOnly { return "⌃ Control" }
+        return modifierSymbols(mask) + keySymbol(keyCode)
     }
 
     static func modifierSymbols(_ mask: UInt32) -> String {
@@ -152,7 +153,7 @@ enum KeyCodeFormatter {
         keyCode: UInt32,
         modifiers: UInt32
     ) -> (key: String, mask: NSEvent.ModifierFlags)? {
-        guard modifiers != 0 else { return nil }
+        guard modifiers != 0, !HotKeyConfiguration(keyCode: keyCode, modifiers: modifiers).isControlOnly else { return nil }
         let mask = eventModifiers(modifiers)
         if let special = menuSpecialKeys[keyCode] { return (special, mask) }
         guard let translated = translate(keyCode), translated.count == 1 else { return nil }

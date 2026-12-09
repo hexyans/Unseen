@@ -170,6 +170,7 @@ struct AlbumPage: View {
                         Text(subtitle)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
                     if let action {

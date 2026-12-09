@@ -115,13 +115,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             throw RecordingError.screenRecordingDenied
         }
 
-        // The camera picture-in-picture is a window owned by this process, but
-        // it is *content* for a recording (not chrome like the HUD), so it is
-        // deliberately kept out of the own-window exclusion list.
-        let (display, ownWindows) = try await ScreenCapture.displayAndOwnWindows(
-            matching: screen,
-            keepingWindowNumbers: CameraOverlayRegistry.activeWindowNumbers
-        )
+        let (display, excludedWindows) = try await ScreenCapture.recordingDisplay(matching: screen)
         try Task.checkCancellation()
         let scale = max(screen.backingScaleFactor, 1)
         let localRect = Self.localTopLeftRect(region: region, on: screen)
@@ -176,19 +170,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         RecordingRecovery.prepareWriter(writer)
 
         let frameRate = configuration.effectiveFrameRate
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(pixelSize.width),
-            AVVideoHeightKey: Int(pixelSize.height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: configuration.effectiveBitrate,
-                AVVideoMaxKeyFrameIntervalKey: max(1, frameRate * 2),
-                AVVideoMaxKeyFrameIntervalDurationKey: 2.0,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: frameRate
-            ]
-        ]
-        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: Self.videoSettings(
+            pixelSize: pixelSize, configuration: configuration
+        ))
         videoInput.expectsMediaDataInRealTime = true
         guard writer.canAdd(videoInput) else {
             throw RecordingError.writerUnavailable("无法创建 H.264 视频轨")
@@ -237,7 +221,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             streamConfiguration.sourceRect = localRect
         }
 
-        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
         let stream = SCStream(filter: filter, configuration: streamConfiguration, delegate: self)
         self.stream = stream
         streamError = nil
@@ -492,7 +476,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard sampleBuffer.isValid else { return }
         switch type {
         case .screen:
-            guard Self.isCompleteFrame(sampleBuffer) else { return }
+            guard Self.isUsableScreenFrame(sampleBuffer) else { return }
             guard box.accepting else { return }
             let time = ProcessInfo.processInfo.systemUptime
             box.lastScreenSample = sampleBuffer
@@ -526,9 +510,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         onStreamInterrupted?()
     }
 
-    /// ScreenCaptureKit also emits idle/blank frames; only `.complete` carries
-    /// real pixels.
-    nonisolated private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+    /// Use the initial image and subsequent updates, skipping stream status markers.
+    nonisolated static func isUsableScreenFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        guard sampleBuffer.imageBuffer != nil else { return false }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
             sampleBuffer,
             createIfNecessary: false
@@ -537,7 +521,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let status = SCFrameStatus(rawValue: raw) else {
             return true
         }
-        return status == .complete
+        // A static window may send its first image as .started and then only idle updates.
+        return status == .complete || status == .started
     }
 
     nonisolated private static func appendVideo(
@@ -687,6 +672,24 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     // MARK: - Helpers
+
+    static func videoSettings(pixelSize: CGSize, configuration: RecordingConfiguration) -> [String: Any] {
+        [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(pixelSize.width),
+            AVVideoHeightKey: Int(pixelSize.height),
+            AVVideoCompressionPropertiesKey: [
+                // Static screens produce irregular frame intervals. Frame reordering can
+                // make the fragment header unwritable when the next keyframe arrives.
+                AVVideoAllowFrameReorderingKey: false,
+                AVVideoAverageBitRateKey: configuration.effectiveBitrate,
+                AVVideoMaxKeyFrameIntervalKey: max(1, configuration.effectiveFrameRate * 2),
+                AVVideoMaxKeyFrameIntervalDurationKey: 2.0,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoExpectedSourceFrameRateKey: configuration.effectiveFrameRate
+            ]
+        ]
+    }
 
     private static func audioTrack(for source: RecordingAudioSource, file: RecordingFile) throws -> AudioTrack {
         let writer = try AVAssetWriter(outputURL: file.audioURL(for: source), fileType: .mp4)

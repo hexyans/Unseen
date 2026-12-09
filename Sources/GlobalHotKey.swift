@@ -22,7 +22,11 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let ocr = option(kVK_ANSI_W)
     static let colorPicker = option(kVK_ANSI_E)
     static let keyDisplay = option(kVK_ANSI_R)
-    static let windowPlacement = HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey))
+    static let windowResize = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(cmdKey))
+    static let controlOnly = HotKeyConfiguration(keyCode: UInt32(kVK_Control), modifiers: UInt32(controlKey))
+    static let windowPlacement = controlOnly
+
+    var isControlOnly: Bool { self == .controlOnly }
 
     static let delayCapture = HotKeyConfiguration.unbound
     static let multiWindowCapture = HotKeyConfiguration.unbound
@@ -295,7 +299,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .ocr: "框选后直接识别文字"
         case .colorPicker: "放大镜取色并复制"
         case .keyDisplay: "在屏幕上显示按下的组合键"
-        case .windowResize: "输入宽和高，调整当前窗口"
+        case .windowResize: "输入长和宽，调整当前窗口"
         case .windowPlacement: "按住快捷键，移动指针选择位置，松开放置窗口"
         case .record: "开始 / 停止整屏录制"
         case .openPanel: "打开剪贴板历史面板"
@@ -453,11 +457,9 @@ final class HeldHotKey {
     }
 }
 
-/// Registers system-wide hotkeys through the Carbon Hot Key API.
-///
-/// This deliberately avoids `NSEvent.addGlobalMonitorForEvents`, which would
-/// require the user to grant Accessibility / Input Monitoring access.
-/// `RegisterEventHotKey` needs no permission at all.
+/// Registers keyboard combinations through Carbon and the Control-only placement
+/// gesture through its passive modifier monitor.
+/// Carbon combinations remain available independently of Accessibility permission.
 @MainActor
 final class GlobalHotKeyCenter {
     static let shared = GlobalHotKeyCenter()
@@ -468,6 +470,8 @@ final class GlobalHotKeyCenter {
     // A queued release from a retired binding must never finish the next registration.
     private var nextHeldID: UInt32 = 0x8000_0000
     private var eventHandlerRef: EventHandlerRef?
+    private var controlMonitor: WindowPlacementControlMonitor?
+    private var modifierRecording = false
     private(set) var lastErrors: [HotKeyAction: String] = [:]
 
     private init() {}
@@ -495,6 +499,26 @@ final class GlobalHotKeyCenter {
         if onRelease != nil {
             registrationID = nextHeldID
             nextHeldID = (nextHeldID &+ 1) | 0x8000_0000
+        }
+        if configuration.isControlOnly {
+            guard action == .windowPlacement, let onRelease else {
+                lastErrors[action] = "单独按住 Control 仅用于快捷放置窗口。"
+                return false
+            }
+            let held = HeldHotKey(registrationID: registrationID, onPress: handler,
+                                  onRelease: onRelease, onCancel: onCancel)
+            let monitor = WindowPlacementControlMonitor(held: held)
+            guard monitor.start() else {
+                lastErrors[action] = AXIsProcessTrusted()
+                    ? "系统未能监听 Control。请检查输入监控权限，再返回 Unseen 重试。"
+                    : "快捷放置需要辅助功能权限。请授权后返回 Unseen。"
+                return false
+            }
+            if modifierRecording { monitor.setRecording(true) }
+            heldHandlers[action] = held
+            controlMonitor = monitor
+            lastErrors[action] = nil
+            return true
         }
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -524,7 +548,16 @@ final class GlobalHotKeyCenter {
         return true
     }
 
+    func setModifierRecording(_ recording: Bool) {
+        modifierRecording = recording
+        controlMonitor?.setRecording(recording)
+    }
+
     func unregister(_ action: HotKeyAction) {
+        if action == .windowPlacement {
+            controlMonitor?.stop()
+            controlMonitor = nil
+        }
         if let reference = references.removeValue(forKey: action) {
             UnregisterEventHotKey(reference)
         }
