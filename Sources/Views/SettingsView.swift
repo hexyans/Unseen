@@ -132,6 +132,7 @@ struct SettingsView: View {
         case .ocr: ocrTab
         case .colorPicker: colorPickerTab
         case .keyDisplay: keyDisplayTab
+        case .windowResize: windowResizeTab
         case .camera: cameraTab
         case .annotation: annotationTab
         case .general: generalTab
@@ -1611,6 +1612,31 @@ struct SettingsView: View {
     }
 
     // MARK: - 按键显示
+
+    private var windowResizeTab: some View {
+        page("选中一个窗口，输入精确尺寸，或将它快速放到屏幕指定位置。") {
+            if isSelected(PageGroupID.windowResizeShortcut) {
+                group("快捷键与权限", footer: "调整大小可输入 400 × 300，单位为点，包含标题栏。按住快捷键，移动指针选择位置，松开放置窗口。在上下左右区域，单击或按 Tab 可切换半屏、三分之一和三分之二。通过菜单启动时，按 Tab 切换，单击或按回车确认。Esc 取消。") {
+                    hotKeyRow(hotKeySlot(.windowResize))
+                    GroupDivider()
+                    hotKeyRow(hotKeySlot(.windowPlacement))
+                    GroupDivider()
+                    GroupRow(
+                        symbol: "hand.raised", color: .indigo, title: "辅助功能权限",
+                        subtitle: "用于调整其他应用的窗口",
+                        value: keyDisplayTrusted ? "已允许" : "未允许"
+                    ) {
+                        if !keyDisplayTrusted {
+                            NeutralCapsuleButton(title: "去授权", symbol: "arrow.up.forward.app") {
+                                KeyEventMonitor.requestAccessibilityPermission()
+                                KeyEventMonitor.openAccessibilitySettings()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private var keyDisplayTab: some View {
         page("录制或截图时在屏幕上显示最近按下的组合键。") {

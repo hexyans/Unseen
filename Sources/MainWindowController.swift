@@ -11,7 +11,7 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
     // modes live under 截图 → 截图); the cases survive so `SettingsSection`
     // can share their names for titles and symbols.
     case regionCapture, windowCapture, fixedSizeCapture, fullScreenCapture
-    case scrollCapture, recording, ocr, colorPicker, keyDisplay, camera
+    case scrollCapture, recording, ocr, colorPicker, keyDisplay, windowResize, camera
     case annotation
     // 应用设置 section.
     case general, hotkeys, appearance, usage, privacy, storage
@@ -33,6 +33,7 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
         case .ocr: "OCR"
         case .colorPicker: "取色"
         case .keyDisplay: "按键显示"
+        case .windowResize: HotKeyBindingID.windowResize.title
         case .camera: "摄像头"
         case .annotation: "标注"
         case .general: "通用"
@@ -59,6 +60,7 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
         case .ocr: "text.viewfinder"
         case .colorPicker: "eyedropper"
         case .keyDisplay: "keyboard"
+        case .windowResize: HotKeyBindingID.windowResize.symbol
         case .camera: "video"
         case .annotation: "pencil.tip"
         case .general: "gearshape"
@@ -84,7 +86,7 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
         case .album: SectionPalette.album
         case .capture, .regionCapture, .windowCapture, .fixedSizeCapture,
              .fullScreenCapture, .scrollCapture, .recording, .ocr,
-             .colorPicker, .keyDisplay, .camera, .annotation:
+             .colorPicker, .keyDisplay, .windowResize, .camera, .annotation:
             SectionPalette.capture
         case .general, .hotkeys, .appearance, .usage, .privacy, .storage:
             SectionPalette.settings
@@ -94,7 +96,7 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
     /// The capture-specific tools sit with the workflows they support.
     static let groups: [(String, [NavItem])] = [
         ("截图与录屏", [.capture, .scrollCapture, .annotation, .recording, .camera]),
-        ("辅助工具", [.ocr, .colorPicker, .keyDisplay]),
+        ("辅助工具", [.ocr, .colorPicker, .keyDisplay, .windowResize]),
         ("资料库", [.history, .pins, .album]),
         ("应用设置", [.general, .appearance, .hotkeys, .privacy, .storage, .usage])
     ]
@@ -236,6 +238,8 @@ enum PageGroupID {
     static let keyDisplayToggle = "key-display-toggle"
     static let keyDisplayPlacement = "key-display-placement"
 
+    static let windowResizeShortcut = "window-resize-shortcut"
+
     // 摄像头
     static let cameraToggle = "camera-toggle"
     static let cameraPlacement = "camera-placement"
@@ -318,7 +322,7 @@ final class NavigationState {
 /// `NavItem.groups` draws the same split in the left column.
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case regionCapture, windowCapture, fixedSizeCapture, fullScreenCapture
-    case scrollCapture, recording, ocr, colorPicker, keyDisplay, camera
+    case scrollCapture, recording, ocr, colorPicker, keyDisplay, windowResize, camera
     case annotation
     case general, hotkeys, appearance, usage, privacy, storage
 
@@ -381,6 +385,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
                 PageGroup(id: PageGroupID.colorPickerFormat, title: "复制格式", symbol: "eyedropper"),
                 PageGroup(id: PageGroupID.colorPickerRecent, title: "最近颜色", symbol: "swatchpalette")
             ]
+        case .windowResize:
+            [PageGroup(id: PageGroupID.windowResizeShortcut, title: "快捷键与权限", symbol: "command")]
         case .keyDisplay:
             [
                 PageGroup(id: PageGroupID.keyDisplayToggle, title: "开关与权限", symbol: "keyboard"),

@@ -22,6 +22,7 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let ocr = option(kVK_ANSI_W)
     static let colorPicker = option(kVK_ANSI_E)
     static let keyDisplay = option(kVK_ANSI_R)
+    static let windowPlacement = HotKeyConfiguration(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey))
 
     static let delayCapture = HotKeyConfiguration.unbound
     static let multiWindowCapture = HotKeyConfiguration.unbound
@@ -111,6 +112,8 @@ enum HotKeyAction: UInt32, CaseIterable {
     case pinClipboard = 24
     case togglePins = 25
     case openPins = 26
+    case windowResize = 27
+    case windowPlacement = 28
 }
 
 /// Every row that owns a configurable shortcut, in the order the
@@ -150,6 +153,8 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
     case ocr
     case colorPicker
     case keyDisplay
+    case windowResize
+    case windowPlacement
 
     // 应用
     case openPanel
@@ -210,6 +215,8 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .ocr: "OCR"
         case .colorPicker: "取色"
         case .keyDisplay: "按键显示"
+        case .windowResize: "调整窗口大小"
+        case .windowPlacement: "快捷放置窗口"
         case .record: "录屏"
         case .openPanel: "打开面板"
         case .pin: "钉图"
@@ -248,6 +255,8 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .ocr: "text.viewfinder"
         case .colorPicker: "eyedropper"
         case .keyDisplay: "keyboard"
+        case .windowResize: "arrow.up.left.and.arrow.down.right"
+        case .windowPlacement: "rectangle.split.2x2"
         case .record: "record.circle"
         case .openPanel: "doc.on.clipboard"
         case .pin: "pin.fill"
@@ -286,6 +295,8 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .ocr: "框选后直接识别文字"
         case .colorPicker: "放大镜取色并复制"
         case .keyDisplay: "在屏幕上显示按下的组合键"
+        case .windowResize: "输入宽和高，调整当前窗口"
+        case .windowPlacement: "按住快捷键，移动指针选择位置，松开放置窗口"
         case .record: "开始 / 停止整屏录制"
         case .openPanel: "打开剪贴板历史面板"
         case .pin: "不用打开面板，直接钉住最近一张图片"
@@ -344,7 +355,7 @@ enum HotKeyGroup: String, CaseIterable, Identifiable, Sendable {
                 .region, .window, .capturePreset, .fullScreen,
                 .scroll, .instantWindow, .instantFullScreen, .beautify
             ]
-        case .tools: [.record, .ocr, .colorPicker, .keyDisplay]
+        case .tools: [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement]
         case .application:
             [.openPanel, .pin, .pinClipboard, .togglePins, .openPins, .delayCapture, .multiWindow, .camera, .openSettings]
         }
@@ -412,6 +423,36 @@ private enum HotKeyIdentity {
     static let signature: OSType = 0x484D4342  // 'HMCB'
 }
 
+/// Rebinding or disabling a held shortcut cancels the gesture without committing it.
+@MainActor
+final class HeldHotKey {
+    let registrationID: UInt32
+    private let onPress: () -> Void
+    private let onRelease: () -> Void
+    private let onCancel: () -> Void
+    private var isDown = false
+
+    init(registrationID: UInt32, onPress: @escaping () -> Void,
+         onRelease: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.registrationID = registrationID
+        self.onPress = onPress
+        self.onRelease = onRelease
+        self.onCancel = onCancel
+    }
+
+    func receive(pressed: Bool) {
+        guard isDown != pressed else { return }
+        isDown = pressed
+        if pressed { onPress() } else { onRelease() }
+    }
+
+    func cancel() {
+        guard isDown else { return }
+        isDown = false
+        onCancel()
+    }
+}
+
 /// Registers system-wide hotkeys through the Carbon Hot Key API.
 ///
 /// This deliberately avoids `NSEvent.addGlobalMonitorForEvents`, which would
@@ -423,6 +464,9 @@ final class GlobalHotKeyCenter {
 
     private var references: [HotKeyAction: EventHotKeyRef] = [:]
     private var handlers: [HotKeyAction: () -> Void] = [:]
+    private var heldHandlers: [HotKeyAction: HeldHotKey] = [:]
+    // A queued release from a retired binding must never finish the next registration.
+    private var nextHeldID: UInt32 = 0x8000_0000
     private var eventHandlerRef: EventHandlerRef?
     private(set) var lastErrors: [HotKeyAction: String] = [:]
 
@@ -434,6 +478,8 @@ final class GlobalHotKeyCenter {
     func set(
         _ action: HotKeyAction,
         configuration: HotKeyConfiguration?,
+        onRelease: (() -> Void)? = nil,
+        onCancel: @escaping () -> Void = {},
         handler: @escaping () -> Void
     ) -> Bool {
         unregister(action)
@@ -445,11 +491,16 @@ final class GlobalHotKeyCenter {
             return true
         }
 
+        var registrationID = action.rawValue
+        if onRelease != nil {
+            registrationID = nextHeldID
+            nextHeldID = (nextHeldID &+ 1) | 0x8000_0000
+        }
         var reference: EventHotKeyRef?
         let status = RegisterEventHotKey(
             configuration.keyCode,
             configuration.modifiers,
-            EventHotKeyID(signature: HotKeyIdentity.signature, id: action.rawValue),
+            EventHotKeyID(signature: HotKeyIdentity.signature, id: registrationID),
             GetApplicationEventTarget(),
             0,
             &reference
@@ -462,7 +513,12 @@ final class GlobalHotKeyCenter {
         }
 
         references[action] = reference
-        handlers[action] = handler
+        if let onRelease {
+            heldHandlers[action] = HeldHotKey(registrationID: registrationID, onPress: handler,
+                                              onRelease: onRelease, onCancel: onCancel)
+        } else {
+            handlers[action] = handler
+        }
         lastErrors[action] = nil
         DebugLog.log("registered \(action) hotkey as \(configuration.displayString)")
         return true
@@ -473,6 +529,7 @@ final class GlobalHotKeyCenter {
             UnregisterEventHotKey(reference)
         }
         handlers[action] = nil
+        heldHandlers.removeValue(forKey: action)?.cancel()
     }
 
     /// Own bare Escape for the lifetime of a scrolling session.
@@ -509,8 +566,12 @@ final class GlobalHotKeyCenter {
         return registered
     }
 
-    fileprivate func fire(_ action: HotKeyAction) {
-        handlers[action]?()
+    private func fire(id: UInt32, pressed: Bool) {
+        if let action = HotKeyAction(rawValue: id) {
+            if pressed { handlers[action]?() }
+        } else {
+            heldHandlers.values.first { $0.registrationID == id }?.receive(pressed: pressed)
+        }
     }
 
     /// Test/support hook: invoke a registered handler as if its Carbon hotkey
@@ -518,6 +579,10 @@ final class GlobalHotKeyCenter {
     /// drive a real code path (e.g. open the panel) without synthesising
     /// keyboard events, which needs Accessibility permission of its own.
     func fireForTesting(_ action: HotKeyAction) -> Bool {
+        if let held = heldHandlers[action] {
+            held.receive(pressed: true)
+            return true
+        }
         guard let handler = handlers[action] else { return false }
         handler()
         return true
@@ -525,10 +590,9 @@ final class GlobalHotKeyCenter {
 
     private func installEventHandlerIfNeeded() {
         guard eventHandlerRef == nil else { return }
-        var specification = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var specifications = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         InstallEventHandler(
             GetApplicationEventTarget(),
             { _, event, _ -> OSStatus in
@@ -543,19 +607,20 @@ final class GlobalHotKeyCenter {
                     nil,
                     &identifier
                 )
-                guard status == noErr,
-                      identifier.signature == HotKeyIdentity.signature,
-                      let action = HotKeyAction(rawValue: identifier.id) else {
+                guard status == noErr, identifier.signature == HotKeyIdentity.signature else {
                     return OSStatus(eventNotHandledErr)
                 }
+                let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                let id = identifier.id
+                if !pressed && HotKeyAction(rawValue: id) != nil { return OSStatus(eventNotHandledErr) }
                 // Carbon delivers hot key events on the main run loop.
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { GlobalHotKeyCenter.shared.fire(action) }
+                    MainActor.assumeIsolated { GlobalHotKeyCenter.shared.fire(id: id, pressed: pressed) }
                 }
                 return noErr
             },
-            1,
-            &specification,
+            specifications.count,
+            &specifications,
             nil,
             &eventHandlerRef
         )
@@ -576,7 +641,8 @@ final class GlobalHotKeyCenter {
             &event
         ) == noErr, let event else { return }
 
-        var identifier = EventHotKeyID(signature: HotKeyIdentity.signature, id: action.rawValue)
+        let id = shared.heldHandlers[action]?.registrationID ?? action.rawValue
+        var identifier = EventHotKeyID(signature: HotKeyIdentity.signature, id: id)
         SetEventParameter(
             event,
             EventParamName(kEventParamDirectObject),

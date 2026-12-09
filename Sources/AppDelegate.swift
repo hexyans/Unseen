@@ -3,9 +3,11 @@ import Carbon.HIToolbox
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var model: AppModel!
     private var panelController: PanelController!
+    private lazy var windowResizePanel = WindowResizePanel()
+    private lazy var windowPlacement = WindowPlacementController(report: AppDelegate.reportPlacementError)
     private var quickLook: QuickLookController!
     private var navigation: NavigationState!
     private var mainWindow: MainWindowController!
@@ -567,6 +569,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             resultAlert.runModal()
         }
     }
+    @objc func resizeWindowFromMenu(_ sender: NSMenuItem?) {
+        windowResizePanel.show(for: windowTargetPID(sender))
+    }
+
+    @objc func placeWindowFromMenu(_ sender: NSMenuItem?) {
+        windowPlacement.begin(for: windowTargetPID(sender), mode: .menu)
+    }
+
+    private func windowTargetPID(_ sender: NSMenuItem?) -> pid_t? {
+        guard let app = (sender?.representedObject as? NSRunningApplication) ?? NSWorkspace.shared.frontmostApplication,
+              !app.isTerminated else { return nil }
+        return app.processIdentifier
+    }
+
+    private static func reportPlacementError(_ error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "无法放置窗口"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "好")
+        if (error as? WindowResizeError) == .permissionRequired {
+            alert.addButton(withTitle: "打开辅助功能设置")
+        }
+        if alert.runModal() == .alertSecondButtonReturn {
+            _ = KeyEventMonitor.requestAccessibilityPermission()
+            KeyEventMonitor.openAccessibilitySettings()
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // Resolve the status menu's caller before AppKit dispatches its action.
+        let caller = NSWorkspace.shared.frontmostApplication
+        for item in menu.items where item.action == #selector(resizeWindowFromMenu(_:)) ||
+                                     item.action == #selector(placeWindowFromMenu(_:)) {
+            item.representedObject = caller
+        }
+    }
+
     @objc func colorPickerFromMenu() { startColorPicker() }
     @objc func beautifyFromMenu() { startBeautify() }
     @objc func toggleCameraFromMenu() { capture.toggleCameraOverlay() }
@@ -693,7 +732,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Rebuilds the status item's menu from the current 菜单栏 preferences.
     private func refreshStatusMenu() {
         guard let statusItem, model != nil else { return }
-        statusItem.menu = AppMenuBuilder.statusMenu(settings: model.settings, target: self)
+        let menu = AppMenuBuilder.statusMenu(settings: model.settings, target: self)
+        menu.delegate = self
+        statusItem.menu = menu
     }
 
     /// Map the `UNSEEN_FIRE_HOTKEY` probe's name onto a real action. Only the
@@ -716,7 +757,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let registeredActions: [HotKeyAction] = [
             .openPanel, .pinLastImage, .screenshot, .ocr, .scroll, .record,
             .colorPicker, .beautify, .instantWindow, .instantFullScreen,
-            .windowCapture, .fullScreenCapture, .keyDisplay,
+            .windowCapture, .fullScreenCapture, .keyDisplay, .windowResize, .windowPlacement,
             .capturePreset, .delayCapture, .multiWindowCapture,
             .cameraOverlay, .openSettings, .pinClipboard, .togglePins, .openPins
         ]
@@ -738,12 +779,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ action: HotKeyAction,
             _ enabled: Bool,
             _ configuration: HotKeyConfiguration,
+            onRelease: (() -> Void)? = nil,
+            onCancel: @escaping () -> Void = {},
             _ handler: @escaping () -> Void
         ) {
             let center = GlobalHotKeyCenter.shared
             if !center.set(
                 action,
                 configuration: registration(enabled, configuration),
+                onRelease: onRelease,
+                onCancel: onCancel,
                 handler: handler
             ) {
                 errors[configuration] = center.lastErrors[action]
@@ -809,6 +854,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         register(.keyDisplay, settings.keyDisplayHotKeyEnabled, settings.keyDisplayHotKeyConfiguration) { [weak self] in
             self?.toggleKeyDisplayFromMenu()
+        }
+
+        register(.windowResize, true, settings.windowResizeHotKeyConfiguration) { [weak self] in
+            self?.resizeWindowFromMenu(nil)
+        }
+
+        register(.windowPlacement, true, settings.windowPlacementHotKeyConfiguration,
+                 onRelease: { [weak self] in self?.windowPlacement.releaseHotKey() },
+                 onCancel: { [weak self] in self?.windowPlacement.cancelHotKey() }) { [weak self] in
+            guard let self else { return }
+            windowPlacement.begin(for: windowTargetPID(nil), mode: .held)
         }
 
         register(.capturePreset, true, settings.capturePresetHotKeyConfiguration) { [weak self] in

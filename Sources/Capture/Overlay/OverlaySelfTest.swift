@@ -58,7 +58,7 @@ enum OverlaySelfTest {
     }
 
     static var isOffscreenOnly: Bool {
-        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "scroll-appearance", "window-crop-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
+        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "scroll-appearance", "window-crop-offscreen", "window-resize-offscreen", "window-placement-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
     }
 
     @discardableResult
@@ -87,6 +87,21 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .solid
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
+        if focused == "window-placement-offscreen" {
+            WindowPlacementBindingTests.run { check($0, $1) }
+            WindowPlacementLayoutSelfTest.run { check($0, $1) }
+            await WindowPlacementServiceTests.run { check($0, $1) }
+            await WindowPlacementInteractionTests.run { check($0, $1) }
+            check("window placement: the suite has no visible windows",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
+        if focused == "window-resize-offscreen" {
+            await WindowResizeSelfTest.run { check($0, $1) }
+            check("window resize: the suite has no visible windows",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
         if focused == "recording-offscreen" {
             runRecordingStateMachineTests()
             runRecordingToolbarActionsTests(into: outputDirectory)
@@ -185,6 +200,7 @@ enum OverlaySelfTest {
         }
         await runCaptureChecks(into: outputDirectory)
         if focused == "capture" { return result() }
+        await WindowResizeSelfTest.run { check($0, $1) }
         await runScrollEscapeTests()
         runScrollToolbarClickTests()
         runPolishTests(into: outputDirectory)
@@ -1007,7 +1023,7 @@ enum OverlaySelfTest {
 
     private static func runShortcutProfileTests() {
         check("shortcuts: recording is first in the tools group",
-              HotKeyGroup.tools.members == [.record, .ocr, .colorPicker, .keyDisplay])
+              HotKeyGroup.tools.members == [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement])
         check("shortcuts: scrolling capture sits between full screen and instant capture",
               HotKeyGroup.capture.members == [.region, .window, .capturePreset, .fullScreen,
                                               .scroll, .instantWindow, .instantFullScreen, .beautify])
@@ -1023,7 +1039,7 @@ enum OverlaySelfTest {
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
             .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
-            .openPanel: "⌘P", .pin: "⇧⌘P"
+            .windowPlacement: "⌃⌥空格", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
               !settings.captureCursor && settings.captureCornerRadiusEnabled && settings.exportCornerRadius == 12
@@ -9627,9 +9643,9 @@ enum OverlaySelfTest {
             screenshot == expectedScreenshot,
             "items=\(screenshot.map(\.rawValue))"
         )
-        let expectedTools: [NavItem] = [.ocr, .colorPicker, .keyDisplay]
+        let expectedTools: [NavItem] = [.ocr, .colorPicker, .keyDisplay, .windowResize]
         check(
-            "settings: 辅助工具 contains OCR, 取色 and 按键显示",
+            "settings: 辅助工具 contains OCR, 取色, 按键显示 and window resizing",
             tools == expectedTools,
             "items=\(tools.map(\.rawValue))"
         )
@@ -9695,11 +9711,10 @@ enum OverlaySelfTest {
             "tools=\(groups["辅助工具"]?.map(\.rawValue) ?? []) "
                 + "library=\(groups["资料库"]?.map(\.rawValue) ?? [])"
         )
-        let capturePages = Array(screenshot.dropFirst()) + tools
+        let toolPages = Array(screenshot.dropFirst()) + tools
         check(
-            "settings: every non-mode capture page maps to its own SettingsSection",
-            capturePages.allSatisfy { $0.settingsSection != nil }
-                && Set(capturePages.compactMap { $0.settingsSection }).count == 7
+            "settings: every capture and auxiliary tool maps to its own SettingsSection",
+            Set(toolPages.compactMap { $0.settingsSection }).count == toolPages.count
         )
 
         print("[settings] --- 截图: one entry, four modes ---")
@@ -9762,8 +9777,8 @@ enum OverlaySelfTest {
 
         print("[settings] --- middle-column page groups ---")
         check(
-            "settings: there are seventeen settings pages (相册 is a page, not a settings page)",
-            SettingsSection.allCases.count == 17,
+            "settings: there are eighteen settings pages (相册 is a separate page)",
+            SettingsSection.allCases.count == 18,
             "count=\(SettingsSection.allCases.count)"
         )
         check(
@@ -10011,8 +10026,8 @@ enum OverlaySelfTest {
         // actual NSMenu the status item installs.
         print("[settings] --- status menu contents ---")
         check(
-            "menu bar: the fourteen configurable rows keep a stable default order",
-            MenuBarEntry.defaultOrder.count == 14
+            "menu bar: the sixteen configurable rows keep a stable default order",
+            MenuBarEntry.defaultOrder.count == 16
                 && MenuBarEntry.defaultOrder == MenuBarEntry.allCases,
             "count=\(MenuBarEntry.defaultOrder.count)"
         )
@@ -10076,10 +10091,10 @@ enum OverlaySelfTest {
         settings.moveMenuBarEntry(.camera, offset: -1)
         check(
             "menu bar: the arrow buttons swap two adjacent rows",
-            Array(settings.menuBarOrderValue.prefix(11)) == [
+            Array(settings.menuBarOrderValue.prefix(13)) == [
                 .openClipboard, .captureRegion, .captureWindow, .capturePreset,
                 .captureFullScreen, .ocr, .scroll, .recording, .colorPicker,
-                .camera, .keyDisplay
+                .keyDisplay, .windowResize, .camera, .windowPlacement
             ],
             "order=\(settings.menuBarOrderValue.map(\.rawValue))"
         )
@@ -15733,7 +15748,7 @@ enum OverlaySelfTest {
             if mask.contains(.option) { symbols += "⌥" }
             if mask.contains(.shift) { symbols += "⇧" }
             if mask.contains(.command) { symbols += "⌘" }
-            return symbols + item.keyEquivalent.uppercased()
+            return symbols + (item.keyEquivalent == " " ? "空格" : item.keyEquivalent.uppercased())
         }
 
         let expected: [(entry: MenuBarEntry, key: String, mask: NSEvent.ModifierFlags, text: String)] = [
@@ -15748,12 +15763,14 @@ enum OverlaySelfTest {
             (.recording, "q", [.option], "⌥Q"),
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
+            (.windowPlacement, " ", [.control, .option], "⌃⌥空格"),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),
             (.quit, "q", [.command], "⌘Q"),
             // No shortcut anywhere: no key, and therefore no glyph.
             (.camera, "", [], ""),
+            (.windowResize, "", [], ""),
             (.about, "", [], "")
         ]
 
@@ -15776,7 +15793,7 @@ enum OverlaySelfTest {
         check(
             "status menu: every row prints the shortcut that invokes it",
             mismatches.isEmpty,
-            mismatches.isEmpty ? "14 rows" : mismatches.joined(separator: " ")
+            mismatches.isEmpty ? "\(expected.count) rows" : mismatches.joined(separator: " ")
         )
 
         let unboundEntries = expected.filter { $0.key.isEmpty }.map(\.entry)
@@ -16131,7 +16148,7 @@ enum OverlaySelfTest {
             HotKeyGroup.allCases.flatMap(\.members) == HotKeyBindingID.allCases
                 && HotKeyGroup.annotationTools.members.count == 12
                 && HotKeyGroup.capture.members.count == 8
-                && HotKeyGroup.tools.members.count == 4
+                && HotKeyGroup.tools.members.count == 6
                 && HotKeyGroup.application.members.count == 9,
             "blocks=" + HotKeyGroup.allCases
                 .map { "\($0.rawValue):\($0.members.count)" }.joined(separator: " ")

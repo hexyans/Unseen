@@ -22,6 +22,8 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
     case recording
     case colorPicker
     case keyDisplay
+    case windowResize
+    case windowPlacement
     case camera
     case about
     case settings
@@ -41,6 +43,8 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .recording: "开始 / 停止录屏"
         case .colorPicker: "取色"
         case .keyDisplay: "按键显示"
+        case .windowResize: HotKeyBindingID.windowResize.title
+        case .windowPlacement: HotKeyBindingID.windowPlacement.title
         case .camera: "摄像头画中画"
         case .about: "关于"
         case .settings: "设置"
@@ -60,6 +64,8 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .recording: "record.circle"
         case .colorPicker: "eyedropper"
         case .keyDisplay: "keyboard"
+        case .windowResize: HotKeyBindingID.windowResize.symbol
+        case .windowPlacement: HotKeyBindingID.windowPlacement.symbol
         case .camera: "video"
         case .about: "info.circle"
         case .settings: "gearshape"
@@ -80,6 +86,8 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .recording: "开始 / 停止整屏录制"
         case .colorPicker: "放大镜取色并复制"
         case .keyDisplay: "在屏幕上显示按下的组合键"
+        case .windowResize: HotKeyBindingID.windowResize.detail
+        case .windowPlacement: HotKeyBindingID.windowPlacement.detail
         case .camera: "录屏时显示摄像头画中画"
         case .about: "版本与版权信息"
         case .settings: "固定显示，不能隐藏"
@@ -125,6 +133,8 @@ extension MenuBarEntry {
         case .recording: .record
         case .colorPicker: .colorPicker
         case .keyDisplay: .keyDisplay
+        case .windowResize: .windowResize
+        case .windowPlacement: .windowPlacement
         case .camera: .camera
         case .about, .settings, .quit: nil
         }
@@ -146,7 +156,7 @@ enum AppMenuBuilder {
         mainMenu.addItem(editMenu())
         mainMenu.addItem(viewMenu(delegate: delegate))
         mainMenu.addItem(captureMenu(delegate: delegate))
-        mainMenu.addItem(windowMenu())
+        mainMenu.addItem(windowMenu(delegate: delegate))
         mainMenu.addItem(helpMenu(appName: appName, delegate: delegate))
 
         NSApp.mainMenu = mainMenu
@@ -320,6 +330,12 @@ enum AppMenuBuilder {
                 "",
                 target: target
             )
+
+        case .windowResize:
+            return add(to: menu, title, #selector(AppDelegate.resizeWindowFromMenu(_:)), "", target: target)
+
+        case .windowPlacement:
+            return add(to: menu, title, #selector(AppDelegate.placeWindowFromMenu(_:)), "", target: target)
 
         case .keyDisplay:
             let item = add(
@@ -498,12 +514,14 @@ enum AppMenuBuilder {
 
     // MARK: - Window
 
-    private static func windowMenu() -> NSMenuItem {
+    private static func windowMenu(delegate: AppDelegate) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "窗口")
 
         add(to: menu, "最小化", #selector(NSWindow.performMiniaturize(_:)), "m")
         add(to: menu, "缩放", #selector(NSWindow.performZoom(_:)), "")
+        add(to: menu, "调整窗口大小…", #selector(AppDelegate.resizeWindowFromMenu(_:)), "", target: delegate)
+        add(to: menu, "快捷放置窗口…", #selector(AppDelegate.placeWindowFromMenu(_:)), "", target: delegate)
         menu.addItem(.separator())
         add(to: menu, "关闭窗口", #selector(NSWindow.performClose(_:)), "w")
         add(to: menu, "前置全部窗口", #selector(NSApplication.arrangeInFront(_:)), "")

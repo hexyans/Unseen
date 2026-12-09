@@ -105,6 +105,10 @@ final class AppSettings {
         static let multiWindowHotKeyModifiers = "multiWindowHotKeyModifiers"
         static let cameraHotKeyKeyCode = "cameraHotKeyKeyCode"
         static let cameraHotKeyModifiers = "cameraHotKeyModifiers"
+        static let windowResizeHotKeyKeyCode = "windowResizeHotKeyKeyCode"
+        static let windowResizeHotKeyModifiers = "windowResizeHotKeyModifiers"
+        static let windowPlacementHotKeyKeyCode = "windowPlacementHotKeyKeyCode"
+        static let windowPlacementHotKeyModifiers = "windowPlacementHotKeyModifiers"
         static let openSettingsHotKeyKeyCode = "openSettingsHotKeyKeyCode"
         static let openSettingsHotKeyModifiers = "openSettingsHotKeyModifiers"
         static let pinClipboardHotKeyKeyCode = "pinClipboardHotKeyKeyCode"
@@ -545,6 +549,36 @@ final class AppSettings {
         )
     }
 
+    var windowResizeHotKeyKeyCode: Int {
+        didSet { defaults.set(windowResizeHotKeyKeyCode, forKey: Key.windowResizeHotKeyKeyCode) }
+    }
+    var windowResizeHotKeyModifiers: Int {
+        didSet {
+            defaults.set(windowResizeHotKeyModifiers, forKey: Key.windowResizeHotKeyModifiers)
+        }
+    }
+    var windowResizeHotKeyConfiguration: HotKeyConfiguration {
+        HotKeyConfiguration(
+            keyCode: UInt32(clamping: windowResizeHotKeyKeyCode),
+            modifiers: UInt32(clamping: windowResizeHotKeyModifiers)
+        )
+    }
+
+    var windowPlacementHotKeyKeyCode: Int {
+        didSet { defaults.set(windowPlacementHotKeyKeyCode, forKey: Key.windowPlacementHotKeyKeyCode) }
+    }
+    var windowPlacementHotKeyModifiers: Int {
+        didSet {
+            defaults.set(windowPlacementHotKeyModifiers, forKey: Key.windowPlacementHotKeyModifiers)
+        }
+    }
+    var windowPlacementHotKeyConfiguration: HotKeyConfiguration {
+        HotKeyConfiguration(
+            keyCode: UInt32(clamping: windowPlacementHotKeyKeyCode),
+            modifiers: UInt32(clamping: windowPlacementHotKeyModifiers)
+        )
+    }
+
     var openSettingsHotKeyKeyCode: Int {
         didSet { defaults.set(openSettingsHotKeyKeyCode, forKey: Key.openSettingsHotKeyKeyCode) }
     }
@@ -628,6 +662,8 @@ final class AppSettings {
         case .delayCapture: (true, delayCaptureHotKeyConfiguration)
         case .multiWindow: (true, multiWindowHotKeyConfiguration)
         case .camera: (true, cameraHotKeyConfiguration)
+        case .windowResize: (true, windowResizeHotKeyConfiguration)
+        case .windowPlacement: (true, windowPlacementHotKeyConfiguration)
         case .openSettings: (true, openSettingsHotKeyConfiguration)
         case .toolMove, .toolArrow, .toolRectangle, .toolEllipse,
              .toolLine, .toolPencil, .toolHighlighter, .toolMosaic,
@@ -715,6 +751,12 @@ final class AppSettings {
         case .camera:
             GlobalShortcutFields(\.cameraHotKeyKeyCode, \.cameraHotKeyModifiers, .cameraOverlay,
                                  (Key.cameraHotKeyKeyCode, Key.cameraHotKeyModifiers))
+        case .windowResize:
+            GlobalShortcutFields(\.windowResizeHotKeyKeyCode, \.windowResizeHotKeyModifiers, .unbound,
+                                 (Key.windowResizeHotKeyKeyCode, Key.windowResizeHotKeyModifiers))
+        case .windowPlacement:
+            GlobalShortcutFields(\.windowPlacementHotKeyKeyCode, \.windowPlacementHotKeyModifiers, .windowPlacement,
+                                 (Key.windowPlacementHotKeyKeyCode, Key.windowPlacementHotKeyModifiers))
         case .openSettings:
             GlobalShortcutFields(\.openSettingsHotKeyKeyCode, \.openSettingsHotKeyModifiers, .openSettings,
                                  (Key.openSettingsHotKeyKeyCode, Key.openSettingsHotKeyModifiers))
@@ -1296,6 +1338,13 @@ final class AppSettings {
             guard let entry = MenuBarEntry(rawValue: value), !order.contains(entry) else { continue }
             order.append(entry)
         }
+        // Put the new tool alongside the other tools in an existing customized menu.
+        if !order.contains(.windowResize), let neighbor = order.firstIndex(of: .keyDisplay) {
+            order.insert(.windowResize, at: neighbor + 1)
+        }
+        if !order.contains(.windowPlacement), let neighbor = order.firstIndex(of: .windowResize) {
+            order.insert(.windowPlacement, at: neighbor + 1)
+        }
         for entry in MenuBarEntry.allCases where !order.contains(entry) {
             order.append(entry)
         }
@@ -1517,6 +1566,10 @@ final class AppSettings {
             Key.multiWindowHotKeyModifiers: Int(HotKeyConfiguration.multiWindowCapture.modifiers),
             Key.cameraHotKeyKeyCode: Int(HotKeyConfiguration.cameraOverlay.keyCode),
             Key.cameraHotKeyModifiers: Int(HotKeyConfiguration.cameraOverlay.modifiers),
+            Key.windowResizeHotKeyKeyCode: Int(HotKeyConfiguration.unbound.keyCode),
+            Key.windowResizeHotKeyModifiers: Int(HotKeyConfiguration.unbound.modifiers),
+            Key.windowPlacementHotKeyKeyCode: Int(HotKeyConfiguration.windowPlacement.keyCode),
+            Key.windowPlacementHotKeyModifiers: Int(HotKeyConfiguration.windowPlacement.modifiers),
             Key.openSettingsHotKeyKeyCode: Int(HotKeyConfiguration.openSettings.keyCode),
             Key.openSettingsHotKeyModifiers: Int(HotKeyConfiguration.openSettings.modifiers),
             Key.pinClipboardHotKeyKeyCode: Int(HotKeyConfiguration.pinClipboard.keyCode),
@@ -1649,6 +1702,10 @@ final class AppSettings {
         multiWindowHotKeyModifiers = defaults.integer(forKey: Key.multiWindowHotKeyModifiers)
         cameraHotKeyKeyCode = defaults.integer(forKey: Key.cameraHotKeyKeyCode)
         cameraHotKeyModifiers = defaults.integer(forKey: Key.cameraHotKeyModifiers)
+        windowResizeHotKeyKeyCode = defaults.integer(forKey: Key.windowResizeHotKeyKeyCode)
+        windowResizeHotKeyModifiers = defaults.integer(forKey: Key.windowResizeHotKeyModifiers)
+        windowPlacementHotKeyKeyCode = defaults.integer(forKey: Key.windowPlacementHotKeyKeyCode)
+        windowPlacementHotKeyModifiers = defaults.integer(forKey: Key.windowPlacementHotKeyModifiers)
         openSettingsHotKeyKeyCode = defaults.integer(forKey: Key.openSettingsHotKeyKeyCode)
         openSettingsHotKeyModifiers = defaults.integer(forKey: Key.openSettingsHotKeyModifiers)
         pinClipboardHotKeyKeyCode = defaults.integer(forKey: Key.pinClipboardHotKeyKeyCode)
@@ -1833,6 +1890,8 @@ final class AppSettings {
         Key.delayCaptureHotKeyKeyCode, Key.delayCaptureHotKeyModifiers,
         Key.multiWindowHotKeyKeyCode, Key.multiWindowHotKeyModifiers,
         Key.cameraHotKeyKeyCode, Key.cameraHotKeyModifiers,
+        Key.windowResizeHotKeyKeyCode, Key.windowResizeHotKeyModifiers,
+        Key.windowPlacementHotKeyKeyCode, Key.windowPlacementHotKeyModifiers,
         Key.openSettingsHotKeyKeyCode, Key.openSettingsHotKeyModifiers,
         Key.pinClipboardHotKeyKeyCode, Key.pinClipboardHotKeyModifiers,
         Key.togglePinsHotKeyKeyCode, Key.togglePinsHotKeyModifiers,
@@ -1925,6 +1984,10 @@ final class AppSettings {
         multiWindowHotKeyModifiers = defaults.integer(forKey: Key.multiWindowHotKeyModifiers)
         cameraHotKeyKeyCode = defaults.integer(forKey: Key.cameraHotKeyKeyCode)
         cameraHotKeyModifiers = defaults.integer(forKey: Key.cameraHotKeyModifiers)
+        windowResizeHotKeyKeyCode = defaults.integer(forKey: Key.windowResizeHotKeyKeyCode)
+        windowResizeHotKeyModifiers = defaults.integer(forKey: Key.windowResizeHotKeyModifiers)
+        windowPlacementHotKeyKeyCode = defaults.integer(forKey: Key.windowPlacementHotKeyKeyCode)
+        windowPlacementHotKeyModifiers = defaults.integer(forKey: Key.windowPlacementHotKeyModifiers)
         openSettingsHotKeyKeyCode = defaults.integer(forKey: Key.openSettingsHotKeyKeyCode)
         openSettingsHotKeyModifiers = defaults.integer(forKey: Key.openSettingsHotKeyModifiers)
         pinClipboardHotKeyKeyCode = defaults.integer(forKey: Key.pinClipboardHotKeyKeyCode)
