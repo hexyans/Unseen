@@ -1,20 +1,81 @@
-# Unseen
+<p align="center">
+  <img src="Resources/AppIcon.svg" width="92" height="92" alt="Unseen 薄荷猫">
+</p>
 
-Unseen 是一款 macOS 菜单栏工具，用来截图、录屏和找回复制过的内容。
+<h1 align="center">Unseen</h1>
 
-[下载最新版](https://github.com/HexYans/Unseen/releases/latest) · macOS 14 及以上 · 支持 Apple Silicon 和 Intel
+<p align="center">
+  <strong>把灵感留在手边。</strong><br>
+  在 Mac 上截图、钉图、录屏，随时找回复制过的内容。
+</p>
 
-## 主要功能
+<p align="center">
+  <a href="https://github.com/HexYans/Unseen/releases/latest"><strong>下载最新版</strong></a> ·
+  <a href="https://unseen.hexyans.com/">官网</a> ·
+  <a href="https://github.com/HexYans/Unseen/releases/download/v1.6.3/Unseen-v3-1080p.mp4">下载有声短片（60 秒）</a>
+</p>
 
-- **截图与钉图**　截取区域、窗口或全屏，画箭头、加文字，或把截图钉在其他窗口上方作对照。标注工具的显示和顺序可在「标注 → 工具」里调整。
-- **长截图**　框选网页或文档后，手动或自动向下滚动，边截边看拼接结果，最后复制或保存为一张长图。
-- **录屏与摄像头画中画**　录制全屏或指定区域，可独立开启系统声音和麦克风。应用意外退出后，可以从「恢复上次录屏」找回已封装的片段。
-- **文件夹监听**　在「相册」中选好文件夹，此后新存入的图片和录屏视频会自动导入 macOS「照片」。
-- **剪贴板历史**　在历史面板里搜索之前复制的文字、图片和文件，随时再次粘贴。
-- **窗口大小与放置**　在菜单栏选择「调整窗口大小」，输入 `400*300` 后按回车即可应用。也可以先输长度，按回车选中宽度，改好再按回车。按住放置快捷键，移动指针即可预览左右分屏、上下居中、四角或最大化布局，松开即放置。
+<p align="center">
+  <a href="https://github.com/HexYans/Unseen/releases/download/v1.6.3/Unseen-v3-1080p.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/cover.webp">
+      <img src="docs/unseen.webp" width="800" alt="一分钟看 Unseen 如何找回照片、标注截图、录制操作和排列窗口。点击下载 1080p 有声版。">
+    </picture>
+  </a>
+</p>
 
 ## 安装
 
-打开下载的 `.dmg`，将 **Unseen** 拖入「应用程序」。首次截图或录屏时，按系统提示授予屏幕录制权限。
+Unseen 支持 **macOS 14 及以上版本**。Apple Silicon 和 Intel Mac 使用同一个安装包。
+
+从 [GitHub Releases](https://github.com/HexYans/Unseen/releases/latest) 下载 `.dmg`，打开后把 **Unseen** 拖入「应用程序」。启动后，点击菜单栏里的薄荷猫就能找到各项工具。
+
+## 试试这几个操作
+
+### 把参考图钉在文稿旁边
+
+按 `⌥ A` 框选图片，可以先画箭头、加文字，再按 `T` 把选区置顶。在钉图上滚动可以缩放，按住 `⌘` 滚动可以调节透明度。只想复制时按空格，想保存为文件时按回车。
+
+### 找回之前复制的内容
+
+按 `⌘ P` 打开剪贴板历史，输入关键词搜索文字、图片或文件。用方向键选择，按回车粘贴到原来的应用。不打开历史面板时，按 `⇧ ⌘ P` 可直接钉住最近的图片。
+
+### 截下整篇文章
+
+按 `⌥ Z` 框选正文，手动滚动或开启自动滚动，在旁边的预览里检查拼接结果。已经用 `⌥ A` 框好了区域，也可以直接按 `S` 转成长截图。
+
+### 录一段带讲解的操作
+
+按 `⌥ Q` 选择录制范围，分别设置系统声音和麦克风，确认后开始录制。菜单栏会显示计时，再按一次 `⌥ Q` 停止。视频默认保存为 MP4，麦克风录制需要 macOS 15 或更高版本。
+
+### 让两个窗口并排
+
+按住 `Control`，移动指针选择左半屏或右半屏，松开即可放置。需要精确尺寸时，按 `⌘ O`，输入 `960*540` 后回车。尺寸以点为单位，包含标题栏。
+
+## 常用快捷键
+
+| 操作 | 默认快捷键 |
+| --- | --- |
+| 区域、窗口、固定尺寸、全屏截图 | `⌥ A`、`⌥ S`、`⌥ D`、`⌥ F` |
+| 直接复制指针所在的窗口或屏幕 | `⌥ X`、`⌥ C` |
+| 长截图、录屏 | `⌥ Z`、`⌥ Q` |
+| 识别文字、取色、截图美化 | `⌥ W`、`⌥ E`、`⌥ V` |
+| 剪贴板历史、钉住最近的图片 | `⌘ P`、`⇧ ⌘ P` |
+| 调整窗口大小、放置窗口 | `⌘ O`、按住 `Control` |
+
+`⌥` 是 Option，`⌘` 是 Command，`⇧` 是 Shift。如果常用应用的打印或打开快捷键发生冲突，可在「设置 → 快捷键」里更换或清除绑定。
+
+## 权限与隐私
+
+- **屏幕录制**用于截图和录屏。首次使用时，按系统提示在「系统设置 → 隐私与安全性」中授权。
+- **辅助功能**用于自动粘贴、自动滚动和调整其他应用的窗口。未授权时，仍可从历史面板复制内容，也可以手动滚动截长图。
+- **剪贴板历史**可在「设置 → 隐私」里排除指定应用，也可以开启「始终忽略已知密码管理器」。
+- **照片**仅在使用相册导入功能时需要。选好监听文件夹后，Unseen 会把其中新增的图片和视频添加到 macOS「照片」。
+
+## 从源码运行
+
+安装 Xcode 或 Command Line Tools，使用 Swift 6 在仓库根目录运行 `swift run Unseen`。
+
+应用图标的源文件是 [AppIcon.svg](Resources/AppIcon.svg)。修改后运行 `swift Scripts/generate-icon.swift`，再将生成的 `Resources/AppIcon.icns` 与源文件一起提交。
 
 [MIT 许可证](LICENSE)

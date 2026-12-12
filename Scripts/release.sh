@@ -201,6 +201,7 @@ check CFBundleName "$DISPLAY_NAME"
 check CFBundleDisplayName "$DISPLAY_NAME"
 check CFBundleIdentifier "$BUNDLE_ID"
 check CFBundleExecutable "$APP_NAME"
+check CFBundleIconFile "AppIcon"
 
 # ---------------------------------------------------------------------------
 # 5. 准备 DMG 内容：app + Applications 软链
@@ -231,6 +232,8 @@ VOLUME_NAME="$(diskutil info -plist "$MOUNT_POINT" 2>/dev/null \
   || die "DMG volume name changed: expected '$DISPLAY_NAME', got '${VOLUME_NAME:-?}'"
 [ -d "$MOUNT_POINT/$APP_NAME.app" ] \
   || die "$APP_NAME.app is missing from the DMG"
+cmp -s "$ICON" "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/AppIcon.icns" \
+  || die "AppIcon.icns in the DMG does not match Resources/AppIcon.icns"
 note "volume name = $VOLUME_NAME, app present"
 hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
 MOUNTED_VOLUME=""

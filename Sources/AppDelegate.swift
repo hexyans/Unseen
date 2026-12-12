@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var navigation: NavigationState!
     private var mainWindow: MainWindowController!
     private var statusItem: NSStatusItem!
+    private var statusIcon: NSImage?
     private var capture: CaptureCoordinator!
     private var isRecoveringRecording = false
 
@@ -116,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
+        configureAppIcon()
         let model = AppModel()
         self.model = model
         model.settings.applyAppearance()
@@ -940,19 +942,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DebugLog.log("pinLastImage: result=\(pinned) pins=\(model.pinboard.count)")
     }
 
+    private func configureAppIcon() {
+        // Read the original artwork before macOS adds a background to the app icon.
+        var url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        #if DEBUG
+        // swift run has no .app bundle.
+        if url == nil {
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            url = root.appendingPathComponent("Resources/AppIcon.icns")
+        }
+        #endif
+        if let url, let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+        }
+
+        // Keep the full-size image for the Dock and About panel.
+        statusIcon = NSApp.applicationIconImage?.copy() as? NSImage
+        statusIcon?.size = NSSize(width: 20, height: 20)
+        statusIcon?.isTemplate = false
+        statusIcon?.accessibilityDescription = "Unseen"
+    }
+
     private func refreshStatusItem() {
         guard let button = statusItem?.button else { return }
-        let image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Unseen")
-        image?.isTemplate = true
         button.imagePosition = .imageOnly
-        button.image = image
+        button.image = statusIcon
         button.title = ""
         button.attributedTitle = NSAttributedString(string: "")
     }
 
     /// While a recording runs the status item becomes "● MM:SS" (red) or
     /// "⏸ MM:SS" (orange, paused) and widens to fit; on stop it returns to the
-    /// normal clipboard glyph.
+    /// app icon.
     private func updateRecordingStatus(state: RecordingState, elapsedText: String) {
         guard let statusItem, let button = statusItem.button else { return }
         switch state {
