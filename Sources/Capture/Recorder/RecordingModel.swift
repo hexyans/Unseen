@@ -233,6 +233,7 @@ struct RecordingResult: Equatable, Sendable {
 enum RecordingError: LocalizedError, Equatable {
     case screenRecordingDenied
     case noDisplay
+    case invalidRegion
     case alreadyRecording
     case notRecording
     case microphoneUnavailable
@@ -247,6 +248,8 @@ enum RecordingError: LocalizedError, Equatable {
             return "还没有屏幕录制权限。请到 系统设置 → 隐私与安全性 → 屏幕录制 中勾选「Unseen」，然后重新启动本 App。"
         case .noDisplay:
             return "找不到要录制的显示器。"
+        case .invalidRegion:
+            return "录制区域无效。请在当前显示器上重新选择宽、高都至少为 2 点的区域。"
         case .alreadyRecording:
             return "已经在录制了。"
         case .notRecording:

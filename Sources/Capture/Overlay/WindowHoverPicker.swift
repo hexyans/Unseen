@@ -4,7 +4,6 @@ import AppKit
 /// measuring windows only needs Core Graphics; neither operation needs AppKit's event thread.
 struct OverlayWindowStack: Sendable {
     let candidates: [WindowCandidate]
-    let menubarHeights: Set<Int>
     let visibleIDs: Set<CGWindowID>
 
     static func read(screenFrame: CGRect, primaryHeight: CGFloat) -> Self? {
@@ -14,7 +13,6 @@ struct OverlayWindowStack: Sendable {
         ) as? [[String: Any]] else { return nil }
 
         var pickCandidates: [WindowCandidate] = []
-        var menubarHeights: Set<Int> = []
 
         for info in raw {
             guard
@@ -27,12 +25,6 @@ struct OverlayWindowStack: Sendable {
 
             let owner = info[kCGWindowOwnerName as String] as? String ?? ""
             let windowName = info[kCGWindowName as String] as? String ?? ""
-
-            // iShot's pass 1: the real menu bar heights.
-            if layer == 24, windowName == "Menubar",
-               owner == "Window Server" || owner == "WindowServer" {
-                menubarHeights.insert(Int(quartz.height.rounded()))
-            }
 
             // Quartz window bounds are top-left global; this view is
             // bottom-left local to its screen.
@@ -56,7 +48,7 @@ struct OverlayWindowStack: Sendable {
         }
 
         let ids = raw.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
-        return Self(candidates: pickCandidates, menubarHeights: menubarHeights, visibleIDs: Set(ids))
+        return Self(candidates: pickCandidates, visibleIDs: Set(ids))
     }
 }
 
@@ -97,8 +89,7 @@ actor WindowHoverPicker {
         guard let stack else { return nil }
         let result = WindowPicker.pick(at: point, candidates: stack.candidates,
                                        ownPID: ProcessInfo.processInfo.processIdentifier,
-                                       ownCapturableWindowNumbers: ownWindows, screenHeight: screenFrame.height,
-                                       menubarHeights: stack.menubarHeights) { candidate in
+                                       ownCapturableWindowNumbers: ownWindows, screenHeight: screenFrame.height) { candidate in
             if let measured = probes[candidate.windowNumber] { return measured }
             let measured = measure(candidate)
             probes[candidate.windowNumber] = measured

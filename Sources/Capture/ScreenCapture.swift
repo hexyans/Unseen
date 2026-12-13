@@ -104,6 +104,13 @@ struct WindowCandidate: Equatable, Sendable {
     /// iShot's window picker.
     var windowName: String = ""
     let isOwnedBySelf: Bool
+
+    /// The system bar can have an empty title. Its window contains only the
+    /// foreground glyphs, so the backdrop must come from the display.
+    var isMenuBar: Bool {
+        layer == 24 && (ownerName == "Window Server" || ownerName == "WindowServer"
+                        || (ownerName.isEmpty && windowName == "Menubar"))
+    }
 }
 
 /// What measuring a window's bitmap said about its real content.
@@ -139,8 +146,7 @@ enum WindowReject: String, Sendable {
     /// Layer < 0 windows are the desktop; iShot only accepts them for the
     /// wallpaper windows themselves.
     case desktopNotWallpaper
-    /// Layer 25 mirrors the cursor and duplicates the menu bar; iShot drops it
-    /// only when its height matches a real menu-bar window.
+    /// A layer-25 status item already included in the composited menu bar.
     case cursorMirror
     /// The bitmap's opaque content was empty or thinner than 10 pt.
     case emptyContent
@@ -160,6 +166,11 @@ struct WindowPick: Equatable, Sendable {
     /// `mappingWindowByiShot` rect adjustment).
     let rect: CGRect
     let trimmed: Bool
+
+    /// A nil ID means to sample the selected rectangle from the display.
+    var isolatedWindowID: CGWindowID? {
+        candidate.isMenuBar ? nil : CGWindowID(candidate.windowNumber)
+    }
 }
 
 /// One candidate's fate, for the debug ledger.
@@ -256,7 +267,7 @@ enum OwnWindowCapture {
 ///    height equals the pointer screen's height;
 /// 3. skip negative layers unless the window is a wallpaper
 ///    (`Desktop Picture -…` / `Wallpaper-…`); the desktop is not capturable;
-/// 4. skip layer 25 when its height matches a real menu bar;
+/// 4. skip status items within the menu bar under the pointer;
 /// 5. for layer ≥ 1 (other than the menu bar itself), measure the bitmap's
 ///    opaque content: drop the window when that content is under 10 pt on
 ///    either side, and otherwise use the content rect when it differs from the
@@ -282,7 +293,6 @@ enum WindowPicker {
 
     /// The picker in one call. `screenHeight` is the pointer screen's frame
     /// height (iShot uses `[NSScreen currentScreenForMouseLocation].frame`);
-    /// `menubarHeights` are the `Height` values of the real menu-bar windows.
     /// `ownCapturableWindowNumbers` names the own-process windows that are
     /// content rather than capture chrome (production passes
     /// `OwnWindowCapture.capturableWindowNumbers`; the default `[]` rejects
@@ -293,7 +303,6 @@ enum WindowPicker {
         ownPID: pid_t,
         ownCapturableWindowNumbers: Set<Int> = [],
         screenHeight: CGFloat = 0,
-        menubarHeights: Set<Int> = [],
         probe: (WindowCandidate) -> WindowContentProbe = { _ in .unavailable }
     ) -> WindowPickOutcome {
         var rows: [WindowPickRow] = []
@@ -333,17 +342,19 @@ enum WindowPicker {
                 continue
             }
 
-            if candidate.layer == 25,
-               menubarHeights.contains(Int(candidate.bounds.height.rounded())) {
-                reject(candidate, .cursorMirror)
-                continue
-            }
-
             // Cheap hit test first: trimming only ever shrinks the rectangle,
             // so a pointer outside the frame cannot be inside the content.
             // This keeps the expensive bitmap probe off the mouse-move path.
             guard candidate.bounds.contains(point) else {
                 reject(candidate, .notUnderPointer)
+                continue
+            }
+
+            // Matching height alone also hides unrelated floating windows on
+            // this or another display. Only skip an item on the actual bar.
+            if candidate.layer == 25,
+               candidates.contains(where: { $0.isMenuBar && $0.bounds.contains(candidate.bounds) }) {
+                reject(candidate, .cursorMirror)
                 continue
             }
 
@@ -402,7 +413,6 @@ enum WindowPicker {
         ownPID: pid_t,
         ownCapturableWindowNumbers: Set<Int> = [],
         screenHeight: CGFloat = 0,
-        menubarHeights: Set<Int> = [],
         probe: (WindowCandidate) -> WindowContentProbe = { _ in .unavailable }
     ) -> WindowCandidate? {
         pick(
@@ -411,7 +421,6 @@ enum WindowPicker {
             ownPID: ownPID,
             ownCapturableWindowNumbers: ownCapturableWindowNumbers,
             screenHeight: screenHeight,
-            menubarHeights: menubarHeights,
             probe: probe
         ).pick?.candidate
     }
@@ -470,14 +479,23 @@ enum WindowContentMeasure {
 
     /// - Parameters:
     ///   - image: the window bitmap (`CGWindowListCreateImage`).
-    ///   - originalRect: the window frame; only its origin and width are used,
-    ///     so the result comes back in the same coordinate space.
+    ///   - originalRect: the window frame in bottom-left AppKit points.
     /// - Returns: the content rect, or `.zero` when the bitmap is empty.
     static func contentRect(of image: CGImage, in originalRect: CGRect) -> CGRect {
         let pixelWidth = image.width
         let pixelHeight = image.height
-        guard pixelWidth > 0, pixelHeight > 0, originalRect.width > 0 else { return .zero }
-        guard let data = image.dataProvider?.data as Data? else { return .zero }
+        guard pixelWidth > 0, pixelHeight > 0, !originalRect.isEmpty else { return .zero }
+        // Quartz commonly returns BGRA. The alpha byte moves for ARGB or
+        // ABGR, and a padding byte must never be mistaken for transparency.
+        guard image.bitsPerPixel == 32, image.bitsPerComponent == 8 else { return originalRect }
+        let littleEndian = image.bitmapInfo.contains(.byteOrder32Little)
+        let alphaOffset: Int
+        switch image.alphaInfo {
+        case .first, .premultipliedFirst: alphaOffset = littleEndian ? 3 : 0
+        case .last, .premultipliedLast: alphaOffset = littleEndian ? 0 : 3
+        default: return originalRect
+        }
+        guard let data = image.dataProvider?.data as Data? else { return originalRect }
 
         let bytesPerRow = image.bytesPerRow
         let pixelStride = bytesPerRow / 4
@@ -504,11 +522,11 @@ enum WindowContentMeasure {
                 while x < pixelWidth {
                     let offset = y * bytesPerRow + x * 4
                     guard offset + 3 < raw.count else { break }
-                    let alpha = bytes[offset + 3]
+                    let alpha = bytes[offset + alphaOffset]
                     let pixel = Int(bytes[offset])
                         | Int(bytes[offset + 1]) << 8
                         | Int(bytes[offset + 2]) << 16
-                        | Int(alpha) << 24
+                        | Int(bytes[offset + 3]) << 24
                     samples += 1
                     if x == 0, y == 0 {
                         firstPixel = pixel
@@ -540,12 +558,14 @@ enum WindowContentMeasure {
         let originY = (Int(CGFloat(minY) / scale + 0.5) - 2)
         let maxScaledX = Int(CGFloat(maxX) / scale + 0.5) + 2
         let maxScaledY = Int(CGFloat(maxY) / scale + 0.5) + 2
+        // Image rows start at the top. Flip the lower edge back to AppKit
+        // coordinates and keep the two-point sample margin inside the frame.
         return CGRect(
             x: originalRect.origin.x + CGFloat(originX),
-            y: originalRect.origin.y + CGFloat(originY),
+            y: originalRect.maxY - CGFloat(maxScaledY),
             width: CGFloat(abs(maxScaledX - originX)),
             height: CGFloat(abs(maxScaledY - originY))
-        )
+        ).intersection(originalRect)
     }
 }
 
@@ -858,19 +878,14 @@ enum ScreenCapture {
 
     // MARK: - Instant window picker
 
-    /// The on-screen window stack plus the two window-server facts iShot's
-    /// `getImageWindowUnderMouse` derives before it walks that stack.
+    /// The on-screen window stack and the height of the pointer's display.
     struct WindowStack: Sendable {
         var candidates: [WindowCandidate]
-        /// `Height` of every real menu bar (`layer 24` + name `Menubar` +
-        /// owner `Window Server`). iShot collects them first so the layer-25
-        /// cursor mirror can be recognised by height.
-        var menubarHeights: Set<Int>
         /// Height of the screen the pointer is on — the binary uses it for the
         /// LyricsX / HazeOver full-screen-helper tests.
         var screenHeight: CGFloat
 
-        static let empty = WindowStack(candidates: [], menubarHeights: [], screenHeight: 0)
+        static let empty = WindowStack(candidates: [], screenHeight: 0)
     }
 
     /// The on-screen window stack for `WindowPicker`, front-most first.
@@ -903,7 +918,6 @@ enum ScreenCapture {
 
         let flipHeight = NSScreen.screens.first?.frame.maxY ?? 0
         var candidates: [WindowCandidate] = []
-        var menubarHeights: Set<Int> = []
 
         for info in raw {
             guard let number = (info[kCGWindowNumber as String] as? NSNumber)?.intValue,
@@ -915,12 +929,6 @@ enum ScreenCapture {
             let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
             let owner = info[kCGWindowOwnerName as String] as? String ?? ""
             let title = info[kCGWindowName as String] as? String ?? ""
-
-            // Pass 1 of the binary: the menu bar heights.
-            if layer == 24, title == "Menubar",
-               owner == "Window Server" || owner == "WindowServer" {
-                menubarHeights.insert(Int(quartz.height.rounded()))
-            }
 
             // Quartz: y grows down from the primary display's top edge.
             // AppKit: y grows up from its bottom edge.
@@ -947,7 +955,6 @@ enum ScreenCapture {
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         return WindowStack(
             candidates: candidates,
-            menubarHeights: menubarHeights,
             screenHeight: screen?.frame.height ?? 0
         )
     }

@@ -155,6 +155,7 @@ enum OverlaySelfTest {
             return result()
         }
         if focused == "window-crop-offscreen" {
+            runWindowPickerTests()
             runWindowCropOffscreenTests()
             check("window-crop: the harness is prohibited from activating and has no visible windows",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
@@ -174,6 +175,7 @@ enum OverlaySelfTest {
             runStatusMenuShortcutTests(into: outputDirectory)
             runSmallSelectionTests()
             runPresetSizeTests()
+            runWindowPickerTests()
             runWindowCropOffscreenTests()
             await runPointerTrackingTests()
             await runScrollFrameOutputTests()
@@ -1359,6 +1361,8 @@ enum OverlaySelfTest {
     }
 
     private static func runWindowCropOffscreenTests() {
+        runMenuBarCaptureTests()
+        runWindowContentMeasureTests()
         let canvas = CGRect(x: 0, y: 0, width: 1200, height: 900)
         let rect = CGRect(x: 280, y: 260, width: 460, height: 260)
         let window = WindowCandidate(windowNumber: 5150, bounds: rect, layer: 0, ownerPID: 1,
@@ -1438,6 +1442,128 @@ enum OverlaySelfTest {
         check("window-crop: Return on the recording entry starts recording", recordActions == [.record])
         check("window-crop: all interaction surfaces were detached views",
               view.window == nil && dedicated.window == nil && recording.window == nil)
+
+        let spanning = surface(recording: true)
+        let acrossScreens = WindowCandidate(windowNumber: 5152, bounds: CGRect(x: 1000, y: 300, width: 700, height: 200),
+                                            layer: 0, ownerPID: 1, ownerName: "Fixture", isOwnedBySelf: false)
+        spanning.setWindowPickCandidatesForTesting([acrossScreens])
+        var recorded: CGRect?
+        spanning.onConfirm = { rect, _, action in if action == .record { recorded = rect } }
+        click(spanning, at: CGPoint(x: 1100, y: 400))
+        spanning.pressReturnForTesting()
+        check("window-crop: a spanning window records the portion on the display that was clicked",
+              recorded == CGRect(x: 1000, y: 300, width: 200, height: 200))
+
+        let shifted = surface(recording: true)
+        var shiftedActions: [CaptureToolbarAction] = []
+        shifted.onConfirm = { _, _, action in shiftedActions.append(action) }
+        shifted.mouseDown(with: event(.leftMouseDown, at: point, modifiers: [.shift]))
+        shifted.mouseUp(with: event(.leftMouseUp, at: point, modifiers: [.shift]))
+        shifted.pressReturnForTesting()
+        check("window-crop: Shift-click in the recorder stays in recording mode",
+              shifted.selectedWindowIDsForTesting.isEmpty && shiftedActions == [.record])
+    }
+
+    private static func runMenuBarCaptureTests() {
+        let canvas = CGRect(x: 0, y: 0, width: 1728, height: 240)
+        let bar = CGRect(x: 0, y: 207, width: 1728, height: 33)
+        let point = CGPoint(x: 1184, y: 222)
+        let menu = WindowCandidate(windowNumber: 710, bounds: bar, layer: 24, ownerPID: 1,
+                                   ownerName: "Window Server", windowName: "Menubar", isOwnedBySelf: false)
+        let app = WindowCandidate(windowNumber: 711, bounds: CGRect(x: 200, y: 60, width: 800, height: 120),
+                                  layer: 0, ownerPID: 2, ownerName: "Editor", isOwnedBySelf: false)
+        func surface(dedicated: Bool = false) -> CaptureOverlayView {
+            let view = CaptureOverlayView(frame: canvas, mode: .region, showCrosshair: false, rendersOffscreen: true,
+                                          baseImageScale: CGSize(width: 2, height: 2), startsInWindowPick: dedicated)
+            view.setWindowPickCandidatesForTesting([menu, app])
+            return view
+        }
+
+        let region = surface()
+        region.mouseMoved(with: event(.mouseMoved, at: point))
+        click(region, at: point)
+        check("menu bar: the editable selection keeps the desktop pixels instead of the transparent window",
+              region.committedRect == bar && region.wholeWindowID(for: bar) == nil)
+
+        let dedicated = surface(dedicated: true)
+        var isolated: CGWindowID?
+        var crop: CGRect?
+        dedicated.onWindowPicked = { id, _ in isolated = id }
+        dedicated.onConfirm = { rect, _, action in if action == .copyClosing { crop = rect } }
+        click(dedicated, at: point)
+        check("menu bar: a dedicated window click copies the composited strip immediately",
+              isolated == nil && crop == bar && dedicated.wholeWindowID(for: bar) == nil)
+        if let crop, let source = makePixelImage(width: 3456, height: 480, pixel: { x, y in
+            y >= 66 ? (235, 230, 220) : (x == 2368 ? (255, 255, 255) : (25, 48, 70))
+        }), let image = CaptureOverlayController.crop(CapturedScreenshot(image: source, scale: 2),
+                                                       localRect: crop, screenSize: canvas.size) {
+            check("menu bar: a 2× display preserves both the dark backdrop and light glyphs at 3456 × 66",
+                  image.width == 3456 && image.height == 66 && pixel(image, x: 100, y: 65)?.a == 255
+                    && pixelMatches(image, x: 100, y: 65, expected: (25, 48, 70)).0
+                    && pixelMatches(image, x: 2368, y: 30, expected: (255, 255, 255)).0)
+        } else {
+            check("menu bar: a composited crop is available", false)
+        }
+
+        let multiple = surface()
+        for location in [CGPoint(x: 300, y: 100), point] {
+            multiple.mouseDown(with: event(.leftMouseDown, at: location, modifiers: [.shift]))
+            multiple.mouseUp(with: event(.leftMouseUp, at: location, modifiers: [.shift]))
+        }
+        check("menu bar: Shift-click keeps the existing set of isolated application windows",
+              multiple.selectedWindowIDsForTesting == [711] && multiple.committedRect == nil)
+
+        let untitled = WindowCandidate(windowNumber: 712, bounds: bar, layer: 24, ownerPID: 1,
+                                       ownerName: "WindowServer", isOwnedBySelf: false)
+        let status = WindowCandidate(windowNumber: 713, bounds: CGRect(x: 1170, y: 207, width: 28, height: 33),
+                                     layer: 25, ownerPID: 2, ownerName: "Status", isOwnedBySelf: false)
+        let statusView = surface()
+        statusView.setWindowPickCandidatesForTesting([status, untitled])
+        click(statusView, at: point)
+        check("menu bar: a status item over an untitled system bar selects the whole composited strip",
+              statusView.committedRect == bar && statusView.wholeWindowID(for: bar) == nil)
+
+        let externalBar = WindowCandidate(windowNumber: 714, bounds: bar.offsetBy(dx: -1728, dy: 120), layer: 24,
+                                          ownerPID: 1, ownerName: "WindowServer", isOwnedBySelf: false)
+        let instant = WindowPicker.pick(at: CGPoint(x: -544, y: 342), candidates: [externalBar, menu], ownPID: 42).pick
+        check("menu bar: instant capture uses the display crop in global coordinates on a secondary screen",
+              instant?.rect == CGRect(x: -1728, y: 327, width: 1728, height: 33) && instant?.isolatedWindowID == nil)
+        let tool = WindowPicker.pick(at: point, candidates: [status, externalBar], ownPID: 42).pick
+        check("menu bar: a matching height on another screen does not hide an independent tool window",
+              tool?.isolatedWindowID == 713)
+
+        let floating = WindowCandidate(windowNumber: 715, bounds: CGRect(x: 1100, y: 191, width: 120, height: 20),
+                                       layer: 25, ownerPID: 3, ownerName: "Tool", isOwnedBySelf: false)
+        let overlap = WindowPicker.pick(at: CGPoint(x: 1184, y: 209), candidates: [floating, menu], ownPID: 42)
+        check("menu bar: a tool window partially overlapping the bar is still selectable",
+              overlap.pick?.isolatedWindowID == 715)
+    }
+
+    private static func runWindowContentMeasureTests() {
+        let frame = CGRect(x: -200, y: 300, width: 180, height: 100)
+        let layouts: [(String, CGImageAlphaInfo, CGBitmapInfo)] = [
+            ("RGBA", .premultipliedLast, .byteOrder32Big), ("ARGB", .premultipliedFirst, .byteOrder32Big),
+            ("ABGR", .premultipliedLast, .byteOrder32Little), ("BGRA", .premultipliedFirst, .byteOrder32Little)
+        ]
+        for scale in [1, 2] {
+            for (layout, alpha, order) in layouts {
+                guard let context = CGContext(data: nil, width: 180 * scale, height: 100 * scale, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: alpha.rawValue | order.rawValue)
+                else { check("window probe: create transparent fixture", false); continue }
+                context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+                context.setFillColor(CGColor(gray: 0, alpha: 1))
+                for y: CGFloat in [0, 80] {
+                    context.clear(CGRect(origin: .zero, size: frame.size))
+                    context.fill(CGRect(x: 0, y: y, width: 180, height: 20))
+                    guard let image = context.makeImage() else { check("window probe: render fixture", false); continue }
+                    let visible = WindowContentMeasure.contentRect(of: image, in: frame)
+                    check("window probe: \(scale)× \(layout) strip at y=\(y) stays inside the correct edge",
+                          frame.contains(visible) && visible.contains(CGPoint(x: -150, y: 310 + y))
+                            && !visible.contains(CGPoint(x: -150, y: 390 - y)), format(visible))
+                }
+            }
+        }
     }
 
     private static func runPointerTrackingTests() async {
@@ -1449,7 +1575,7 @@ enum OverlaySelfTest {
                                    layer: 1, ownerPID: 1, ownerName: "Fixture", isOwnedBySelf: false)
         let right = WindowCandidate(windowNumber: 72, bounds: left.bounds.offsetBy(dx: 150, dy: 0),
                                     layer: 1, ownerPID: 1, ownerName: "Fixture", isOwnedBySelf: false)
-        let stack = OverlayWindowStack(candidates: [left, right], menubarHeights: [], visibleIDs: [71, 72])
+        let stack = OverlayWindowStack(candidates: [left, right], visibleIDs: [71, 72])
         let leftPoint = CGPoint(x: left.bounds.midX, y: left.bounds.midY)
         let rightPoint = CGPoint(x: right.bounds.midX, y: right.bounds.midY)
         enum Transition: CaseIterable { case move, exit, press, selection, cancel, record }
@@ -16804,13 +16930,8 @@ enum OverlaySelfTest {
 
     // MARK: - X. Instant capture (window picker, zero-UI path, wiring)
 
-    /// Three independent sections:
-    /// 1. the pure `WindowPicker` rules (deterministic, synthetic candidates);
-    /// 2. the real instant path: a live test window, real ScreenCaptureKit
-    ///    pixels, pasteboard dimensions, optional file, and the cue window's
-    ///    level / click-through / 250 ms lifetime;
-    /// 3. settings, hotkey registration and menu wiring.
-    private static func runInstantCaptureTests(into directory: URL) async {
+    /// The picker uses only synthetic candidates and can also run offscreen.
+    private static func runWindowPickerTests() {
         print("[instant] --- window picker (pure) ---")
 
         let ownPID: pid_t = 4_242
@@ -16834,7 +16955,6 @@ enum OverlaySelfTest {
         func pick(
             _ point: CGPoint,
             _ candidates: [WindowCandidate],
-            menubarHeights: Set<Int> = [],
             screenHeight: CGFloat = 0,
             probe: (WindowCandidate) -> WindowContentProbe = { _ in .unavailable }
         ) -> WindowCandidate? {
@@ -16843,7 +16963,6 @@ enum OverlaySelfTest {
                 candidates: candidates,
                 ownPID: ownPID,
                 screenHeight: screenHeight,
-                menubarHeights: menubarHeights,
                 probe: probe
             )
         }
@@ -16950,19 +17069,16 @@ enum OverlaySelfTest {
             "result=\(outsideMain?.windowNumber ?? -1)"
         )
 
-        // 5. Layer 25 is the cursor mirror. iShot drops it only when its height
-        //    equals a real menu bar — the layer alone is not a veto, which is
-        //    what used to hide every layered tool window.
-        let menuBar = candidate(401, display, layer: 25, name: "Window Server")
+        // 5. Layer 25 alone cannot distinguish a status item from a tool window.
+        let mirror = candidate(401, display, layer: 25, name: "Window Server")
+        let menuBar = candidate(405, display, layer: 24, name: "Window Server")
         check(
             "instant picker: the layer-25 cursor mirror is dropped when it matches a menu bar",
-            pick(middle, [menuBar, normal], menubarHeights: [900])?.windowNumber == 302,
-            "result=\(pick(middle, [menuBar, normal], menubarHeights: [900])?.windowNumber ?? -1)"
+            pick(middle, [mirror, normal, menuBar])?.windowNumber == 302
         )
         check(
             "instant picker: layer 25 alone does not hide a window",
-            pick(middle, [menuBar, normal])?.windowNumber == 401,
-            "result=\(pick(middle, [menuBar, normal])?.windowNumber ?? -1)"
+            pick(middle, [mirror, normal])?.windowNumber == 401
         )
         // 5b. A layered tool window (layer 3) is capturable; the old
         //     "layer must be 0" rule was the reason real apps picked nothing.
@@ -17060,14 +17176,17 @@ enum OverlaySelfTest {
             ownPanel,
             candidate(701, display, layer: 25, name: "HUD"),
             tooltip,
-            candidate(702, CGRect(x: 150, y: 150, width: 480, height: 360), name: "Editor")
+            candidate(702, CGRect(x: 150, y: 150, width: 480, height: 360), name: "Editor"),
+            menuBar
         ]
         check(
             "instant picker: mixed stack finds the only normal window",
-            pick(CGPoint(x: 250, y: 250), mixed, menubarHeights: [900])?.windowNumber == 702,
-            "result=\(pick(CGPoint(x: 250, y: 250), mixed, menubarHeights: [900])?.windowNumber ?? -1)"
+            pick(CGPoint(x: 250, y: 250), mixed)?.windowNumber == 702
         )
+    }
 
+    private static func runInstantCaptureTests(into directory: URL) async {
+        runWindowPickerTests()
         // MARK: Real instant path
 
         print("[instant] --- instant path (real pixels) ---")
@@ -17333,7 +17452,6 @@ enum OverlaySelfTest {
                 ownPID: ProcessInfo.processInfo.processIdentifier,
                 ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
                 screenHeight: stack.screenHeight,
-                menubarHeights: stack.menubarHeights,
                 probe: { ScreenCapture.windowContentProbe(for: $0) }
             )
             print("[own-window] \(label) point=\(NSStringFromPoint(point)) "

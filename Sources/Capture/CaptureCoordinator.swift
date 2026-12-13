@@ -299,7 +299,6 @@ final class CaptureCoordinator {
                 let stack: ScreenCapture.WindowStack = candidates.map {
                     ScreenCapture.WindowStack(
                         candidates: $0,
-                        menubarHeights: [],
                         screenHeight: Self.screen(under: point)?.frame.height ?? 0
                     )
                 } ?? ScreenCapture.instantWindowStack()
@@ -310,13 +309,11 @@ final class CaptureCoordinator {
                     ownPID: ProcessInfo.processInfo.processIdentifier,
                     ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
                     screenHeight: stack.screenHeight,
-                    menubarHeights: stack.menubarHeights,
                     probe: { ScreenCapture.windowContentProbe(for: $0) }
                 )
 
                 DebugLog.log(
                     "instant: \(stack.candidates.count) on-screen windows, "
-                    + "menubarHeights=\(stack.menubarHeights.sorted()) "
                     + "screenHeight=\(Int(stack.screenHeight))"
                 )
                 for row in outcome.rows {
@@ -348,10 +345,12 @@ final class CaptureCoordinator {
                     + "layer=\(target.candidate.layer) "
                     + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
                 )
-                shot = try await ScreenCapture.captureWindow(
-                    CGWindowID(target.candidate.windowNumber),
-                    includeCursor: settings.captureCursor
-                )
+                if let id = target.isolatedWindowID {
+                    shot = try await ScreenCapture.captureWindow(id, includeCursor: settings.captureCursor)
+                } else {
+                    guard let screen = Self.screen(under: point) else { throw CaptureError.noDisplay }
+                    shot = try await ScreenCapture.captureArea(target.rect, on: screen, includeCursor: settings.captureCursor)
+                }
                 windowNumber = target.candidate.windowNumber
                 windowFrame = target.rect
 
@@ -1098,7 +1097,7 @@ final class CaptureCoordinator {
         )
     }
 
-    private func startRecording(region: CGRect?) {
+    private func startRecording(region: CGRect?, on selectedScreen: NSScreen? = nil) {
         guard recorder?.isActive != true else { return }
         // `overlay` is allowed here: the region selector *is* the recording UI
         // and it deliberately stays open (it is `recordingOverlay` below).
@@ -1112,7 +1111,7 @@ final class CaptureCoordinator {
         if !ScreenCapture.hasScreenRecordingPermission {
             ScreenCapture.requestScreenRecordingPermission()
         }
-        let targetScreen = region.flatMap { Self.screen(containing: $0) } ?? Self.screenUnderMouse()
+        let targetScreen = selectedScreen ?? region.flatMap { Self.screen(containing: $0) } ?? Self.screenUnderMouse()
         guard let screen = targetScreen else {
             report(CaptureError.noDisplay, title: "录屏失败")
             return
@@ -1472,11 +1471,11 @@ final class CaptureCoordinator {
             self.stopKeyDisplaySession()
             self.handleRegion(rect, annotations: annotations, action: toolbarAction, snapshot: snapshot, from: controller)
         }
-        controller.onRecordingStarted = { [weak self] rect, _ in
+        controller.onRecordingStarted = { [weak self] rect, screen in
             guard let self else { return }
             // Deliberately keeps `overlay`/`recordingOverlay`: the selector is
             // the recording UI. The content filter excludes the selector and HUD.
-            self.startRecording(region: rect)
+            self.startRecording(region: rect, on: screen)
         }
         controller.onRecordingPauseToggle = { [weak self] in
             self?.toggleRecordingPause()

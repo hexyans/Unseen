@@ -6,6 +6,7 @@ import ScreenCaptureKit
 @MainActor
 enum RecordingFrameSelfTest {
     static func run(_ check: (String, Bool) -> Void) async {
+        checkSourceRect(check)
         var pixels: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_32BGRA, nil, &pixels) == kCVReturnSuccess,
               let pixels else {
@@ -50,6 +51,33 @@ enum RecordingFrameSelfTest {
             }
         } catch {
             check("recording: build synthetic screen samples (\(error))", false)
+        }
+    }
+
+    private static func checkSourceRect(_ check: (String, Bool) -> Void) {
+        let screen = CGRect(x: -800, y: 100, width: 800, height: 600)
+        for (name, region) in [
+            ("one Retina pixel", CGRect(x: -500, y: 200, width: 200, height: 0.5)),
+            ("an unbounded region", CGRect.infinite),
+            ("outside the screen", CGRect(x: 100, y: 200, width: 100, height: 100)),
+            ("one point after clipping", CGRect(x: -1, y: 200, width: 100, height: 100))
+        ] {
+            let label = "recording: reject \(name) before starting a full-screen stream"
+            do {
+                _ = try ScreenRecorder.recordingSourceRect(region: region, screenFrame: screen)
+                check(label, false)
+            } catch {
+                check(label, error as? RecordingError == .invalidRegion)
+            }
+        }
+        do {
+            let full = try ScreenRecorder.recordingSourceRect(region: nil, screenFrame: screen)
+            check("recording: an omitted region still records the full screen", full == nil)
+            let region = CGRect(x: -2, y: 680, width: 200, height: 40)
+            let crop = try ScreenRecorder.recordingSourceRect(region: region, screenFrame: screen)
+            check("recording: a two-point strip stays cropped", crop == CGRect(x: 798, y: 0, width: 2, height: 20))
+        } catch {
+            check("recording: accept valid recording geometry (\(error))", false)
         }
     }
 

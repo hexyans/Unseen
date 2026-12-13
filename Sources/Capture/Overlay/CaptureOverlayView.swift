@@ -231,9 +231,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private var hoveredWindowID: CGWindowID?
     /// Window-pick candidates in this view's coordinates, front-most first.
     private var windowPickCandidates: [WindowCandidate] = []
-    /// Menu bar heights and pointer-screen height captured with the stack.
-    /// `WindowPicker` needs both for iShot's full-screen-helper rules.
-    private var windowPickMenubarHeights: Set<Int> = []
+    /// Pointer-screen height for the picker's full-screen helper rules.
     private var windowPickScreenHeight: CGFloat = 0
     /// The self test injects a deterministic stack; production must refresh it
     /// from the window server at click time instead.
@@ -242,7 +240,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// click on the *same* window captures it; a click anywhere else (or a
     /// drag, or Esc) drops back to normal region drawing.
     private var armedWindowPick: WindowPick?
-    private var selectedWindowCrop: (rect: CGRect, windowID: CGWindowID)?
+    /// A picked display crop must not be matched to another window of the same size.
+    private var selectedWindowCrop: (rect: CGRect, windowID: CGWindowID?)?
     /// The armed pick that was on screen when the mouse went down. Mouse-up
     /// needs it to tell "second click on the same window" from "clicked
     /// somewhere else", because mouse-down already clears the visual state.
@@ -1514,14 +1513,15 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // iShot: hold Shift and click windows to build a multi-window set.
         // This branch must land before every region drag branch.
-        if mode == .region,
-           windowPickEnabled,
-           !windowConfirmationOnly,
+        if allowsWindowPick, !recordingMode,
            event.modifierFlags.contains(.shift),
            !selectionBorder.hasSelection {
             if !usesInjectedWindowCandidates { refreshCandidateWindowsIfStale() }
             if let target = pickWindowUnderPoint(point).pick?.candidate {
-                toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
+                // The composer only accepts isolated windows, just like multi-window mode.
+                if candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
+                    toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
+                }
                 suppressMouseUp = true
                 return
             }
@@ -3071,7 +3071,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         lastWindowRefresh = readAt
         candidateWindows = multiWindowCandidates(in: stack.candidates)
         windowPickCandidates = stack.candidates
-        windowPickMenubarHeights = stack.menubarHeights
         windowPickScreenHeight = screenFrame.height
         if mode == .multiWindow || !windowSelection.windows.isEmpty {
             // Windows close while the overlay is up; a stale id would be
@@ -3115,7 +3114,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             ownPID: ProcessInfo.processInfo.processIdentifier,
             ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
             screenHeight: windowPickScreenHeight,
-            menubarHeights: windowPickMenubarHeights,
             probe: { [weak self] candidate in
                 self?.contentProbe(for: candidate) ?? .unavailable
             }
@@ -3125,7 +3123,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Full window selections can use the window's actual alpha contour.
     /// Partial selections still sample the display at their selected bounds.
     func wholeWindowID(for rect: CGRect) -> CGWindowID? {
-        guard allowsWindowPick else { return nil }
+        guard allowsWindowPick, !windowConfirmationOnly else { return nil }
         if let selectedWindowCrop, selectedWindowCrop.rect == rect { return selectedWindowCrop.windowID }
         let pixel = selectionBorder.pixelSide
         func matches(_ frame: CGRect) -> Bool {
@@ -3334,23 +3332,23 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Make `target` the armed window and put its highlighted pixels on screen
     /// in this same event turn.
     private func armWindow(_ target: WindowPick, at point: CGPoint) {
+        let rect = target.rect.intersection(bounds)
+        guard !rect.isEmpty else { return }
         if !recordingMode {
-            let rect = target.rect.intersection(bounds)
-            guard !rect.isEmpty else { return }
             hoveredPick = nil
             hoverPoint = nil
             armedWindowPick = nil
             toolbarIsRevealed = true
             selectionBorder.setSelection(rect)
-            if bounds.contains(target.candidate.bounds) {
-                selectedWindowCrop = (selectionBorder.selectionRect, CGWindowID(target.candidate.windowNumber))
-            }
+            let whole = rect == target.candidate.bounds
+            selectedWindowCrop = (selectionBorder.selectionRect, whole ? target.isolatedWindowID : nil)
             layoutSelection()
             freezeCrosshair(for: rect, releasedAt: point)
             return
         }
         let armedAt = CFAbsoluteTimeGetCurrent()
-        armedWindowPick = target
+        // Recording is confined to this display, even if the window's centre is on another one.
+        armedWindowPick = WindowPick(candidate: target.candidate, rect: rect, trimmed: target.trimmed)
         hoverPoint = point
         if Self.clickTimingEnabled, let press = pressStartedAt {
             windowHighlight.armedPaintProbe = { paintedAt in
@@ -3374,7 +3372,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         layoutSelection()
         // After `layoutSelection`, not before: that pass unfreezes a cross with no
         // border selection, and an armed window has none.
-        freezeCrosshair(for: target.rect, releasedAt: point)
+        freezeCrosshair(for: rect, releasedAt: point)
         // The hover pixels were already on screen, so this only promotes them
         // to "selected". Painting now (instead of waiting for the next display
         // pass) keeps that promotion inside the click's own frame.
@@ -3422,7 +3420,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             + "layer=\(target.candidate.layer) "
             + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
         )
-        onWindowPicked?(CGWindowID(target.candidate.windowNumber), target.rect)
+        if let id = target.isolatedWindowID {
+            onWindowPicked?(id, target.rect)
+        } else {
+            // Reuse region delivery for the pre-activation desktop snapshot
+            // and its panel-excluding fallback if the snapshot was unavailable.
+            onConfirm?(target.rect.intersection(bounds), [], .copyClosing)
+        }
     }
 
     // MARK: - Self-test hooks

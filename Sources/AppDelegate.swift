@@ -435,7 +435,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stack = ScreenCapture.instantWindowStack()
         print("\(label): point=\(NSStringFromPoint(point)) "
             + "screenHeight=\(Int(stack.screenHeight)) "
-            + "menubarHeights=\(stack.menubarHeights.sorted()) "
             + "candidates=\(stack.candidates.count) "
             + "ownCapturable=\(OwnWindowCapture.capturableWindowNumbers.sorted())")
         let outcome = WindowPicker.pick(
@@ -444,7 +443,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ownPID: ProcessInfo.processInfo.processIdentifier,
             ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
             screenHeight: stack.screenHeight,
-            menubarHeights: stack.menubarHeights,
             probe: { ScreenCapture.windowContentProbe(for: $0) }
         )
         for row in outcome.rows {

@@ -118,7 +118,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let (display, excludedWindows) = try await ScreenCapture.recordingDisplay(matching: screen)
         try Task.checkCancellation()
         let scale = max(screen.backingScaleFactor, 1)
-        let localRect = Self.localTopLeftRect(region: region, on: screen)
+        let localRect = try Self.recordingSourceRect(region: region, screenFrame: screen.frame)
         let pointSize = localRect?.size ?? screen.frame.size
         let pixelSize = CGSize(
             width: max(2, (pointSize.width * scale).rounded()),
@@ -740,16 +740,21 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return configuration
     }
 
-    /// AppKit region (global, bottom-left) → ScreenCaptureKit `sourceRect`
-    /// (display-local, top-left), clipped to the screen.
-    static func localTopLeftRect(region: CGRect?, on screen: NSScreen) -> CGRect? {
-        localTopLeftRect(region: region, screenFrame: screen.frame)
+    /// ScreenCaptureKit records the entire display when sourceRect is unset.
+    /// Reserve that behavior for callers that explicitly omit the region.
+    static func recordingSourceRect(region: CGRect?, screenFrame: CGRect) throws -> CGRect? {
+        guard let region else { return nil }
+        guard let crop = localTopLeftRect(region: region, screenFrame: screenFrame) else {
+            throw RecordingError.invalidRegion
+        }
+        return crop
     }
 
-    /// Pure version used by the self test: same conversion without needing an
-    /// `NSScreen`.
+    /// AppKit region (global, bottom-left) → display-local, top-left points.
     static func localTopLeftRect(region: CGRect?, screenFrame: CGRect) -> CGRect? {
-        guard let region else { return nil }
+        guard let region, !region.isInfinite,
+              region.minX.isFinite, region.maxX.isFinite,
+              region.minY.isFinite, region.maxY.isFinite else { return nil }
         let clipped = region.intersection(screenFrame)
         guard !clipped.isNull, clipped.width >= 2, clipped.height >= 2 else { return nil }
         return CGRect(
