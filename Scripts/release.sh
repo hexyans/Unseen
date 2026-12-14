@@ -2,8 +2,9 @@
 #
 # Unseen → DMG，一条命令。
 #
+#   ./Scripts/release.sh --dry-run       # 查看下一个版本和目标文件，不写入
 #   ./Scripts/release.sh                 # 版本 patch +1，通用二进制，签名，出 DMG
-#   VERSION=1.2.0 ./Scripts/release.sh   # 手动指定版本（必须比当前大）
+#   VERSION=2.0.0 ./Scripts/release.sh   # 手动指定版本（必须比当前大）
 #   KEEP_DMGS=0 ./Scripts/release.sh     # 不清理旧 DMG（默认只保留最新 3 个）
 #   CODESIGN_IDENTITY="..." ...          # 指定签名证书（默认用钥匙串里第一个）
 #
@@ -11,7 +12,7 @@
 #   dist/Unseen-<版本>.dmg   分发包（卷名 Unseen，内含 App + Applications 软链）
 #   dist/Unseen.app          本机可直接运行的通用 App
 #
-# 版本号唯一来源是 Resources/Info.plist；脚本自动 +1，构建失败会回滚。
+# 版本号唯一来源是 Resources/Info.plist；校验通过后才更新源码中的版本号。
 # 流程：通用构建（arm64 + x86_64）→ 组 Unseen.app → 签名 → staging → DMG →
 #       校验签名/架构/卷名 → 清理 staging → 报告大小和 SHA-256。
 #
@@ -28,7 +29,7 @@ PLIST="$ROOT/Resources/Info.plist"
 ICON="$ROOT/Resources/AppIcon.icns"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
-STAGE="$DIST/dmg-staging"
+DRY_RUN=0
 
 KEEP_DMGS="${KEEP_DMGS:-3}"
 
@@ -40,6 +41,7 @@ usage() {
 for arg in "$@"; do
   case "$arg" in
     --help|-h)    usage; exit 0 ;;
+    --dry-run)    DRY_RUN=1 ;;
     *)            echo "unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -48,31 +50,41 @@ die()  { echo "error: $*" >&2; exit 1; }
 step() { echo; echo "==> $*"; }
 note() { echo "    $*"; }
 
-PLIST_BACKUP=""
-PLIST_TMP=""
+WORK=""
+LOCK=""
 MOUNTED_VOLUME=""
 MOUNT_POINT=""
-DMG_READY=""
+INSTALLING=0
+PUBLISHED=0
 
 cleanup() {
   local status=$?
-  if [ -n "$MOUNTED_VOLUME" ] && [ -d "$MOUNTED_VOLUME" ]; then
-    hdiutil detach "$MOUNTED_VOLUME" >/dev/null 2>&1 || true
+  trap - EXIT INT TERM
+  set +e
+  if [ -n "$MOUNTED_VOLUME" ]; then
+    hdiutil detach "$MOUNTED_VOLUME" >/dev/null 2>&1
   fi
-  if [ -n "$MOUNT_POINT" ] && [ -d "$MOUNT_POINT" ]; then
-    rmdir "$MOUNT_POINT" 2>/dev/null || true
+  if [ -n "$MOUNT_POINT" ]; then rmdir "$MOUNT_POINT" 2>/dev/null; fi
+
+  if [ -n "$WORK" ] && [ "$PUBLISHED" -eq 0 ]; then
+    # 同名文件可能是之前的正式包。仅撤销本次创建的硬链接。
+    if [ "$DMG" -ef "$WORK/image.dmg" ]; then rm -f "$DMG"; fi
+    if [ "$INSTALLING" -eq 1 ] && [ -d "$APP" ]; then
+      mv "$APP" "$WORK/failed.app" || {
+        echo "error: automatic rollback failed; retained $WORK" >&2
+        WORK=""
+      }
+    fi
+    if [ -n "$WORK" ] && { [ -e "$WORK/previous.app" ] || [ -L "$WORK/previous.app" ]; }; then
+      mv "$WORK/previous.app" "$APP" || {
+        echo "error: recover the previous app from $WORK/previous.app" >&2
+        WORK=""
+      }
+    fi
   fi
-  if [ "$status" -ne 0 ] && [ -n "$PLIST_BACKUP" ] && [ -f "$PLIST_BACKUP" ]; then
-    cp "$PLIST_BACKUP" "$PLIST"
-    echo "    rolled back Resources/Info.plist (release did not finish)" >&2
-  fi
-  if [ -n "$PLIST_BACKUP" ]; then rm -f "$PLIST_BACKUP"; fi
-  if [ -n "$PLIST_TMP" ]; then rm -f "$PLIST_TMP"; fi
-  # 还没校验通过的半成品 DMG 不要留在 dist/ 里，免得下次运行被它挡住。
-  if [ "$status" -ne 0 ] && [ -z "$DMG_READY" ] && [ -n "${DMG:-}" ] && [ -f "$DMG" ]; then
-    rm -f "$DMG"
-    echo "    removed unfinished $(basename "$DMG")" >&2
-  fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+  if [ -n "$LOCK" ]; then rmdir "$LOCK"; fi
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -86,6 +98,12 @@ command -v hdiutil >/dev/null 2>&1 || die "hdiutil not found"
 [ -f "$PLIST" ] || die "missing $PLIST"
 [ -f "$ICON" ] || die "missing $ICON"
 
+[[ "$KEEP_DMGS" =~ ^[0-9]+$ ]] || die "KEEP_DMGS must be a non-negative integer"
+if [ "$DRY_RUN" -eq 0 ]; then
+  mkdir -p "$DIST"
+  mkdir "$DIST/.release-lock" 2>/dev/null || die "cannot lock dist; another release may be running"
+  LOCK="$DIST/.release-lock"
+fi
 SHORT="$(plutil -extract CFBundleShortVersionString raw "$PLIST")"
 BUILD="$(plutil -extract CFBundleVersion raw "$PLIST")"
 [[ "$SHORT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "CFBundleShortVersionString '$SHORT' is not x.y.z"
@@ -100,23 +118,28 @@ if [ -n "${VERSION:-}" ]; then
   fi
 else
   IFS=. read -r MAJOR MINOR PATCH <<< "$SHORT"
-  NEW_SHORT="${MAJOR}.${MINOR}.$((PATCH + 1))"
+  NEW_SHORT="${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
 fi
-NEW_BUILD=$((BUILD + 1))
+NEW_BUILD=$((10#$BUILD + 1))
 DMG="$DIST/$APP_NAME-$NEW_SHORT.dmg"
 
-[ -e "$DMG" ] && die "$DMG already exists; bump again or remove it"
+if [ -e "$DMG" ] || [ -L "$DMG" ]; then die "$DMG already exists; choose a higher version"; fi
 note "version: $SHORT ($BUILD) -> $NEW_SHORT ($NEW_BUILD)"
 
 # ---------------------------------------------------------------------------
-# 2. 写入新版本（失败则回滚）
+# 2. 在本次构建的独立目录准备版本和产物
 # ---------------------------------------------------------------------------
-step "update Resources/Info.plist"
-PLIST_BACKUP="$(mktemp -t unseen-plist)"
-cp "$PLIST" "$PLIST_BACKUP"
+if [ "$DRY_RUN" -eq 1 ]; then
+  note "target: $DMG"
+  exit 0
+fi
+step "prepare Info.plist"
+WORK="$(mktemp -d "$DIST/.release.XXXXXXXX")"
+STAGE="$WORK/staging"
+PLIST_TMP="$WORK/Info.plist"
+cp "$PLIST" "$WORK/original.plist"
 
 # 只改两个版本字符串，保留 key 顺序和注释（plutil -replace 会重排整个文件）。
-PLIST_TMP="$PLIST.release-tmp.$$"
 awk -v short="$NEW_SHORT" -v build="$NEW_BUILD" '
   function set_version(v) { sub(/<string>[^<]*<\/string>/, "<string>" v "</string>") }
   prev ~ /<key>CFBundleShortVersionString<\/key>/ { set_version(short) }
@@ -127,9 +150,7 @@ if [ "$(plutil -extract CFBundleShortVersionString raw "$PLIST_TMP" 2>/dev/null 
    || [ "$(plutil -extract CFBundleVersion raw "$PLIST_TMP" 2>/dev/null || true)" != "$NEW_BUILD" ]; then
   die "could not rewrite the version keys in $PLIST"
 fi
-mv "$PLIST_TMP" "$PLIST"
-PLIST_TMP=""
-plutil -lint "$PLIST" >/dev/null
+plutil -lint "$PLIST_TMP" >/dev/null
 note "$NEW_SHORT (build $NEW_BUILD)"
 
 # ---------------------------------------------------------------------------
@@ -173,15 +194,14 @@ sign_app() {
 }
 
 step "assemble $APP_NAME.app"
-rm -rf "$STAGE"
 STAGED_APP="$STAGE/$APP_NAME.app"
 mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
 cp "$BIN" "$STAGED_APP/Contents/MacOS/$APP_NAME"
-cp "$PLIST" "$STAGED_APP/Contents/Info.plist"
+cp "$PLIST_TMP" "$STAGED_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGED_APP/Contents/PkgInfo"
 # Assemble the Icon Composer document from the original transparent artwork.
 # Both standard appearances use the system dark background.
-ICON_BUILD="$ROOT/.build/icon"
+ICON_BUILD="$WORK/icon"
 mkdir -p "$ICON_BUILD/AppIcon.icon/Assets"
 cp "$ROOT/Resources/AppIcon.json" "$ICON_BUILD/AppIcon.icon/icon.json"
 cp "$ROOT/Resources/AppIcon.svg" "$ICON_BUILD/AppIcon.icon/Assets/"
@@ -228,15 +248,14 @@ note "$(basename "$STAGE")/"
 # 6. 打 DMG 并校验
 # ---------------------------------------------------------------------------
 step "create DMG"
-mkdir -p "$DIST"
-hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-hdiutil verify "$DMG" >/dev/null || die "hdiutil verify failed"
+hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$STAGE" -format UDZO "$WORK/image.dmg" >/dev/null
+hdiutil verify "$WORK/image.dmg" >/dev/null || die "hdiutil verify failed"
 note "hdiutil verify: VALID"
 
 # 挂到私有挂载点校验卷名和内容。不挂到 /Volumes 是为了避开同名的旧卷
 # （比如桌面上还开着一个 Unseen 的 DMG，系统会把新卷命名成 “Unseen 1”）。
 MOUNT_POINT="$(mktemp -d -t unseen-dmg)"
-hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$MOUNT_POINT" >/dev/null \
+hdiutil attach "$WORK/image.dmg" -readonly -nobrowse -noautoopen -mountpoint "$MOUNT_POINT" >/dev/null \
   || die "could not mount $DMG"
 MOUNTED_VOLUME="$MOUNT_POINT"
 VOLUME_NAME="$(diskutil info -plist "$MOUNT_POINT" 2>/dev/null \
@@ -248,21 +267,25 @@ VOLUME_NAME="$(diskutil info -plist "$MOUNT_POINT" 2>/dev/null \
 cmp -s "$ICON" "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/AppIcon.icns" \
   || die "AppIcon.icns in the DMG does not match Resources/AppIcon.icns"
 note "volume name = $VOLUME_NAME, app present"
-hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || true
+hdiutil detach "$MOUNT_POINT" >/dev/null
 MOUNTED_VOLUME=""
 
-# DMG 已验证通过：从这一刻起版本号不再回滚（包是真的发出去了）。
-DMG_READY=1
-rm -f "$PLIST_BACKUP"
-PLIST_BACKUP=""
-
 # ---------------------------------------------------------------------------
-# 7. 本机副本（可直接 open，不用装）
+# 7. 发布已校验的产物。旧版 App 保留到版本文件成功替换为止。
 # ---------------------------------------------------------------------------
-step "keep local copy"
-rm -rf "$APP"
-ditto "$STAGED_APP" "$APP"
+step "publish"
+if [ -e "$APP" ] || [ -L "$APP" ]; then mv "$APP" "$WORK/previous.app"; fi
+INSTALLING=1
+mv "$STAGED_APP" "$APP"
 codesign --verify --deep --strict "$APP" || die "local copy lost its signature"
+cmp -s "$PLIST" "$WORK/original.plist" || die "Info.plist changed during the build"
+# 硬链接在同一卷上一次创建，重名时不会覆盖其他进程写入的 DMG。
+ln "$WORK/image.dmg" "$DMG" || die "could not publish $DMG"
+# 替换版本文件和确认发布这两步之间不要触发回滚。
+trap '' INT TERM
+mv "$PLIST_TMP" "$PLIST"
+PUBLISHED=1
+trap 'exit 130' INT TERM
 note "$APP"
 
 # ---------------------------------------------------------------------------
@@ -270,9 +293,9 @@ note "$APP"
 # ---------------------------------------------------------------------------
 step "retention (KEEP_DMGS=$KEEP_DMGS)"
 if [ "$KEEP_DMGS" -gt 0 ] 2>/dev/null; then
-  kept=0
+  kept=1
   while IFS= read -r old; do
-    [ -n "$old" ] || continue
+    [ -n "$old" ] && [ "$old" != "$DMG" ] || continue
     kept=$((kept + 1))
     if [ "$kept" -gt "$KEEP_DMGS" ]; then
       rm -f "$old"
@@ -285,9 +308,8 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 9. 清理 staging，报告
+# 9. 报告
 # ---------------------------------------------------------------------------
-rm -rf "$STAGE"
 
 SIZE_BYTES="$(stat -f%z "$DMG")"
 SIZE_HUMAN="$(du -h "$DMG" | cut -f1 | tr -d ' ')"
