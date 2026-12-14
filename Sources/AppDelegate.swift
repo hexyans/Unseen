@@ -950,12 +950,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             url = root.appendingPathComponent("Resources/AppIcon.icns")
         }
         #endif
-        if let url, let icon = NSImage(contentsOf: url) {
-            NSApp.applicationIconImage = icon
+        let artwork = url.flatMap { NSImage(contentsOf: $0) }
+        // Let macOS select the packaged icon's appearance, even while running.
+        if let artwork, Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") == nil {
+            NSApp.applicationIconImage = artwork
         }
 
-        // Keep the full-size image for the Dock and About panel.
-        statusIcon = NSApp.applicationIconImage?.copy() as? NSImage
+        // The menu bar always uses the transparent cat, without the Dock background.
+        statusIcon = (artwork ?? NSApp.applicationIconImage)?.copy() as? NSImage
         statusIcon?.size = NSSize(width: 20, height: 20)
         statusIcon?.isTemplate = false
         statusIcon?.accessibilityDescription = "Unseen"

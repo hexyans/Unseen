@@ -179,6 +179,18 @@ mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
 cp "$BIN" "$STAGED_APP/Contents/MacOS/$APP_NAME"
 cp "$PLIST" "$STAGED_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGED_APP/Contents/PkgInfo"
+# Assemble the Icon Composer document from the original transparent artwork.
+# Both standard appearances use the system dark background.
+ICON_BUILD="$ROOT/.build/icon"
+mkdir -p "$ICON_BUILD/AppIcon.icon/Assets"
+cp "$ROOT/Resources/AppIcon.json" "$ICON_BUILD/AppIcon.icon/icon.json"
+cp "$ROOT/Resources/AppIcon.svg" "$ICON_BUILD/AppIcon.icon/Assets/"
+xcrun actool "$ICON_BUILD/AppIcon.icon" --platform macosx --target-device mac \
+  --minimum-deployment-target "$(plutil -extract LSMinimumSystemVersion raw "$PLIST")" \
+  --app-icon AppIcon --output-partial-info-plist "$ICON_BUILD/partial.plist" \
+  --compile "$STAGED_APP/Contents/Resources" --output-format human-readable-text
+[ -s "$STAGED_APP/Contents/Resources/Assets.car" ] || die "missing native app icon"
+# Keep the transparent menu bar and legacy icon in place of actool's flattened copy.
 cp "$ICON" "$STAGED_APP/Contents/Resources/AppIcon.icns"
 xattr -cr "$STAGED_APP" 2>/dev/null || true
 chmod +x "$STAGED_APP/Contents/MacOS/$APP_NAME"
@@ -202,6 +214,7 @@ check CFBundleDisplayName "$DISPLAY_NAME"
 check CFBundleIdentifier "$BUNDLE_ID"
 check CFBundleExecutable "$APP_NAME"
 check CFBundleIconFile "AppIcon"
+check CFBundleIconName "AppIcon"
 
 # ---------------------------------------------------------------------------
 # 5. 准备 DMG 内容：app + Applications 软链

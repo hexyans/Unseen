@@ -1,0 +1,22 @@
+{
+  "fill": "system-dark",
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "Unseen",
+          "image-name": "AppIcon.svg",
+          "glass": false,
+          "position": {
+            "scale": 0.686,
+            "translation-in-points": [1, 1]
+          }
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0 },
+      "specular": false,
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}
