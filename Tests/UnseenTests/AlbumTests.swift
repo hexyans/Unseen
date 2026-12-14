@@ -94,7 +94,7 @@ extension AlbumTests {
         let db = try Database(path: model.storageURL.path)
         let payload = ClipPayload(kind: .mixed, text: "caption", imagePNG: Data([3]),
                                   fileURLs: ["/tmp/abc.png"], sourceApp: "Preview")
-        let id = try db.upsert(hash: payload.contentHash, payload: payload)
+        let id = try db.upsert(payload: payload)
         model.reload()
         let item = try #require(model.items.first)
         model.saveToPhotos(item)

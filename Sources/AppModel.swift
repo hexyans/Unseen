@@ -201,7 +201,7 @@ final class AppModel {
     private func store(_ payload: ClipPayload) -> Int64? {
         guard let database else { return nil }
         do {
-            let id = try database.upsert(hash: payload.contentHash, payload: payload)
+            let id = try database.upsert(payload: payload)
             let key = NSNumber(value: id)
             thumbnailCache.removeObject(forKey: key)
             previewCache.removeObject(forKey: key)

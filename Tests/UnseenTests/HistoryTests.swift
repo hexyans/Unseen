@@ -15,7 +15,7 @@ struct HistoryTests {
         let first = ClipPayload(kind: .mixed, text: "你好", imagePNG: Data([1, 2, 3]),
                                 thumbnailPNG: Data([4]), fileURLs: ["/tmp/a,b", "/tmp/空 格"],
                                 sourceApp: "Example", bundleID: "test.example")
-        let id = try db.upsert(hash: first.contentHash, payload: first, at: now)
+        let id = try db.upsert(payload: first, at: now)
         try db.setPinned(id: id, pinned: true)
         try db.bumpCopyCount(id: id)
         var second = first
@@ -23,7 +23,7 @@ struct HistoryTests {
         second.bundleID = nil
         second.thumbnailPNG = nil
         let later = now.addingTimeInterval(10)
-        let repeated = try db.upsert(hash: second.contentHash, payload: second, at: later)
+        let repeated = try db.upsert(payload: second, at: later)
         #expect(repeated == id)
         #expect(try db.count() == 1)
         let row = try #require(try db.item(id: id))
@@ -89,9 +89,60 @@ struct HistoryTests {
     @Test func embeddedNullDoesNotTruncateClipboardText() throws {
         let db = try Database(path: ":memory:")
         let payload = text("first\0second 中文")
-        let id = try db.upsert(hash: payload.contentHash, payload: payload)
+        let id = try db.upsert(payload: payload)
         #expect(try db.item(id: id)?.text == payload.text)
         #expect(try db.fetch().first?.text == payload.text)
+    }
+
+    @Test func fileBoundariesPreservePinnedLegacyItemsAndSeparateNewCopies() throws {
+        let db = try Database(path: ":memory:")
+        // Both payloads used to hash the same bytes, "files/tmp/a/tmp/b".
+        let legacy = "16a3d72cdfd309797a54d78fb5c6e1c02daa9aad0bdb7fc8a8b2457e5749b8e0"
+        let pair = ClipPayload(kind: .files, fileURLs: ["/tmp/a", "/tmp/b"])
+        let nested = ClipPayload(kind: .files, fileURLs: ["/tmp/a/tmp/b"])
+        #expect(ClipIdentity(payload: pair).legacyHash == legacy)
+        #expect(ClipIdentity(payload: nested).legacyHash == legacy)
+        #expect(ClipIdentity(payload: pair).hash != ClipIdentity(payload: nested).hash)
+        let pinned = try db.upsert(hash: legacy, payload: pair)
+        try db.setPinned(id: pinned, pinned: true)
+        let new = try db.upsert(payload: nested)
+        #expect(new != pinned)
+        #expect(try db.item(id: pinned)?.fileURLs == pair.fileURLs)
+        #expect(try db.item(id: new)?.pinned == false)
+        #expect(try db.upsert(payload: pair) == pinned)
+        #expect(try db.item(id: pinned)?.copyCount == 1)
+        #expect(try db.count() == 2)
+        try db.delete(ids: [pinned])
+        #expect(try db.upsert(payload: nested) == new)
+    }
+
+    @Test func unchangedTextKeysAndConcurrentCompoundCopies() async throws {
+        let identity = ClipIdentity(payload: text("hello"))
+        #expect(identity.hash == "6ac4e8f0f5c06c895def17c0aab96823e11d8788cd6eb682d1a17025d78a27f1")
+        #expect(identity.legacyHash == nil)
+        let db = try Database(path: ":memory:")
+        let first = ClipPayload(kind: .files, fileURLs: ["/a", "/b"])
+        let second = ClipPayload(kind: .files, fileURLs: ["/a/b"])
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<40 {
+                group.addTask { try db.upsert(payload: index.isMultiple(of: 2) ? first : second) }
+            }
+            try await group.waitForAll()
+        }
+        let items = try db.fetch()
+        #expect(Set(items.map(\.fileURLs)) == [first.fileURLs, second.fileURLs])
+        #expect(items.map(\.copyCount) == [19, 19])
+    }
+
+    @Test func mixedTextAndFileBoundariesRemainDistinct() throws {
+        let db = try Database(path: ":memory:")
+        let first = ClipPayload(kind: .mixed, text: "name", fileURLs: ["/x/y"])
+        let second = ClipPayload(kind: .mixed, text: "name/x", fileURLs: ["/y"])
+        let a = try db.upsert(payload: first)
+        let b = try db.upsert(payload: second)
+        #expect(a != b)
+        #expect(try db.item(id: a)?.text == "name")
+        #expect(try db.item(id: b)?.text == "name/x")
     }
 
     @Test func failedUpdatesAndRetentionReportErrors() throws {

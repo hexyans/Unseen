@@ -92,12 +92,23 @@ final class Database: @unchecked Sendable {
 
     /// Insert, or bump an existing row with the same content hash.
     @discardableResult
-    func upsert(hash: String, payload: ClipPayload, at date: Date = Date()) throws -> Int64 {
+    func upsert(hash: String? = nil, payload: ClipPayload, at date: Date = Date()) throws -> Int64 {
+        let identity = hash.map { ClipIdentity(hash: $0) } ?? ClipIdentity(payload: payload)
+        // Resolve an old compound key within the INSERT. Reuse the legacy row
+        // only if the field boundaries also match, preserving its ID and pins
+        // without a migration or a race between lookup and insertion.
         let sql = """
             INSERT INTO items
                 (hash, kind, text, fileURLs, image, thumb, hasImage, byteCount,
                  createdAt, updatedAt, sourceApp, bundleID, pinned, copyCount)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+            VALUES (
+                COALESCE((
+                    SELECT hash FROM items
+                    WHERE hash = ?13 AND kind = ?2 AND fileURLs IS ?4
+                      AND COALESCE(text, '') = COALESCE(?3, '') AND hasImage = ?7
+                ), ?1),
+                ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0
+            )
             ON CONFLICT(hash) DO UPDATE SET
                 updatedAt = excluded.updatedAt,
                 kind      = excluded.kind,
@@ -116,10 +127,10 @@ final class Database: @unchecked Sendable {
             ? nil : String(decoding: try JSONEncoder().encode(payload.fileURLs), as: UTF8.self)
         let timestamp = date.timeIntervalSince1970
         return try query(sql, [
-            .text(hash), .text(payload.kind.rawValue), .text(payload.text), .text(encodedFiles),
+            .text(identity.hash), .text(payload.kind.rawValue), .text(payload.text), .text(encodedFiles),
             .blob(payload.imagePNG), .blob(payload.thumbnailPNG), .integer(payload.imagePNG == nil ? 0 : 1),
             .integer(Int64(payload.byteCount)), .real(timestamp), .real(timestamp),
-            .text(payload.sourceApp), .text(payload.bundleID)
+            .text(payload.sourceApp), .text(payload.bundleID), .text(identity.legacyHash)
         ]) { row in
             guard try row.next() else { throw DatabaseError.step("无法回读刚写入的记录") }
             let id = row.integer(0)

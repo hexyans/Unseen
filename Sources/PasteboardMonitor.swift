@@ -1,7 +1,5 @@
 import AppKit
-import CryptoKit
 import Foundation
-
 
 /// Polls `NSPasteboard.general.changeCount` and hands new content to a delegate.
 ///
@@ -217,19 +215,5 @@ final class PasteboardMonitor: NSObject {
         guard let tiff = thumbnail.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.representation(using: .png, properties: [:])
-    }
-}
-
-// MARK: - Content hashing
-
-extension ClipPayload {
-    /// Stable identity of the payload, used to de-duplicate history rows.
-    var contentHash: String {
-        var hasher = SHA256()
-        hasher.update(data: Data(kind.rawValue.utf8))
-        if let text { hasher.update(data: Data(text.utf8)) }
-        if let imagePNG { hasher.update(data: imagePNG) }
-        for path in fileURLs { hasher.update(data: Data(path.utf8)) }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
