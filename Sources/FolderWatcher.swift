@@ -27,14 +27,7 @@ import Observation
 @MainActor
 @Observable
 final class FolderWatcher {
-    /// Files seen in this session, so a re-scan never re-imports the same file.
-    /// Keyed by absolute path, valued by the size+mtime signature that was
-    /// imported. A file that changes is treated as new again.
-    private struct Seen: Hashable {
-        var path: String
-        var size: Int64
-        var modified: TimeInterval
-    }
+    private typealias Signature = WatchedFolder.Signature
 
     /// Imported so far in this run — shown in settings as a live counter.
     private(set) var importedCount: Int = 0
@@ -46,12 +39,13 @@ final class FolderWatcher {
     private(set) var isWatching: Bool = false
 
     /// Absolute paths already imported in this session.
-    @ObservationIgnored private var seen: [String: Seen] = [:]
-    @ObservationIgnored private var observedVideos: [String: Seen] = [:]
+    @ObservationIgnored private var seen: [String: Signature] = [:]
+    @ObservationIgnored private var observedVideos: [String: Signature] = [:]
     /// Paths sitting in the folder when watching started. The first scan treats
     /// them as "already there" — turning the feature on must not dump the
     /// user's existing screenshot archive into the album.
     @ObservationIgnored private var baselinePaths: Set<String> = []
+    @ObservationIgnored private var folder: WatchedFolder?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var isScanning = false
     @ObservationIgnored private var generation = UUID()
@@ -95,6 +89,9 @@ final class FolderWatcher {
         timer?.invalidate()
         timer = nil
         isWatching = false
+        folder = nil
+        seen = [:]
+        observedVideos = [:]
         baselinePaths = []
         generation = UUID()
     }
@@ -119,12 +116,14 @@ final class FolderWatcher {
         lastError = nil
         // Snapshot what is already there: the first scan only notices files that
         // appear *after* watching starts.
-        baselinePaths = Set(scanPaths(in: path, recursive: model.settings.autoImportRespectSubfolders))
-        seen = [:]
-        observedVideos = [:]
+        let source = WatchedFolder(directory: URL(fileURLWithPath: path, isDirectory: true),
+                                   recursive: model.settings.autoImportRespectSubfolders,
+                                   album: model.albumStore.directory)
+        self.folder = source
+        baselinePaths = Set(source.paths())
 
-        let t = Timer.scheduledTimer(withTimeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.scanOnce() }
+        let t = Timer(timeInterval: Self.scanInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in await self?.scanOnceNow() }
         }
         // A common mode keeps scanning while the user drags a menu or resizes a
         // window; the default mode silently pauses during those.
@@ -134,9 +133,17 @@ final class FolderWatcher {
         DebugLog.log("folder watcher: watching \(path) every \(Self.scanInterval)s")
     }
 
-    /// Surface the "no 照片 permission" state from outside the scan loop (the
-    /// settings toggle asks for access, and this keeps one message in one place).
-    func reportPermissionDenied() {
+    func requestAccess() {
+        guard isWatching else { return }
+        let generation = self.generation
+        Task { [weak self, photos] in
+            let granted = await photos.requestAccess()
+            guard let self, self.generation == generation, !granted else { return }
+            self.reportPermissionDenied()
+        }
+    }
+
+    private func reportPermissionDenied() {
         lastError = "没有「照片」访问权限。请在 系统设置 → 隐私与安全性 → 照片 中允许 Unseen。"
     }
 
@@ -154,39 +161,35 @@ final class FolderWatcher {
 
     // MARK: - Scan
 
-    private func scanOnce() {
-        Task { @MainActor [weak self] in await self?.scanOnceNow() }
-    }
-
     private func scanOnceNow() async {
-        guard let model, isWatching, !isScanning else { return }
-        let path = (model.settings.watchedFolderPath as NSString).expandingTildeInPath
-        guard !path.isEmpty else { return }
-
+        guard let model, let folder, isWatching, !isScanning else { return }
         isScanning = true
         defer { isScanning = false }
-        await importNewFiles(in: path, generation: generation)
-    }
 
-    private func importNewFiles(in path: String, generation: UUID) async {
-        guard let model else { return }
-        let recursive = model.settings.autoImportRespectSubfolders
+        let generation = self.generation
+        // Recursive enumeration can otherwise stall the menu bar every two seconds.
+        let extensions = Self.imageExtensions.union(Self.videoExtensions)
+        let snapshot = await Task.detached(priority: .utility) { folder.snapshot(extensions: extensions) }.value
+        guard generation == self.generation, let snapshot else { return }
+        let paths = snapshot.paths
         let onlyImages = model.settings.autoImportOnlyImages
         let keepOriginal = model.settings.autoImportKeepOriginal
 
-        let paths = scanPaths(in: path, recursive: recursive)
         let currentPaths = Set(paths)
+        baselinePaths.formIntersection(currentPaths)
+        seen = seen.filter { currentPaths.contains($0.key) }
         observedVideos = observedVideos.filter { currentPaths.contains($0.key) }
         for filePath in paths {
             guard self.generation == generation else { return }
+            guard let signature = snapshot.signatures[filePath] else { continue }
             let url = URL(fileURLWithPath: filePath)
             let ext = url.pathExtension.lowercased()
             let video = !onlyImages && Self.videoExtensions.contains(ext)
-            guard video || Self.imageExtensions.contains(ext), let signature = Self.signature(for: url) else { continue }
+            guard video || Self.imageExtensions.contains(ext) else { continue }
 
             // Files present before watching started are ignored once; after that
             // they are treated like any other file so a re-save is picked up.
-            if baselinePaths.contains(filePath), seen[filePath] == nil {
+            if baselinePaths.remove(filePath) != nil {
                 seen[filePath] = signature
                 continue
             }
@@ -198,7 +201,7 @@ final class FolderWatcher {
                 let previous = observedVideos.updateValue(signature, forKey: filePath)
                 guard previous == signature else { continue }
             } else {
-                guard Self.signature(for: url) == signature else { continue }
+                guard Signature(url) == signature else { continue }
             }
 
             guard await importFile(at: url, signature: signature, video: video,
@@ -211,55 +214,11 @@ final class FolderWatcher {
         }
     }
 
-    private static func signature(for url: URL) -> Seen? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0 else { return nil }
-        let modified = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        return Seen(path: url.path, size: size, modified: modified)
-    }
-
-    private func scanPaths(in directory: String, recursive: Bool) -> [String] {
-        let fm = FileManager.default
-        guard recursive else {
-            let children = (try? fm.contentsOfDirectory(atPath: directory)) ?? []
-            return children
-                .filter { !Self.isRecordingTemporaryFile($0) }
-                .map { (directory as NSString).appendingPathComponent($0) }
-                .filter { !Self.isDirectory($0) }
-        }
-        guard let enumerator = fm.enumerator(atPath: directory) else { return [] }
-        var paths: [String] = []
-        for case let child as String in enumerator {
-            if Self.isRecordingTemporaryFile((child as NSString).lastPathComponent) {
-                enumerator.skipDescendants()
-                continue
-            }
-            let full = (directory as NSString).appendingPathComponent(child)
-            if Self.isDirectory(full) { continue }
-            // Skip the app's own album mirror, if the user happens to point the
-            // watcher at a folder that contains it.
-            if child.contains("/Album") { continue }
-            paths.append(full)
-        }
-        return paths
-    }
-
-    private static func isRecordingTemporaryFile(_ name: String) -> Bool {
-        name.hasPrefix(RecordingFile.temporaryPrefix) || name.hasPrefix(".unseen-audio-")
-    }
-
-    private static func isDirectory(_ path: String) -> Bool {
-        var isDir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
-    }
-
     // MARK: - Import
 
     /// Save one file into 照片, then (only on success) record it and optionally
-    /// remove the source. Returns false for anything that should be retried or
-    /// reported — a denied permission keeps the file and stops the pass from
-    /// spamming Photos with the same request.
-    private func importFile(at url: URL, signature: Seen, video: Bool,
+    /// remove the source. Only failed Photos writes may be retried.
+    private func importFile(at url: URL, signature: Signature, video: Bool,
                             keepOriginal: Bool, generation: UUID) async -> Bool {
         guard let model else { return false }
         let png = video ? nil : imageData(at: url)
@@ -271,7 +230,7 @@ final class FolderWatcher {
                 let tracks = try await asset.loadTracks(withMediaType: .video)
                 guard self.generation == generation else { return false }
                 guard duration.isNumeric, duration > .zero, !tracks.isEmpty,
-                      Self.signature(for: url) == signature else {
+                      Signature(url) == signature else {
                     lastError = "视频无法读取或仍在写入：\(url.lastPathComponent)"
                     return false
                 }
@@ -284,15 +243,20 @@ final class FolderWatcher {
             outcome = await photos.addImage(png, filename: url.lastPathComponent)
         } else { return false }
 
+        // The Photos call may outlive the watch session or a change of folder.
+        // A retired session must never delete a source or reopen the panel.
+        guard self.generation == generation else { return false }
         switch outcome {
         case .added(let assetID):
-            if let png {
-                model.recordPhotoImport(png, sourceName: url.lastPathComponent,
-                                        sourceFolder: url.deletingLastPathComponent().path,
-                                        photoAssetID: assetID)
+            if let png, !model.recordPhotoImport(png, sourceName: url.lastPathComponent,
+                                                 sourceFolder: url.deletingLastPathComponent().path,
+                                                 photoAssetID: assetID) {
+                // The external write succeeded. A retry would duplicate the asset.
+                lastError = "已存入「照片」，但无法保存本地导入记录，已保留原文件。"
+                return true
             }
             lastError = nil
-            if !keepOriginal, Self.signature(for: url) == signature {
+            if !keepOriginal, !model.settings.autoImportKeepOriginal, Signature(url) == signature {
                 do { try FileManager.default.removeItem(at: url) }
                 catch { lastError = "已存入「照片」但无法删除原文件：\(url.lastPathComponent)" }
             }

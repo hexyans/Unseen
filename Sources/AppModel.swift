@@ -16,10 +16,14 @@ final class AppModel {
     /// The system photo library, injectable for the self-test (which must not
     /// trigger a real 照片 permission prompt).
     let photos: PhotosImporting
+    let albumStore: AlbumStore
 
     /// Album entries, newest first. Mirrors `AlbumStore` on disk; reloaded by
     /// `reloadAlbum()` after any add/delete.
     private(set) var album: [AlbumStore.AlbumRecord] = []
+    private var savedPhotoIDs: Set<Int64> = []
+    @ObservationIgnored private var unindexedPhotoIDs: Set<Int64> = []
+    @ObservationIgnored private var savingPhotoIDs: Set<Int64> = []
 
     private(set) var items: [ClipItem] = []
     private(set) var totalCount: Int = 0
@@ -107,14 +111,16 @@ final class AppModel {
 
     init(
         settings: AppSettings = AppSettings(),
-        photos: PhotosImporting = SystemPhotosLibrary()
+        photos: PhotosImporting = SystemPhotosLibrary(),
+        storageDirectory directory: URL = AppModel.resolveStorageDirectory()
     ) {
         self.settings = settings
         self.photos = photos
-        self.pinboard = Pinboard()
+        self.pinboard = Pinboard(defaults: settings.defaults,
+                                 directory: directory.appendingPathComponent("pins", isDirectory: true))
+        self.albumStore = AlbumStore(directory: directory.appendingPathComponent("Album", isDirectory: true))
         self.folderWatcher = FolderWatcher(photos: photos)
 
-        let directory = Self.resolveStorageDirectory()
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.storageURL = directory.appendingPathComponent("history.sqlite")
 
@@ -126,6 +132,21 @@ final class AppModel {
             self.lastError = error.localizedDescription
         }
 
+        reload()
+        // Drop album records whose file vanished (a half-copied folder) before
+        // anything renders them.
+        _ = albumStore.pruneMissingFiles()
+        reloadAlbum()
+        pinboard.attach(model: self)
+        folderWatcher.attach(model: self)
+    }
+
+    /// Only the application launch path connects to the system clipboard.
+    func startMonitoring() {
+        if let monitor {
+            monitor.start()
+            return
+        }
         let monitor = PasteboardMonitor(settings: settings)
         monitor.onCapture = { [weak self] payload in
             self?.store(payload)
@@ -137,18 +158,7 @@ final class AppModel {
         self.monitor = monitor
 
         observeApplications()
-        reload()
-        // Drop album records whose file vanished (a half-copied folder) before
-        // anything renders them.
-        _ = AlbumStore.pruneMissingFiles()
-        reloadAlbum()
-        startMonitoring()
-        pinboard.attach(model: self)
-        folderWatcher.attach(model: self)
-    }
-
-    func startMonitoring() {
-        monitor?.start()
+        monitor.start()
     }
 
     func stopMonitoring() {
@@ -364,7 +374,8 @@ final class AppModel {
     /// records are still what keeps 存入「照片」 idempotent and what lets the
     /// history menu say 已存入「照片」 instead of offering a second copy.
     func reloadAlbum() {
-        album = AlbumStore.load()
+        album = albumStore.load()
+        savedPhotoIDs = Set(album.map(\.itemID)).union(unindexedPhotoIDs)
     }
 
     /// Save one history image into **Apple Photos**.
@@ -377,30 +388,34 @@ final class AppModel {
             onRequestShowMessage?("这张记录不是图片，无法存入「照片」。")
             return
         }
+        guard !isSavedToPhotos(item) else {
+            onRequestShowMessage?("这张图片已经存入「照片」了。")
+            return
+        }
+        guard !savingPhotoIDs.contains(item.id) else { return }
         guard let data = fullImage(for: item), !data.isEmpty else {
             onRequestShowMessage?("读取图片失败，无法存入「照片」。")
             DebugLog.log("photos: cannot read image bytes for item \(item.id)")
             return
         }
-        if AlbumStore.load(for: item.id) != nil {
-            // Already saved once; saving again would duplicate it in 照片.
-            onRequestShowMessage?("这张图片已经存入「照片」了。")
-            return
-        }
 
+        savingPhotoIDs.insert(item.id)
         let name = "Unseen-\(item.id).png"
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.savingPhotoIDs.remove(item.id) }
             switch await self.photos.addImage(data, filename: name) {
             case .added(let assetID):
-                self.recordPhotoImport(
-                    data,
-                    sourceName: nil,
-                    sourceFolder: nil,
-                    photoAssetID: assetID
-                )
-                // Keep the history row out of the trimmer's way, otherwise a busy
-                // clipboard could drop it and the grid tile would lose its row.
+                // A manual save already has a history row, including its original
+                // source application and any accompanying text or file URLs.
+                if self.albumStore.save(pngData: data, itemID: item.id, photoAssetID: assetID) != nil {
+                    self.reloadAlbum()
+                } else {
+                    // Photos already accepted this asset. Avoid duplicate retries this session.
+                    self.unindexedPhotoIDs.insert(item.id)
+                    self.savedPhotoIDs.insert(item.id)
+                    self.lastError = "图片已存入「照片」，但无法保存本地导入记录。"
+                }
                 self.protectFromTrimming(item)
             case .denied:
                 self.lastError = "没有「照片」访问权限。"
@@ -416,7 +431,7 @@ final class AppModel {
 
     /// True when this history row already has a record of being saved to 照片.
     func isSavedToPhotos(_ item: ClipItem) -> Bool {
-        AlbumStore.load(for: item.id) != nil
+        savedPhotoIDs.contains(item.id)
     }
 
     /// Persist a PNG that did not come from the clipboard (folder import): it
@@ -438,7 +453,7 @@ final class AppModel {
             bundleID: Bundle.main.bundleIdentifier
         )
         guard let id = store(payload),
-              AlbumStore.save(pngData: pngData, itemID: id, sourceName: sourceName,
+              albumStore.save(pngData: pngData, itemID: id, sourceName: sourceName,
                               sourceFolder: sourceFolder, photoAssetID: photoAssetID) != nil else { return false }
         reloadAlbum()
         return true
@@ -571,13 +586,7 @@ final class AppModel {
         // Turning the feature on is the moment to ask 照片 for add-only access:
         // doing it here means the prompt appears while the user is looking at
         // the switch, not silently on the first screenshot hours later.
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let granted = await self.photos.requestAccess()
-            if !granted {
-                self.folderWatcher.reportPermissionDenied()
-            }
-        }
+        folderWatcher.requestAccess()
     }
 
     /// Called after the hotkey preference changes.

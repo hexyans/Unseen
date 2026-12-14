@@ -119,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         configureAppIcon()
         let model = AppModel()
+        model.startMonitoring()
         self.model = model
         model.settings.applyAppearance()
 
@@ -139,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onRequestApplyActivationPolicy = { [weak self] in self?.applyActivationPolicy() }
         // 相册: the watcher's optional "打开面板", and the album page's "去设置".
         model.onRequestOpenPanel = { [weak self] in self?.panelController.show() }
-        model.onRequestShowMessage = { [weak self] message in
+        model.onRequestShowMessage = { message in
             let alert = NSAlert()
             alert.messageText = "无法存入「照片」"
             alert.informativeText = message

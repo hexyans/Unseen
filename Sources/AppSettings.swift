@@ -222,7 +222,7 @@ final class AppSettings {
         "me.proton.pass.electron"
     ]
 
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
 
     var pollInterval: Double {
         didSet { defaults.set(pollInterval, forKey: Key.pollInterval) }

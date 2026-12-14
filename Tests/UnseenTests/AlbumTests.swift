@@ -1,0 +1,148 @@
+import Foundation
+import Testing
+@testable import Unseen
+
+@MainActor
+struct AlbumTests {
+    @Test func recordRoundTripAndPrune() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AlbumStore(directory: root)
+        let bytes = Data([1, 2])
+        let saved = try #require(store.save(pngData: bytes, itemID: 23, sourceName: "shot.png",
+                                             sourceFolder: "/tmp/work", photoAssetID: "asset-id"))
+        let reopened = AlbumStore(directory: root)
+        let record = try #require(reopened.load(for: 23))
+        #expect(record.id == saved.id && record.photoAssetID == "asset-id")
+        #expect(record.originText == "来自 work/shot.png")
+        #expect(reopened.imageData(for: record) == bytes)
+        try FileManager.default.removeItem(at: store.fileURL(for: record.id))
+        #expect(reopened.pruneMissingFiles() == 1)
+        #expect(reopened.load().isEmpty)
+    }
+
+    @Test func corruptIndexSurvivesSaveAndDelete() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AlbumStore(directory: root)
+        let saved = try #require(store.save(pngData: Data([1]), itemID: 1))
+        let damaged = Data("incomplete index".utf8)
+        try damaged.write(to: store.indexURL)
+        #expect(store.load().isEmpty)
+        #expect(store.save(pngData: Data([2]), itemID: 2) == nil)
+        store.delete(saved)
+        #expect(try Data(contentsOf: store.indexURL) == damaged)
+        #expect(store.imageData(for: saved) == Data([1]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
+    }
+
+    @Test func unwriteableIndexLeavesNoOrphanImage() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = AlbumStore(directory: root)
+        try FileManager.default.createDirectory(at: store.indexURL, withIntermediateDirectories: false)
+        #expect(store.save(pngData: Data([1]), itemID: 1) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["album.json"])
+    }
+}
+
+private actor TestPhotos: PhotosImporting {
+    private(set) var saves = 0
+    var beforeAccepting: (@Sendable () async -> Void)?
+
+    init(beforeAccepting: (@Sendable () async -> Void)? = nil) {
+        self.beforeAccepting = beforeAccepting
+    }
+
+    func requestAccess() -> Bool { true }
+    func addImage(_ pngData: Data, filename: String?) async -> PhotosLibrary.Outcome {
+        saves += 1
+        await beforeAccepting?()
+        return .added(localIdentifier: "asset-\(saves)")
+    }
+    func addVideo(at url: URL) -> PhotosLibrary.Outcome { .failed("unexpected video") }
+}
+
+extension AlbumTests {
+    @Test func scanExcludesOnlyInternalMedia() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let album = root.appendingPathComponent("Album", isDirectory: true)
+        for file in ["shot.png", "Album/private.png", "photos/Album/family.png", "photos/AlbumArt.png",
+                     ".unseen-audio-123.mp4", ".unseen-recording-123.mp4", ".unseen-recording-work/a.mov"] {
+            let url = root.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: url)
+        }
+        func names(recursive: Bool) -> [String] {
+            WatchedFolder(directory: root, recursive: recursive, album: album)
+                .paths().map { URL(fileURLWithPath: $0).lastPathComponent }.sorted()
+        }
+        #expect(names(recursive: false) == ["shot.png"])
+        #expect(names(recursive: true) == ["AlbumArt.png", "family.png", "shot.png"])
+        #expect(WatchedFolder(directory: album, recursive: true, album: album).paths().isEmpty)
+    }
+
+    @Test func repeatedManualSavePreservesMixedHistoryRow() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let photos = TestPhotos()
+        let model = AppModel(settings: AppSettings(defaults: defaults), photos: photos, storageDirectory: root)
+        let db = try Database(path: model.storageURL.path)
+        let payload = ClipPayload(kind: .mixed, text: "caption", imagePNG: Data([3]),
+                                  fileURLs: ["/tmp/abc.png"], sourceApp: "Preview")
+        let id = try db.upsert(hash: payload.contentHash, payload: payload)
+        model.reload()
+        let item = try #require(model.items.first)
+        model.saveToPhotos(item)
+        model.saveToPhotos(item)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !model.isSavedToPhotos(item), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await photos.saves == 1)
+        #expect(model.album.map(\.itemID) == [id])
+        #expect(model.isSavedToPhotos(item))
+        #expect(model.items.count == 1 && model.items.first?.pinned == true)
+        #expect(model.items.first?.sourceApp == "Preview")
+    }
+
+    @Test func stoppedWatcherNeverDeletesSourceAfterAsyncImport() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let (start, didStart) = AsyncStream<Void>.makeStream()
+        let (finish, mayFinish) = AsyncStream<Void>.makeStream()
+        let photos = TestPhotos {
+            didStart.yield()
+            for await _ in finish { break }
+        }
+        let model = AppModel(settings: settings, photos: photos, storageDirectory: root)
+        settings.watchedFolderPath = root.path
+        settings.autoImportKeepOriginal = false
+        settings.autoImportOpenPanel = true
+        var opened = false
+        model.onRequestOpenPanel = { opened = true }
+        model.folderWatcher.restart(watching: root.path)
+        let url = root.appendingPathComponent("shot.png")
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try png.write(to: url)
+        let scan = Task {
+            await model.folderWatcher.scanNowAndWait()
+            didStart.finish()
+        }
+        for await _ in start { break }
+        model.folderWatcher.stop()
+        mayFinish.finish()
+        await scan.value
+        #expect(await photos.saves == 1)
+        #expect(try Data(contentsOf: url) == png)
+        #expect(!opened && model.folderWatcher.importedCount == 0)
+    }
+}

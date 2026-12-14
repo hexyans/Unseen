@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 /// Local record of screenshots that were saved into **Apple Photos**.
@@ -15,7 +14,7 @@ import Foundation
 /// `<uuid>.png`. Deleting an album entry deletes its file; the JSON index is
 /// rewritten on every change and is small enough to rewrite wholesale.
 @MainActor
-enum AlbumStore {
+struct AlbumStore {
     /// One album entry.
     struct AlbumRecord: Codable, Identifiable, Hashable, Sendable {
         var id: UUID = UUID()
@@ -42,122 +41,111 @@ enum AlbumStore {
         }
     }
 
-    // MARK: - Locations
+    let directory: URL
 
-    static var albumDirectory: URL {
-        AppModel.resolveStorageDirectory().appendingPathComponent("Album", isDirectory: true)
+    init(directory: URL = AppModel.resolveStorageDirectory().appendingPathComponent("Album", isDirectory: true)) {
+        self.directory = directory
     }
 
-    static var indexURL: URL {
-        albumDirectory.appendingPathComponent("album.json")
-    }
+    // Convenience for callers using the process storage location.
+    static func load() -> [AlbumRecord] { AlbumStore().load() }
+    static func delete(_ record: AlbumRecord) { AlbumStore().delete(record) }
 
-    // MARK: - Read
+    var indexURL: URL { directory.appendingPathComponent("album.json") }
 
-    /// Every album record, newest first. Missing/corrupt index reads as empty
-    /// rather than throwing: the album must never block the app from starting.
-    ///
-    /// The decoder is built here rather than read from a shared instance because
-    /// `save` writes ISO-8601 dates; a plain `JSONDecoder()` would then fail to
-    /// read back its own output and the album would look empty on next launch.
-    static func load() -> [AlbumRecord] {
-        guard let data = try? Data(contentsOf: indexURL) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let records = try? decoder.decode([AlbumRecord].self, from: data) else {
-            DebugLog.log("album: index is unreadable; treating as empty")
+    /// A missing index is a fresh album. Other errors must stop mutations so
+    /// that a temporarily unavailable or corrupt index is never overwritten.
+    private func readIndex() throws -> [AlbumRecord] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: indexURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return []
         }
-        return records.sorted { $0.addedAt > $1.addedAt }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([AlbumRecord].self, from: data).sorted { $0.addedAt > $1.addedAt }
     }
 
-    static func load(for itemID: Int64) -> AlbumRecord? {
+    func load() -> [AlbumRecord] {
+        do { return try readIndex() }
+        catch {
+            DebugLog.log("album: cannot read index: \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    func load(for itemID: Int64) -> AlbumRecord? {
         load().first { $0.itemID == itemID }
     }
 
-    // MARK: - Write
+    private func persist(_ records: [AlbumRecord]) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(records).write(to: indexURL, options: .atomic)
+    }
 
-    /// Store one PNG in the album and record the pointer. Returns the record on
-    /// success; `nil` means the copy failed and nothing changed.
     @discardableResult
-    static func save(
+    func save(
         pngData: Data,
         itemID: Int64 = -1,
         sourceName: String? = nil,
         sourceFolder: String? = nil,
         photoAssetID: String? = nil
     ) -> AlbumRecord? {
-        let fm = FileManager.default
-        // The record id is chosen *before* the file so the PNG can be named
-        // after it. `fileURL(for:)` is the only way anything reads the bytes
-        // back, so the two must agree — naming the file with a fresh UUID and
-        // the record with another made every album tile unreadable.
-        let record = AlbumRecord(
-            itemID: itemID,
-            addedAt: Date(),
-            sourceName: sourceName,
-            sourceFolder: sourceFolder,
-            photoAssetID: photoAssetID
-        )
+        let record = AlbumRecord(itemID: itemID, addedAt: Date(), sourceName: sourceName,
+                                 sourceFolder: sourceFolder, photoAssetID: photoAssetID)
+        let file = fileURL(for: record.id)
         do {
-            try fm.createDirectory(at: albumDirectory, withIntermediateDirectories: true)
-            try pngData.write(to: fileURL(for: record.id))
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var records = try readIndex()
+            records.insert(record, at: 0)
+            try pngData.write(to: file, options: .withoutOverwriting)
+            do {
+                try persist(records)
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                throw error
+            }
+            return record
         } catch {
-            DebugLog.log("album: cannot write image: \(error.localizedDescription)")
+            DebugLog.log("album: cannot save record: \(error.localizedDescription)")
             return nil
         }
-        var records = load()
-        records.insert(record, at: 0)
-        persist(records)
-        return record
     }
 
-    /// Remove one entry and its image file.
-    static func delete(_ record: AlbumRecord) {
-        var records = load()
-        records.removeAll { $0.id == record.id }
-        persist(records)
-        removeFile(for: record.id)
-    }
-
-    /// Make sure every album entry still has a file; drop the ones that do not.
-    /// Called once at launch so a half-deleted folder cannot leave ghost rows.
-    @discardableResult
-    static func pruneMissingFiles() -> Int {
-        let records = load()
-        let kept = records.filter { FileManager.default.fileExists(atPath: fileURL(for: $0.id).path) }
-        let dropped = records.count - kept.count
-        if dropped > 0 { persist(kept) }
-        return dropped
-    }
-
-    static func fileURL(for recordID: UUID) -> URL {
-        albumDirectory.appendingPathComponent("\(recordID.uuidString).png")
-    }
-
-    /// Image bytes for an album entry.
-    static func imageData(for record: AlbumRecord) -> Data? {
-        try? Data(contentsOf: fileURL(for: record.id))
-    }
-
-    // MARK: - Index
-
-    private static func persist(_ records: [AlbumRecord]) {
+    func delete(_ record: AlbumRecord) {
         do {
-            try FileManager.default.createDirectory(at: albumDirectory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(records)
-            // `.atomic` so a crash mid-write cannot truncate the index.
-            try data.write(to: indexURL, options: .atomic)
+            var records = try readIndex()
+            guard let index = records.firstIndex(where: { $0.id == record.id }) else { return }
+            records.remove(at: index)
+            try persist(records)
+            try FileManager.default.removeItem(at: fileURL(for: record.id))
         } catch {
-            DebugLog.log("album: cannot write index: \(error.localizedDescription)")
+            DebugLog.log("album: cannot delete record: \(error.localizedDescription)")
         }
     }
 
-    private static func removeFile(for recordID: UUID) {
-        let url = albumDirectory.appendingPathComponent("\(recordID.uuidString).png")
-        try? FileManager.default.removeItem(at: url)
+    @discardableResult
+    func pruneMissingFiles() -> Int {
+        do {
+            let records = try readIndex()
+            let kept = records.filter { FileManager.default.fileExists(atPath: fileURL(for: $0.id).path) }
+            let dropped = records.count - kept.count
+            if dropped > 0 { try persist(kept) }
+            return dropped
+        } catch {
+            DebugLog.log("album: cannot prune records: \(error.localizedDescription)")
+            return 0
+        }
+    }
+
+    func fileURL(for recordID: UUID) -> URL {
+        directory.appendingPathComponent("\(recordID.uuidString).png")
+    }
+
+    func imageData(for record: AlbumRecord) -> Data? {
+        try? Data(contentsOf: fileURL(for: record.id))
     }
 }

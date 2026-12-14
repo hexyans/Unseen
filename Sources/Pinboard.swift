@@ -225,7 +225,10 @@ final class Pinboard {
     @ObservationIgnored private var moveTokens: [UUID: NSObjectProtocol] = [:]
     @ObservationIgnored private var persistWork: DispatchWorkItem?
 
-    init(defaults: UserDefaults = .standard) {
+    private let pinsDirectory: URL
+
+    init(defaults: UserDefaults, directory: URL) {
+        self.pinsDirectory = directory
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.storageKey),
            let decoded = try? JSONDecoder().decode([PinnedImage].self, from: data) {
@@ -242,17 +245,13 @@ final class Pinboard {
 
     var count: Int { pins.count }
 
-    static var pinsDirectory: URL {
-        AppModel.resolveStorageDirectory().appendingPathComponent("pins", isDirectory: true)
-    }
-
     // MARK: - Creating
 
     /// Resolve the bytes behind a pin, whichever storage it uses: either the
     /// pins folder (legacy pins) or the history database (⌘P pins).
     func imageData(for record: PinnedImage) -> Data? {
         if let fileName = record.fileName {
-            return try? Data(contentsOf: Self.pinsDirectory.appendingPathComponent(fileName))
+            return try? Data(contentsOf: pinsDirectory.appendingPathComponent(fileName))
         }
         guard record.itemID > 0 else { return nil }
         return model?.imageData(forItemID: record.itemID)
@@ -289,7 +288,7 @@ final class Pinboard {
             return false
         }
 
-        let directory = Self.pinsDirectory
+        let directory = pinsDirectory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
@@ -480,7 +479,7 @@ final class Pinboard {
            record.itemID <= 0,
            let fileName = record.fileName {
             try? FileManager.default.removeItem(
-                at: Self.pinsDirectory.appendingPathComponent(fileName)
+                at: pinsDirectory.appendingPathComponent(fileName)
             )
         }
         pins.removeAll { $0.id == id }
