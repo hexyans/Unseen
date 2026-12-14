@@ -76,6 +76,8 @@ Unseen 支持 **macOS 14 及以上版本**。Apple Silicon 和 Intel Mac 使用�
 
 安装 Xcode 或 Command Line Tools，使用 Swift 6 在仓库根目录运行 `swift run Unseen`。
 
+开发时可先运行 `swift test`，再用 `python3 Scripts/test-offscreen.py` 做离屏检查。测试范围、界面比对和打包步骤见[开发与发布指南](docs/DEVELOPMENT.md)，待发布改动见[更新记录](CHANGELOG.md)。
+
 应用图标的源文件是 [AppIcon.svg](Resources/AppIcon.svg)。修改后运行 `swift Scripts/generate-icon.swift`，再将生成的 `Resources/AppIcon.icns` 与源文件一起提交。
 
 [MIT 许可证](LICENSE)

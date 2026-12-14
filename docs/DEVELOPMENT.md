@@ -1,0 +1,69 @@
+# 开发与发布
+
+在 macOS 14 或更新版本的 Mac 上使用 Swift 6 和 Python 3。制作安装包需要完整的 Xcode 和 `actool`。合成音视频用例还需要 `ffmpeg`。
+
+## 验证改动
+
+在仓库根目录执行常规检查。
+
+```sh
+swift test
+python3 Scripts/test-offscreen.py
+python3 Scripts/test-release.py -v
+bash Scripts/release.sh --dry-run
+```
+
+- Swift 测试使用临时目录、独立的偏好域、内存剪贴板替身和测试数据库。覆盖历史去重、持久化、清理、设置迁移、钉图、相册、截图、录屏和多屏几何。
+- 离屏脚本只运行指定的离屏测试组。每次运行的日志、渲染图和各组数据目录位于脚本打印的 `.build/offscreen-*` 下。不要单独设置 `UNSEEN_OVERLAY_TEST=1` 来做离屏验证，完整自测包含交互和真实采集。
+- 发布脚本测试在临时副本中模拟系统工具，检查构建失败、版本冲突、并发修改、内容校验、回滚和旧包保留。
+- `--dry-run` 打印下一个版本及目标路径。它不会构建应用、挂载镜像或写入版本号。
+
+需要验证优化构建、音视频混合、录像中断恢复和视频导入时，运行以下两条命令。录屏样本由色块和音调生成。
+
+```sh
+swift test -c release
+python3 Scripts/test-offscreen.py --release --media
+```
+
+### 与改动前的输出比对
+
+在修改前运行一次离屏脚本，记下输出目录。修改后将下面的路径换成该目录，尽量保持 macOS、字体、显示环境和测试选项一致。
+
+```sh
+python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
+```
+
+可在命令末尾追加一个或多个测试组，例如 `capture-offscreen window-crop-offscreen`。脚本逐字节比较各组输出目录中的 PNG 和 plist。文件新增、缺失或内容变化都会返回失败，并列出对应文件名。日志、媒体样本和临时数据库不参与比对。
+
+出厂偏好的兼容性样本在 [Defaults-1.6.4.plist](../Tests/UnseenTests/Fixtures/Defaults-1.6.4.plist)。有意调整默认值时，请同时审查兼容性测试和更新记录。离屏测试无法验证真实的权限弹窗、外部应用接收粘贴、物理音视频设备或不同硬件上的显示效果。
+
+## 代码入口
+
+| 要改动的功能 | 主要入口 |
+| --- | --- |
+| 启动、全局动作和菜单 | `AppDelegate.swift`、`AppMenu.swift`、`Settings/ShortcutProfile.swift` |
+| 偏好及设置界面 | `AppSettings.swift`、`Settings/`、`Views/Settings/` |
+| 剪贴板与历史 | `PasteboardMonitor.swift`、`PasteboardWriter.swift`、`AppModel.swift`、`Database.swift`、`History/` |
+| 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
+| 采集、窗口和标注 | `Capture/CaptureCoordinator.swift`、`Capture/ScreenCapture.swift`、`Capture/WindowPicker.swift`、`Capture/AnnotationRenderer.swift` |
+| 文件导出与录屏恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/` |
+| 多屏坐标和窗口放置 | `DisplayCoordinates.swift`、`Capture/WindowList.swift`、`WindowPlacementLayout.swift`、`WindowResizeService.swift` |
+
+表中路径相对于 [Sources](../Sources)。新增快捷键时同步检查出厂值、存储键、菜单显示、冲突检测和注册动作。调整数据库写入时，保留旧记录 ID，钉图和相册会引用这些 ID。
+
+## 版本与打包
+
+[Resources/Info.plist](../Resources/Info.plist) 是版本号和构建号的来源。开发提交按功能拆分，未发布内容放在 [更新记录](../CHANGELOG.md) 顶部。准备发布前检查 `git status --short --branch` 和 `git diff --check`，确认构建所用源码与要发布的提交一致。
+
+**以下命令会写入版本号并替换本地构建产物。** 默认将补丁号和构建号分别加一。指定 `VERSION=x.y.z` 可以选择更高的版本。第一次验证打包流程时，可在单独的源码副本中运行并保留全部旧镜像。
+
+```sh
+KEEP_DMGS=0 bash Scripts/release.sh
+```
+
+1. 脚本在 `dist` 中加锁，在独立目录准备版本、构建通用程序并签名。可用 `CODESIGN_IDENTITY` 选择证书。若回退到临时签名，安装后可能需要重新授权。
+2. 脚本创建 DMG，以只读方式挂载到私有挂载点，核对卷名、应用、签名、版本、可执行文件、图标和 `Applications` 链接。它会拒绝同名镜像，并检查构建期间源码版本文件是否被编辑。
+3. 成功后检查 `dist/Unseen.app`、`dist/Unseen-<版本>.dmg` 和输出的 SHA-256。默认保留新镜像与最近修改的两个旧版本包，`KEEP_DMGS=0` 关闭清理。
+4. 审阅版本文件差异，把更新记录中的待发布内容归入新版本，再提交并为对应提交打 `vX.Y.Z` 标签。脚本不会自动提交、打标签、上传或公证。
+
+正常失败时脚本会尝试恢复旧应用，撤回本次创建的镜像。若恢复失败或进程被强制终止，先检查日志和 `dist/.release.*` 下的 `previous.app`、`original.plist`，确认没有构建在运行后再处理遗留的 `dist/.release-lock`。撤销已共享的代码变更时优先使用 `git revert`，按依赖关系从新到旧回退并重新运行检查。
