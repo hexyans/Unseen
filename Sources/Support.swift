@@ -175,7 +175,8 @@ enum KeyCodeFormatter {
 
     /// Ask the current keyboard layout what character a key produces.
     private static func translate(_ keyCode: UInt32) -> String? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+        guard let code = UInt16(exactly: keyCode),
+              let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else { return nil }
 
@@ -187,7 +188,7 @@ enum KeyCodeFormatter {
             var length = 0
             let status = UCKeyTranslate(
                 layout,
-                UInt16(keyCode),
+                code,
                 UInt16(kUCKeyActionDisplay),
                 0,
                 UInt32(LMGetKbdType()),

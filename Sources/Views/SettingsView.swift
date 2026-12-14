@@ -253,6 +253,15 @@ struct SettingsView: View {
         )
     }
 
+    private func shortcutRecorder(_ id: HotKeyBindingID) -> some View {
+        let slot = hotKeySlot(id)
+        return HotKeyRecorderView(
+            keyCode: slot.keyCode, modifiers: slot.modifiers,
+            defaultConfiguration: slot.defaultConfiguration,
+            conflictLabel: conflictLabel(for: id)
+        ) { model.hotKeySettingsDidChange() }
+    }
+
     private func conflictLabel(for id: HotKeyBindingID) -> String? {
         HotKeyConflicts.warning(for: id, among: hotKeySlots.map(\.binding), registrationErrors: model.hotKeyRegistrationErrors)
     }
@@ -393,12 +402,7 @@ struct SettingsView: View {
                 title: "区域截图",
                 subtitle: "框选任意区域，空格拷贝，回车保存"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.screenshotHotKeyKeyCode),
-                    modifiers: binding(\.screenshotHotKeyModifiers),
-                    defaultConfiguration: .screenshot,
-                    conflictLabel: conflictLabel(for: .region)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.region)
             }
 
         }
@@ -637,12 +641,7 @@ struct SettingsView: View {
                 color: .purple,
                 title: "套壳 / 美化截图"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.beautifyHotKeyKeyCode),
-                    modifiers: binding(\.beautifyHotKeyModifiers),
-                    defaultConfiguration: .beautify,
-                    conflictLabel: conflictLabel(for: .beautify)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.beautify)
             }
         }
     }
@@ -682,12 +681,7 @@ struct SettingsView: View {
                 color: .cyan,
                 title: "窗口截图"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.windowHotKeyKeyCode),
-                    modifiers: binding(\.windowHotKeyModifiers),
-                    defaultConfiguration: .windowCapture,
-                    conflictLabel: conflictLabel(for: .window)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.window)
             }
 
             GroupDivider()
@@ -714,12 +708,7 @@ struct SettingsView: View {
                 title: "即时窗口截图",
                 subtitle: "鼠标下最上层的窗口"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.instantWindowHotKeyKeyCode),
-                    modifiers: binding(\.instantWindowHotKeyModifiers),
-                    defaultConfiguration: .instantWindow,
-                    conflictLabel: conflictLabel(for: .instantWindow)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.instantWindow)
             }
         }
     }
@@ -794,12 +783,7 @@ struct SettingsView: View {
                 color: .green,
                 title: "全屏截图"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.fullScreenHotKeyKeyCode),
-                    modifiers: binding(\.fullScreenHotKeyModifiers),
-                    defaultConfiguration: .fullScreenCapture,
-                    conflictLabel: conflictLabel(for: .fullScreen)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.fullScreen)
             }
 
             GroupDivider()
@@ -825,12 +809,7 @@ struct SettingsView: View {
                 color: .yellow,
                 title: "即时全屏截图"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.instantFullScreenHotKeyKeyCode),
-                    modifiers: binding(\.instantFullScreenHotKeyModifiers),
-                    defaultConfiguration: .instantFullScreen,
-                    conflictLabel: conflictLabel(for: .instantFullScreen)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.instantFullScreen)
             }
         }
     }
@@ -1135,12 +1114,7 @@ struct SettingsView: View {
                 title: "滚动截图快捷键",
                 subtitle: "再按一次结束并拼接"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.scrollHotKeyKeyCode),
-                    modifiers: binding(\.scrollHotKeyModifiers),
-                    defaultConfiguration: .scroll,
-                    conflictLabel: conflictLabel(for: .scroll)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.scroll)
             }
         }
     }
@@ -1361,12 +1335,7 @@ struct SettingsView: View {
                 title: "录屏快捷键",
                 subtitle: "开始 / 停止整屏录制"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.recordHotKeyKeyCode),
-                    modifiers: binding(\.recordHotKeyModifiers),
-                    defaultConfiguration: .record,
-                    conflictLabel: conflictLabel(for: .record)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.record)
             }
         }
     }
@@ -1426,12 +1395,7 @@ struct SettingsView: View {
                 title: "识别文字快捷键",
                 subtitle: "框选后直接识别"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.ocrHotKeyKeyCode),
-                    modifiers: binding(\.ocrHotKeyModifiers),
-                    defaultConfiguration: .ocr,
-                    conflictLabel: conflictLabel(for: .ocr)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.ocr)
             }
         }
     }
@@ -1530,12 +1494,7 @@ struct SettingsView: View {
                 title: "取色器快捷键",
                 subtitle: "可在快捷键行直接修改"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.colorPickerHotKeyKeyCode),
-                    modifiers: binding(\.colorPickerHotKeyModifiers),
-                    defaultConfiguration: .colorPicker,
-                    conflictLabel: conflictLabel(for: .colorPicker)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.colorPicker)
             }
 
             GroupDivider()
@@ -1683,12 +1642,7 @@ struct SettingsView: View {
                 color: .indigo,
                 title: "按键显示"
             ) {
-                HotKeyRecorderView(
-                    keyCode: binding(\.keyDisplayHotKeyKeyCode),
-                    modifiers: binding(\.keyDisplayHotKeyModifiers),
-                    defaultConfiguration: .keyDisplay,
-                    conflictLabel: conflictLabel(for: .keyDisplay)
-                ) { model.hotKeySettingsDidChange() }
+                shortcutRecorder(.keyDisplay)
             }
 
             GroupDivider()

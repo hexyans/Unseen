@@ -759,52 +759,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func applyHotKeys() {
         let settings = model.settings
 
-        let registeredActions: [HotKeyAction] = [
-            .openPanel, .pinLastImage, .screenshot, .ocr, .scroll, .record,
-            .colorPicker, .beautify, .instantWindow, .instantFullScreen,
-            .windowCapture, .fullScreenCapture, .keyDisplay, .windowResize, .windowPlacement,
-            .capturePreset, .delayCapture, .multiWindowCapture,
-            .cameraOverlay, .openSettings, .pinClipboard, .togglePins, .openPins
-        ]
-        // Release the previous profile first: a key can move from one action
-        // to another in the same reset. Keep temporary scroll controls active.
-        for action in registeredActions { GlobalHotKeyCenter.shared.unregister(action) }
-
-        // An unbound slot (the grey 「快捷键」 placeholder) must not reach
-        // RegisterEventHotKey: key code 0 with a zero mask is the plain A key.
-        func registration(
-            _ enabled: Bool,
-            _ configuration: HotKeyConfiguration
-        ) -> HotKeyConfiguration? {
-            AppSettings.registeredConfiguration(enabled: enabled, configuration)
-        }
+        let center = GlobalHotKeyCenter.shared
+        // Release the old profile first so a key can move between actions.
+        // Temporary scroll commands are not part of this profile.
+        for fields in AppSettings.globalShortcuts { center.unregister(fields.action) }
 
         var errors: [HotKeyConfiguration: String] = [:]
         func register(
-            _ action: HotKeyAction,
-            _ enabled: Bool,
-            _ configuration: HotKeyConfiguration,
+            _ id: HotKeyBindingID,
             onRelease: (() -> Void)? = nil,
             onCancel: @escaping () -> Void = {},
             _ handler: @escaping () -> Void
         ) {
-            let center = GlobalHotKeyCenter.shared
+            guard let fields = AppSettings.globalShortcutFields(for: id) else { return }
+            let state = settings.hotKeyState(id)
             if !center.set(
-                action,
-                configuration: registration(enabled, configuration),
+                fields.action,
+                configuration: AppSettings.registeredConfiguration(enabled: state.enabled, state.configuration),
                 onRelease: onRelease,
                 onCancel: onCancel,
                 handler: handler
             ) {
-                errors[configuration] = center.lastErrors[action]
+                errors[state.configuration] = center.lastErrors[fields.action]
             }
         }
 
-        register(.openPanel, settings.hotKeyEnabled, settings.hotKeyConfiguration) { [weak self] in
+        register(.openPanel) { [weak self] in
             self?.panelController.toggle()
         }
 
-        register(.pinLastImage, settings.pinHotKeyEnabled, settings.pinHotKeyConfiguration) { [weak self] in
+        register(.pin) { [weak self] in
             guard let self else { return }
             // ⌘⇧P is also the panel's local "pin the row under the pointer"
             // shortcut. Carbon sees the key before the panel's local monitor,
@@ -817,55 +801,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        register(.screenshot, settings.screenshotHotKeyEnabled, settings.screenshotHotKeyConfiguration) { [weak self] in
+        register(.region) { [weak self] in
             self?.startCapture(.region)
         }
 
-        register(.ocr, settings.ocrHotKeyEnabled, settings.ocrHotKeyConfiguration) { [weak self] in
+        register(.ocr) { [weak self] in
             self?.startOCR()
         }
 
-        register(.scroll, settings.scrollHotKeyEnabled, settings.scrollHotKeyConfiguration) { [weak self] in
+        register(.scroll) { [weak self] in
             self?.startScroll()
         }
 
-        register(.record, settings.recordHotKeyEnabled, settings.recordHotKeyConfiguration) { [weak self] in
+        register(.record) { [weak self] in
             self?.startRecording()
         }
 
-        register(.colorPicker, settings.colorPickerHotKeyEnabled, settings.colorPickerHotKeyConfiguration) { [weak self] in
+        register(.colorPicker) { [weak self] in
             self?.startColorPicker()
         }
 
-        register(.beautify, settings.beautifyHotKeyEnabled, settings.beautifyHotKeyConfiguration) { [weak self] in
+        register(.beautify) { [weak self] in
             self?.startBeautify()
         }
 
-        register(.instantWindow, settings.instantWindowHotKeyEnabled, settings.instantWindowHotKeyConfiguration) { [weak self] in
+        register(.instantWindow) { [weak self] in
             self?.startInstant(.window)
         }
 
-        register(.instantFullScreen, settings.instantFullScreenHotKeyEnabled, settings.instantFullScreenHotKeyConfiguration) { [weak self] in
+        register(.instantFullScreen) { [weak self] in
             self?.startInstant(.fullScreen)
         }
 
-        register(.windowCapture, settings.windowHotKeyEnabled, settings.windowHotKeyConfiguration) { [weak self] in
+        register(.window) { [weak self] in
             self?.startCapture(.window)
         }
 
-        register(.fullScreenCapture, settings.fullScreenHotKeyEnabled, settings.fullScreenHotKeyConfiguration) { [weak self] in
+        register(.fullScreen) { [weak self] in
             self?.startCapture(.fullScreen)
         }
 
-        register(.keyDisplay, settings.keyDisplayHotKeyEnabled, settings.keyDisplayHotKeyConfiguration) { [weak self] in
+        register(.keyDisplay) { [weak self] in
             self?.toggleKeyDisplayFromMenu()
         }
 
-        register(.windowResize, true, settings.windowResizeHotKeyConfiguration) { [weak self] in
+        register(.windowResize) { [weak self] in
             self?.resizeWindowFromMenu(nil)
         }
 
-        register(.windowPlacement, true, settings.windowPlacementHotKeyConfiguration,
+        register(.windowPlacement,
                  onRelease: { [weak self] in self?.windowPlacement.releaseHotKey() },
                  onCancel: { [weak self] in self?.windowPlacement.cancelHotKey() }) { [weak self] in
             guard let self else { return }
@@ -873,37 +857,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             windowPlacement.begin(for: windowTargetPID(nil), mode: mode)
         }
 
-        register(.capturePreset, true, settings.capturePresetHotKeyConfiguration) { [weak self] in
+        register(.capturePreset) { [weak self] in
             self?.startPreset()
         }
 
-        register(.delayCapture, true, settings.delayCaptureHotKeyConfiguration) { [weak self] in
+        register(.delayCapture) { [weak self] in
             self?.startDelay()
         }
 
-        register(.multiWindowCapture, true, settings.multiWindowHotKeyConfiguration) { [weak self] in
+        register(.multiWindow) { [weak self] in
             self?.startMultiWindow()
         }
 
-        register(.cameraOverlay, true, settings.cameraHotKeyConfiguration) { [weak self] in
+        register(.camera) { [weak self] in
             self?.capture.toggleCameraOverlay()
         }
 
-        register(.openSettings, true, settings.openSettingsHotKeyConfiguration) { [weak self] in
+        register(.openSettings) { [weak self] in
             self?.showSettingsPage()
         }
 
-        register(.pinClipboard, true, settings.pinClipboardHotKeyConfiguration) { [weak self] in
+        register(.pinClipboard) { [weak self] in
             guard let self else { return }
             guard let image = NSImage(pasteboard: .general), model.pinboard.pinImage(image) else {
                 NSSound.beep()
                 return
             }
         }
-        register(.togglePins, true, settings.togglePinsHotKeyConfiguration) { [weak self] in
+        register(.togglePins) { [weak self] in
             self?.model.pinboard.toggleAllVisibility()
         }
-        register(.openPins, true, settings.openPinsHotKeyConfiguration) { [weak self] in
+        register(.openPins) { [weak self] in
             self?.showPinboardPage()
         }
 
@@ -1005,20 +989,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // A cleared slot is unbound; printing "A" for the zero key code would
         // claim a shortcut that the app does not own.
-        func label(_ enabled: Bool, _ configuration: HotKeyConfiguration) -> String {
-            enabled && configuration.isBound ? configuration.displayString : "未绑定"
+        func label(_ id: HotKeyBindingID) -> String {
+            let state = settings.hotKeyState(id)
+            return AppSettings.registeredConfiguration(enabled: state.enabled, state.configuration)?.displayString ?? "未绑定"
         }
 
         let parts = [
-            "历史 \(label(settings.hotKeyEnabled, settings.hotKeyConfiguration))",
-            "钉图 \(label(settings.pinHotKeyEnabled, settings.pinHotKeyConfiguration))",
-            "截图 \(label(settings.screenshotHotKeyEnabled, settings.screenshotHotKeyConfiguration))",
-            "窗口 \(label(settings.windowHotKeyEnabled, settings.windowHotKeyConfiguration))",
-            "全屏 \(label(settings.fullScreenHotKeyEnabled, settings.fullScreenHotKeyConfiguration))",
-            "OCR \(label(settings.ocrHotKeyEnabled, settings.ocrHotKeyConfiguration))",
-            "滚动 \(label(settings.scrollHotKeyEnabled, settings.scrollHotKeyConfiguration))",
-            "录屏 \(label(settings.recordHotKeyEnabled, settings.recordHotKeyConfiguration))",
-            "取色 \(label(settings.colorPickerHotKeyEnabled, settings.colorPickerHotKeyConfiguration))"
+            "历史 \(label(.openPanel))", "钉图 \(label(.pin))", "截图 \(label(.region))",
+            "窗口 \(label(.window))", "全屏 \(label(.fullScreen))", "OCR \(label(.ocr))",
+            "滚动 \(label(.scroll))", "录屏 \(label(.record))", "取色 \(label(.colorPicker))"
         ]
         statusItem?.button?.toolTip = "Unseen（\(parts.joined(separator: " · "))）"
     }

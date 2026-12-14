@@ -22,7 +22,8 @@ let package = Package(
         ),
         .testTarget(
             name: "UnseenTests",
-            dependencies: ["Unseen"]
+            dependencies: ["Unseen"],
+            resources: [.copy("Fixtures")]
         )
     ]
 )
