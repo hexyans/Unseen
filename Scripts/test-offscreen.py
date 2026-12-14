@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run only detached AppKit fixtures, never the interactive overlay suite."""
 import argparse
+import filecmp
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,23 @@ GROUPS = (
     "settings-architecture-offscreen", "settings-navigation-offscreen",
     "capture-offscreen", "appearance-offscreen", "recording-offscreen", "album-offscreen",
 )
+
+
+def compare_outputs(baseline, actual):
+    """Compare deterministic renders and preferences, excluding logs and generated media."""
+    def artifacts(folder):
+        return {p.name for p in folder.iterdir() if p.is_file() and p.suffix in {".png", ".plist"}}
+
+    expected, produced = artifacts(baseline), artifacts(actual)
+    differences = []
+    for name in sorted(expected | produced):
+        if name not in expected:
+            differences.append(f"new: {name}")
+        elif name not in produced:
+            differences.append(f"missing: {name}")
+        elif not filecmp.cmp(baseline / name, actual / name, shallow=False):
+            differences.append(f"changed: {name}")
+    return len(expected & produced), differences
 
 
 def make_fixtures(folder):
@@ -50,12 +68,17 @@ def main():
     parser.add_argument("groups", nargs="*", help="default: " + ", ".join(GROUPS))
     parser.add_argument("--media", action="store_true", help="also test audio, recovery and video import (ffmpeg)")
     parser.add_argument("--release", action="store_true", help="test the optimized executable")
+    parser.add_argument("--compare-to", type=Path, metavar="RUN",
+                        help="fail if PNG or plist files differ from a previous offscreen output directory")
     args = parser.parse_args()
     if args.media and not shutil.which("ffmpeg"):
         parser.error("--media requires ffmpeg")
-    for name in args.groups:
+    groups = list(dict.fromkeys(args.groups or GROUPS))
+    for name in groups:
         if name not in GROUPS and name != "hotkey-recorder-offscreen":
             parser.error(f"unsupported offscreen group: {name}")
+        if args.compare_to and not (args.compare_to / name).is_dir():
+            parser.error(f"missing baseline group: {args.compare_to / name}")
 
     build = ["swift", "build", "-c", "release" if args.release else "debug"]
     subprocess.run(build, cwd=ROOT, check=True)
@@ -72,7 +95,8 @@ def main():
 
     failed = []
     total = 0
-    for name in dict.fromkeys(args.groups or GROUPS):
+    compared = 0
+    for name in groups:
         directory = out / name
         home = directory / "home"
         home.mkdir(parents=True)
@@ -93,9 +117,19 @@ def main():
             for line in output.splitlines():
                 if "FAIL" in line:
                     print(line, file=sys.stderr)
-        else:
-            total += int(summary[1])
-            print(f"{name} passed ({summary[1]})", flush=True)
+            continue
+        if args.compare_to:
+            count, differences = compare_outputs(args.compare_to / name, directory)
+            compared += count
+            if differences:
+                failed.append(name)
+                for difference in differences:
+                    print(f"{name} {difference}", file=sys.stderr)
+                continue
+        total += int(summary[1])
+        print(f"{name} passed ({summary[1]})", flush=True)
+    if args.compare_to:
+        print(f"Compared {compared} PNG and plist files")
     print(f"{total} checks in passing groups, {len(failed)} failed groups")
     return int(bool(failed))
 
