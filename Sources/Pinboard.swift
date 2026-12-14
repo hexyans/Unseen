@@ -2,33 +2,6 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Geometry + state of one image pinned onto the screen. Persisted as JSON.
-struct PinnedImage: Identifiable, Codable, Sendable, Equatable {
-    var id: UUID = UUID()
-    /// Row in the history database, or `-1` for a pin saved by an older build
-    /// that kept its own copy in the pins folder instead.
-    var itemID: Int64
-    /// File name inside the pins folder. Only set on those legacy records;
-    /// current pins always point at a history row.
-    var fileName: String?
-    var x: Double
-    var y: Double
-    var width: Double
-    var height: Double
-    var opacity: Double = 1
-    var isVisible: Bool = true
-
-    var frame: CGRect {
-        get { CGRect(x: x, y: y, width: width, height: height) }
-        set {
-            x = newValue.origin.x
-            y = newValue.origin.y
-            width = newValue.size.width
-            height = newValue.size.height
-        }
-    }
-}
-
 /// The opacity ladder of a pinned image, in one place.
 ///
 /// The hover toolbar's `%` chip, its 不透明度 popover and the ⌘+wheel gesture
@@ -45,7 +18,7 @@ enum PinOpacity {
     static let scrollStepPerPoint: Double = 0.01
 
     static func clamped(_ value: Double) -> Double {
-        min(max(value, range.lowerBound), range.upperBound)
+        value.isNaN ? range.upperBound : min(max(value, range.lowerBound), range.upperBound)
     }
 
     /// The value the chip renders: integer percent, never "0 %" for a pin that
@@ -213,27 +186,21 @@ final class PinnedImagePanel: NSPanel {
 @MainActor
 @Observable
 final class Pinboard {
-    private static let storageKey = "pinnedImages"
     private static let minSide: CGFloat = 48
     private static let maxSide: CGFloat = 4000
 
     private(set) var pins: [PinnedImage] = []
 
-    @ObservationIgnored private let defaults: UserDefaults
+    private let store: PinStore
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private var panels: [UUID: PinnedImagePanel] = [:]
     @ObservationIgnored private var moveTokens: [UUID: NSObjectProtocol] = [:]
     @ObservationIgnored private var persistWork: DispatchWorkItem?
 
-    private let pinsDirectory: URL
-
     init(defaults: UserDefaults, directory: URL) {
-        self.pinsDirectory = directory
-        self.defaults = defaults
-        if let data = defaults.data(forKey: Self.storageKey),
-           let decoded = try? JSONDecoder().decode([PinnedImage].self, from: data) {
-            pins = decoded
-        }
+        let store = PinStore(defaults: defaults, directory: directory)
+        self.store = store
+        self.pins = store.load()
     }
 
     /// Called once by `AppModel` so pins can resolve image bytes and so that
@@ -250,11 +217,13 @@ final class Pinboard {
     /// Resolve the bytes behind a pin, whichever storage it uses: either the
     /// pins folder (legacy pins) or the history database (⌘P pins).
     func imageData(for record: PinnedImage) -> Data? {
-        if let fileName = record.fileName {
-            return try? Data(contentsOf: pinsDirectory.appendingPathComponent(fileName))
-        }
+        try? loadImage(for: record)
+    }
+
+    private func loadImage(for record: PinnedImage) throws -> Data? {
+        if let fileName = record.fileName { return try store.image(named: fileName) }
         guard record.itemID > 0 else { return nil }
-        return model?.imageData(forItemID: record.itemID)
+        return try model?.imageData(forItemID: record.itemID)
     }
 
     @discardableResult
@@ -288,17 +257,9 @@ final class Pinboard {
             return false
         }
 
-        let directory = pinsDirectory
+        let fileName: String
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
-            DebugLog.log("pinImage: cannot create pins directory: \(error.localizedDescription)")
-            return false
-        }
-
-        let fileName = "capture-\(UUID().uuidString).png"
-        do {
-            try png.write(to: directory.appendingPathComponent(fileName))
+            fileName = try store.saveImage(png)
         } catch {
             DebugLog.log("pinImage: cannot write image: \(error.localizedDescription)")
             return false
@@ -343,14 +304,20 @@ final class Pinboard {
     // MARK: - Panels
 
     private func restorePanels() {
-        var dropped: [UUID] = []
+        var dropped = Set<UUID>()
         for record in pins {
-            guard let data = imageData(for: record),
-                  let image = NSImage(data: data) else {
-                dropped.append(record.id)  // source entry was deleted or expired
-                continue
+            do {
+                guard let data = try loadImage(for: record) else {
+                    dropped.insert(record.id)
+                    continue
+                }
+                guard let image = NSImage(data: data) else { continue }
+                makePanel(for: record, image: image, show: record.isVisible)
+            } catch {
+                // A locked database or a temporary read failure is not a
+                // deletion. Keep the entry available for the next launch.
+                DebugLog.log("pin: cannot restore \(record.id): \(error.localizedDescription)")
             }
-            makePanel(for: record, image: image, show: record.isVisible)
         }
         if !dropped.isEmpty {
             pins.removeAll { dropped.contains($0.id) }
@@ -460,34 +427,41 @@ final class Pinboard {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    func flushPendingChanges() {
+        if persistWork != nil { persist() }
+    }
+
     private func persist() {
-        guard let data = try? JSONEncoder().encode(pins) else { return }
-        defaults.set(data, forKey: Self.storageKey)
+        persistWork?.cancel()
+        persistWork = nil
+        store.persist(pins)
     }
 
     // MARK: - Mutating
 
     func unpin(_ id: UUID) {
-        if let token = moveTokens.removeValue(forKey: id) {
-            NotificationCenter.default.removeObserver(token)
-        }
-        if let panel = panels.removeValue(forKey: id) {
-            panel.orderOut(nil)
-        }
-        // Captures keep their bytes in the pins folder; drop them with the pin.
-        if let record = pins.first(where: { $0.id == id }),
-           record.itemID <= 0,
-           let fileName = record.fileName {
-            try? FileManager.default.removeItem(
-                at: pinsDirectory.appendingPathComponent(fileName)
-            )
-        }
-        pins.removeAll { $0.id == id }
-        persist()
+        removePins([id])
     }
 
     func unpinAll() {
-        for id in pins.map(\.id) { unpin(id) }
+        removePins(Set(pins.map(\.id)))
+    }
+
+    private func removePins(_ ids: Set<UUID>) {
+        let removed = pins.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return }
+        pins.removeAll { ids.contains($0.id) }
+        persist()
+        let remainingFiles = Set(pins.compactMap(\.fileName))
+        for record in removed {
+            if let token = moveTokens.removeValue(forKey: record.id) {
+                NotificationCenter.default.removeObserver(token)
+            }
+            panels.removeValue(forKey: record.id)?.orderOut(nil)
+            if record.itemID <= 0, let name = record.fileName, !remainingFiles.contains(name) {
+                store.removeImage(named: name)
+            }
+        }
     }
 
     func setVisible(_ id: UUID, _ visible: Bool) {

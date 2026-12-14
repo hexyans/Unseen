@@ -696,6 +696,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard let model else { return }
+        model.stopMonitoring()
+        model.pinboard.flushPendingChanges()
         DebugLog.log("terminating with \(model.pinboard.count) pin(s)")
     }
 

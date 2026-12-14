@@ -303,9 +303,9 @@ final class AppModel {
 
     /// Image bytes for an arbitrary row id — used by the pinboard to restore
     /// pins whose entry may not be in the currently loaded window.
-    func imageData(forItemID id: Int64) -> Data? {
-        guard let database else { return nil }
-        return try? database.loadImage(id: id)
+    func imageData(forItemID id: Int64) throws -> Data? {
+        guard let database else { throw DatabaseError.open("历史记录暂时不可用") }
+        return try database.loadImage(id: id)
     }
 
     /// Called after the pinboard writes to the pasteboard on our behalf.
