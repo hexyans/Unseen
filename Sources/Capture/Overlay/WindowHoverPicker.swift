@@ -7,46 +7,12 @@ struct OverlayWindowStack: Sendable {
     let visibleIDs: Set<CGWindowID>
 
     static func read(screenFrame: CGRect, primaryHeight: CGFloat) -> Self? {
-        let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard let raw = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly], kCGNullWindowID
-        ) as? [[String: Any]] else { return nil }
-
-        var pickCandidates: [WindowCandidate] = []
-
-        for info in raw {
-            guard
-                let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
-                let ownerPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                let windowID = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                let boundsDictionary = info[kCGWindowBounds as String] as? NSDictionary,
-                let quartz = CGRect(dictionaryRepresentation: boundsDictionary as CFDictionary)
-            else { continue }
-
-            let owner = info[kCGWindowOwnerName as String] as? String ?? ""
-            let windowName = info[kCGWindowName as String] as? String ?? ""
-
-            // Quartz window bounds are top-left global; this view is
-            // bottom-left local to its screen.
-            let local = CGRect(
-                x: quartz.minX - screenFrame.minX,
-                y: primaryHeight - quartz.maxY - screenFrame.minY,
-                width: quartz.width,
-                height: quartz.height
-            )
-            guard local.intersects(CGRect(origin: .zero, size: screenFrame.size)) else { continue }
-
-            pickCandidates.append(WindowCandidate(
-                windowNumber: Int(windowID),
-                bounds: local,
-                layer: layer,
-                ownerPID: ownerPID,
-                ownerName: owner,
-                windowName: windowName,
-                isOwnedBySelf: ownerPID == ownPID
-            ))
-        }
-
+        guard let raw = WindowList.read() else { return nil }
+        let pickCandidates = WindowList.candidates(
+            from: raw, primaryMaxY: primaryHeight,
+            ownPID: ProcessInfo.processInfo.processIdentifier, overlayScreen: screenFrame
+        )
+        // Visibility is global, even for windows outside the current display.
         let ids = raw.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
         return Self(candidates: pickCandidates, visibleIDs: Set(ids))
     }

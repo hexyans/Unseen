@@ -336,7 +336,7 @@ enum ScrollCaptureProbe {
                 )
                 let stopPoint = CGPoint(x: placement.control.midX, y: placement.control.midY)
                 let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
-                let quartz = CGPoint(x: stopPoint.x, y: primaryMaxY - stopPoint.y)
+                let quartz = DisplayCoordinates.flip(stopPoint, primaryMaxY: primaryMaxY)
                 DispatchQueue.main.asyncAfter(deadline: .now() + clickAfter) {
                     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                         if let event = CGEvent(

@@ -28,7 +28,7 @@ enum AspectLock {
         point: CGPoint,
         ratio: CGFloat
     ) -> CGPoint {
-        guard ratio > 0 else { return point }
+        guard ratio.isFinite, ratio > 0 else { return point }
         let dx = point.x - anchor.x
         let dy = point.y - anchor.y
         var width = abs(dx)
@@ -52,7 +52,7 @@ enum AspectLock {
         _ rect: CGRect, ratio: CGFloat, within bounds: CGRect,
         pixelSide: CGFloat = SelectionBorderView.minimumSide
     ) -> CGRect {
-        guard ratio > 0, !rect.isEmpty, !bounds.isEmpty else { return rect }
+        guard ratio.isFinite, ratio > 0, !rect.isEmpty, !bounds.isEmpty else { return rect }
         let minWidth = max(pixelSide, pixelSide * ratio)
         let availableWidth = min(bounds.maxX - rect.minX, (bounds.maxY - rect.minY) * ratio)
         let width = min(max(minWidth, min(rect.width, availableWidth)), bounds.width, bounds.height * ratio)

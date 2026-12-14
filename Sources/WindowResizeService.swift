@@ -45,14 +45,6 @@ extension WindowPlacementWindow {
     }
 }
 
-enum WindowPlacementCoordinates {
-    // AX and AppKit represent the same global point from opposite ends of the
-    // primary display. The reflection is its own inverse, regardless of scale.
-    static func flip(_ point: CGPoint, primaryMaxY: CGFloat) -> CGPoint {
-        CGPoint(x: point.x, y: primaryMaxY - point.y)
-    }
-}
-
 @MainActor
 protocol WindowResizeAccess {
     var isTrusted: Bool { get }
@@ -303,7 +295,7 @@ private final class AccessibilityResizeWindow: WindowPlacementWindow {
 
     private func convertPosition(_ point: CGPoint) throws -> CGPoint {
         guard let primary = NSScreen.screens.first else { throw WindowResizeError.unavailable }
-        return WindowPlacementCoordinates.flip(point, primaryMaxY: primary.frame.maxY)
+        return DisplayCoordinates.flip(point, primaryMaxY: primary.frame.maxY)
     }
 
     func size() throws -> CGSize {

@@ -53,8 +53,8 @@ enum WindowPlacementServiceTests {
         ]
         for (cocoa, ax) in coordinates {
             check("placement: absolute point round-trips across display origins and scales \(cocoa)",
-                  WindowPlacementCoordinates.flip(cocoa, primaryMaxY: 900) == ax &&
-                  WindowPlacementCoordinates.flip(ax, primaryMaxY: 900) == cocoa)
+                  DisplayCoordinates.flip(cocoa, primaryMaxY: 900) == ax &&
+                  DisplayCoordinates.flip(ax, primaryMaxY: 900) == cocoa)
         }
 
         let access = Access()

@@ -313,14 +313,14 @@ final class ScrollCaptureController {
 
     nonisolated static func wheelPoint(region: CGRect, primaryScreenMaxY: CGFloat) -> CGPoint {
         let lowerInset = max(min(1, region.height / 2), min(region.height * 0.28, region.height / 2 - 24))
-        return CGPoint(x: region.midX, y: primaryScreenMaxY - region.minY - lowerInset)
+        return DisplayCoordinates.flip(CGPoint(x: region.midX, y: region.minY + lowerInset), primaryMaxY: primaryScreenMaxY)
     }
 
     /// AppKit's global bottom-left point → Quartz's top-left point. The scroll
     /// event must carry the region centre, otherwise the preview pod's own
     /// position would receive the wheel.
     nonisolated static func pointerPoint(region: CGRect, primaryScreenMaxY: CGFloat) -> CGPoint {
-        CGPoint(x: region.midX, y: primaryScreenMaxY - region.midY)
+        DisplayCoordinates.flip(CGPoint(x: region.midX, y: region.midY), primaryMaxY: primaryScreenMaxY)
     }
 
     /// Whether the pointer moved far enough that the user is clearly reaching for
@@ -438,21 +438,13 @@ final class ScrollCaptureController {
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
         capturableOwnWindows: Set<Int> = []
     ) -> (pid: pid_t, windowID: CGWindowID, auxiliary: [CGWindowID])? {
-        let raw = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly],
-            kCGNullWindowID
-        ) as? [[String: Any]] ?? []
+        let raw = WindowList.read() ?? []
         let point = pointerPoint(region: region, primaryScreenMaxY: primaryScreenMaxY)
         guard let target = targetWindow(in: raw, point: point, ownPID: ownPID, capturableOwnWindows: capturableOwnWindows) else {
             return nil
         }
         // Quartz top-left rectangle for the window-server bounds test.
-        let quartzRegion = CGRect(
-            x: region.minX,
-            y: primaryScreenMaxY - region.maxY,
-            width: region.width,
-            height: region.height
-        )
+        let quartzRegion = DisplayCoordinates.flip(region, primaryMaxY: primaryScreenMaxY)
         let auxiliary = auxiliaryWindows(
             in: raw,
             above: target.windowID,
@@ -488,10 +480,7 @@ final class ScrollCaptureController {
     private func post(_ event: CGEvent) {
         let saved = NSEvent.mouseLocation
         event.post(tap: .cghidEventTap)
-        CGWarpMouseCursorPosition(CGPoint(
-            x: saved.x,
-            y: primaryScreenMaxY() - saved.y
-        ))
+        CGWarpMouseCursorPosition(DisplayCoordinates.flip(saved, primaryMaxY: primaryScreenMaxY()))
     }
 
     /// A wheel that somehow still landed on the overlay.

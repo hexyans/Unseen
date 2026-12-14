@@ -88,7 +88,8 @@ enum WindowPlacementLayout {
     /// The menu is centered on the physical display, including the menu bar and Dock.
     static func zone(at pointer: CGPoint, in screenFrame: CGRect,
                      previous: WindowPlacementZone? = nil) -> WindowPlacementZone? {
-        guard screenFrame.width > 0, screenFrame.height > 0,
+        guard screenFrame.width.isFinite, screenFrame.height.isFinite,
+              screenFrame.width > 0, screenFrame.height > 0,
               pointer.x >= screenFrame.minX, pointer.x <= screenFrame.maxX,
               pointer.y >= screenFrame.minY, pointer.y <= screenFrame.maxY else { return nil }
         let dx = pointer.x - screenFrame.midX
@@ -115,6 +116,7 @@ enum WindowPlacementLayout {
         let x = scaled(dx, halfExtent: screenFrame.width / 2)
         let y = scaled(dy, halfExtent: screenFrame.height / 2)
         let octant = atan2(y, x) / (.pi / 4)
+        guard octant.isFinite else { return nil }
         let position = octant < 0 ? octant + 8 : octant
         if let previous, let index = sectors.firstIndex(of: previous) {
             let difference = abs(position - CGFloat(index))

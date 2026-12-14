@@ -426,48 +426,13 @@ enum ScreenCapture {
     static func instantWindowStack(
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
     ) -> WindowStack {
-        let options: CGWindowListOption = [.optionOnScreenOnly]
-        guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]]
-        else {
+        guard let raw = WindowList.read() else {
             DebugLog.log("window-stack: CGWindowListCopyWindowInfo returned nothing")
             return .empty
         }
-
-        let flipHeight = NSScreen.screens.first?.frame.maxY ?? 0
-        var candidates: [WindowCandidate] = []
-
-        for info in raw {
-            guard let number = (info[kCGWindowNumber as String] as? NSNumber)?.intValue,
-                  let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
-                  let quartz = CGRect(dictionaryRepresentation: boundsInfo) else {
-                continue
-            }
-            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-            let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
-            let owner = info[kCGWindowOwnerName as String] as? String ?? ""
-            let title = info[kCGWindowName as String] as? String ?? ""
-
-            // Quartz: y grows down from the primary display's top edge.
-            // AppKit: y grows up from its bottom edge.
-            let bounds = CGRect(
-                x: quartz.minX,
-                y: flipHeight - quartz.maxY,
-                width: quartz.width,
-                height: quartz.height
-            )
-            candidates.append(
-                WindowCandidate(
-                    windowNumber: number,
-                    bounds: bounds,
-                    layer: layer,
-                    ownerPID: pid,
-                    ownerName: owner,
-                    windowName: title,
-                    isOwnedBySelf: pid == ownPID
-                )
-            )
-        }
-
+        let candidates = WindowList.candidates(
+            from: raw, primaryMaxY: NSScreen.screens.first?.frame.maxY ?? 0, ownPID: ownPID
+        )
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         return WindowStack(
@@ -577,7 +542,7 @@ enum ScreenCapture {
     /// Which display a Quartz (top-left) window frame sits on, and its scale.
     private static func screenScale(forQuartzFrame frame: CGRect) -> CGFloat {
         let primaryHeight = NSScreen.screens.first?.frame.maxY ?? 0
-        let centre = CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
+        let centre = DisplayCoordinates.flip(CGPoint(x: frame.midX, y: frame.midY), primaryMaxY: primaryHeight)
         let screen = NSScreen.screens.first { $0.frame.contains(centre) } ?? NSScreen.main
         return screen?.backingScaleFactor ?? 2
     }
