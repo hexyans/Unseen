@@ -10,6 +10,9 @@ extension AppSettings {
         // A backup must also be readable after startup repaired invalid values.
         payload[Key.glassOpacity] = glassOpacity
         payload[Key.maxItems] = maxItems
+        payload[Key.retentionDays] = retentionDays
+        payload[Key.autoImportEnabled] = autoImportEnabled
+        payload[Key.autoImportKeepOriginal] = autoImportKeepOriginal
         for (key, value) in shortcutValues { payload[key] = value }
         return payload
     }
@@ -65,6 +68,17 @@ extension AppSettings {
         return count
     }
 
+    /// UserDefaults.integer(forKey:) converts true into one day. Never let a
+    /// value of the wrong type authorize deleting retained clips on launch.
+    static func storedRetentionDays(in defaults: UserDefaults) -> Int {
+        max(0, preferenceInteger(defaults.object(forKey: Key.retentionDays)) ?? 0)
+    }
+
+    static func preferenceBoolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+
     static func preferenceInteger(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         return Int(exactly: number)
@@ -80,9 +94,7 @@ extension AppSettings {
             case Key.retentionDays:
                 guard let days = preferenceInteger(value), days >= 0 else { throw invalid }
             case Key.autoImportEnabled, Key.autoImportKeepOriginal:
-                guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else {
-                    throw invalid
-                }
+                guard preferenceBoolean(value) != nil else { throw invalid }
             default:
                 break
             }

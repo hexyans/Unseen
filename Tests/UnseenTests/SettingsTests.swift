@@ -114,4 +114,29 @@ struct SettingsTests {
             #expect(reopened.annotationToolConfiguration(.text) == .annotationTool(.text))
         }
     }
+
+    @Test func invalidLocalPreferencesCannotPruneHistoryOrAuthorizeRemoval() throws {
+        try withSettings { _, defaults, _ in
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let db = try Database(path: root.appendingPathComponent("history.sqlite").path)
+            let id = try db.upsert(payload: ClipPayload(kind: .text, text: "preserve", fileURLs: []),
+                                   at: Date().addingTimeInterval(-7 * 86_400))
+            defaults.set(true, forKey: AppSettings.Key.retentionDays)
+            defaults.set("yes", forKey: AppSettings.Key.autoImportEnabled)
+            defaults.set("broken", forKey: AppSettings.Key.autoImportKeepOriginal)
+            let settings = AppSettings(defaults: defaults)
+            let model = AppModel(settings: settings, storageDirectory: root)
+            #expect(settings.retentionDays == 0)
+            #expect(!settings.autoImportEnabled)
+            #expect(settings.autoImportKeepOriginal)
+            #expect(model.items.map(\.id) == [id])
+            #expect(try db.item(id: id)?.text == "preserve")
+
+            let backup = root.appendingPathComponent("recovered.plist")
+            try settings.writePreferences(to: backup)
+            try settings.readPreferences(from: backup)
+            #expect(settings.retentionDays == 0 && settings.autoImportKeepOriginal)
+        }
+    }
 }

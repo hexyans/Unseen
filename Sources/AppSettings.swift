@@ -673,7 +673,7 @@ final class AppSettings {
         shortcutValues = Self.storedShortcuts(in: defaults)
         pollInterval = defaults.double(forKey: Key.pollInterval)
         maxItems = Self.storedMaxItems(in: defaults)
-        retentionDays = defaults.integer(forKey: Key.retentionDays)
+        retentionDays = Self.storedRetentionDays(in: defaults)
         ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
         ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
         captureImages = defaults.bool(forKey: Key.captureImages)
@@ -695,10 +695,9 @@ final class AppSettings {
         instantCaptureSound = defaults.bool(forKey: Key.instantCaptureSound)
         instantCaptureVisualCue = defaults.bool(forKey: Key.instantCaptureVisualCue)
         instantCaptureAlsoSave = defaults.bool(forKey: Key.instantCaptureAlsoSave)
-        autoImportEnabled = defaults.bool(forKey: Key.autoImportEnabled)
+        autoImportEnabled = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportEnabled)) ?? false
         watchedFolderPath = defaults.string(forKey: Key.watchedFolderPath) ?? ""
-        autoImportKeepOriginal = defaults.object(forKey: Key.autoImportKeepOriginal) == nil
-            ? true : defaults.bool(forKey: Key.autoImportKeepOriginal)
+        autoImportKeepOriginal = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportKeepOriginal)) ?? true
         autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
         autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
         autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
@@ -798,7 +797,7 @@ final class AppSettings {
         shortcutValues = Self.storedShortcuts(in: defaults)
         pollInterval = defaults.double(forKey: Key.pollInterval)
         maxItems = Self.storedMaxItems(in: defaults)
-        retentionDays = defaults.integer(forKey: Key.retentionDays)
+        retentionDays = Self.storedRetentionDays(in: defaults)
         ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
         ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
         captureImages = defaults.bool(forKey: Key.captureImages)
@@ -821,10 +820,9 @@ final class AppSettings {
         instantCaptureSound = defaults.bool(forKey: Key.instantCaptureSound)
         instantCaptureVisualCue = defaults.bool(forKey: Key.instantCaptureVisualCue)
         instantCaptureAlsoSave = defaults.bool(forKey: Key.instantCaptureAlsoSave)
-        autoImportEnabled = defaults.bool(forKey: Key.autoImportEnabled)
+        autoImportEnabled = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportEnabled)) ?? false
         watchedFolderPath = defaults.string(forKey: Key.watchedFolderPath) ?? ""
-        autoImportKeepOriginal = defaults.object(forKey: Key.autoImportKeepOriginal) == nil
-            ? true : defaults.bool(forKey: Key.autoImportKeepOriginal)
+        autoImportKeepOriginal = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportKeepOriginal)) ?? true
         autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
         autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
         autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
