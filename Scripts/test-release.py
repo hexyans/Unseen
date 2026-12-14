@@ -50,6 +50,13 @@ class ReleaseTests(unittest.TestCase):
         stub("lipo", "echo 'arm64 x86_64'")
         stub("codesign", """
             if [[ ${FAIL_AT:-} == verify-local && ${!#} == "$PWD/dist/Unseen.app" ]]; then exit 1; fi
+            if [[ ${FAIL_AT:-} == concurrent-plist && ${!#} == "$PWD/dist/Unseen.app" ]]; then
+                echo '<!-- edited during build -->' >> "$PWD/Resources/Info.plist"
+            fi
+        """)
+        stub("mv", """
+            if [[ ${FAIL_AT:-} == publish-plist && ${!#} == "$PWD/Resources/Info.plist" ]]; then exit 1; fi
+            exec /bin/mv "$@"
         """)
         stub("xcrun", """
             while [[ $1 != --compile ]]; do shift; done
@@ -64,8 +71,21 @@ class ReleaseTests(unittest.TestCase):
                     echo "$2" > "$PWD/bin/stage"
                     if [[ ${FAIL_AT:-} == create ]]; then exit 2; fi ;;
                 verify) [[ ${FAIL_AT:-} != verify ]] ;;
-                attach) ln -s "$(cat "$PWD/bin/stage")/Unseen.app" "${!#}/Unseen.app" ;;
-                detach) unlink "$2/Unseen.app" ;;
+                attach)
+                    if [[ ${FAIL_AT:-} == mounted-version ]]; then
+                        cp -R "$(cat "$PWD/bin/stage")/Unseen.app" "${!#}/Unseen.app"
+                        echo stale >> "${!#}/Unseen.app/Contents/Info.plist"
+                    else
+                        ln -s "$(cat "$PWD/bin/stage")/Unseen.app" "${!#}/Unseen.app"
+                    fi
+                    if [[ ${FAIL_AT:-} != applications-link ]]; then ln -s /Applications "${!#}/Applications"; fi ;;
+                detach)
+                    if [[ -L "$2/Applications" ]]; then unlink "$2/Applications"; fi
+                    if [[ -L "$2/Unseen.app" ]]; then
+                        unlink "$2/Unseen.app"
+                    else
+                        mv "$2/Unseen.app" "$PWD/bin/inspected.app"
+                    fi ;;
                 *) exit 3 ;;
             esac
         """)
@@ -99,12 +119,28 @@ class ReleaseTests(unittest.TestCase):
         self.assert_originals()
 
     def test_failure_rolls_back_only_this_release(self):
-        for failure in ("build", "create", "verify", "verify-local"):
+        for failure in ("build", "create", "verify", "verify-local", "publish-plist"):
             with self.subTest(failure=failure):
                 result = self.release(FAIL_AT=failure)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assert_originals()
                 self.assertFalse(self.dmg.exists())
+
+    def test_rejects_incomplete_or_wrong_mounted_contents(self):
+        for failure in ("mounted-version", "applications-link"):
+            with self.subTest(failure=failure):
+                result = self.release(FAIL_AT=failure)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assert_originals()
+                self.assertFalse(self.dmg.exists())
+
+    def test_preserves_a_concurrent_plist_edit(self):
+        result = self.release(FAIL_AT="concurrent-plist")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.original + b"<!-- edited during build -->\n", self.plist.read_bytes())
+        self.assertEqual((self.app / "old").read_bytes(), b"original")
+        self.assertFalse(self.dmg.exists())
+        self.assertEqual(list(self.dist.glob(".release*")), [])
 
     def test_plan_and_reject_invalid_versions(self):
         for version in (self.version, "0.0.0", "v1.0", "1.2.3-invalid"):

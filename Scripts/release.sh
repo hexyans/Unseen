@@ -262,11 +262,19 @@ VOLUME_NAME="$(diskutil info -plist "$MOUNT_POINT" 2>/dev/null \
   | plutil -extract VolumeName raw - 2>/dev/null || true)"
 [ "$VOLUME_NAME" = "$DISPLAY_NAME" ] \
   || die "DMG volume name changed: expected '$DISPLAY_NAME', got '${VOLUME_NAME:-?}'"
-[ -d "$MOUNT_POINT/$APP_NAME.app" ] \
-  || die "$APP_NAME.app is missing from the DMG"
-cmp -s "$ICON" "$MOUNT_POINT/$APP_NAME.app/Contents/Resources/AppIcon.icns" \
+MOUNTED_APP="$MOUNT_POINT/$APP_NAME.app"
+[ -d "$MOUNTED_APP" ] || die "$APP_NAME.app is missing from the DMG"
+cmp -s "$APP_PLIST" "$MOUNTED_APP/Contents/Info.plist" \
+  || die "Info.plist in the DMG does not match the staged app"
+cmp -s "$STAGED_APP/Contents/MacOS/$APP_NAME" "$MOUNTED_APP/Contents/MacOS/$APP_NAME" \
+  || die "executable in the DMG does not match the signed app"
+cmp -s "$ICON" "$MOUNTED_APP/Contents/Resources/AppIcon.icns" \
   || die "AppIcon.icns in the DMG does not match Resources/AppIcon.icns"
-note "volume name = $VOLUME_NAME, app present"
+[ -L "$MOUNT_POINT/Applications" ] && [ "$(readlink "$MOUNT_POINT/Applications")" = /Applications ] \
+  || die "Applications link is missing or invalid"
+codesign --verify --deep --strict --all-architectures "$MOUNTED_APP" \
+  || die "DMG app signature verification failed"
+note "volume name = $VOLUME_NAME, signed app and Applications link verified"
 hdiutil detach "$MOUNT_POINT" >/dev/null
 MOUNTED_VOLUME=""
 
