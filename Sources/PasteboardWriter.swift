@@ -1,39 +1,41 @@
 import AppKit
 @preconcurrency import ApplicationServices
 
+/// The history writer only needs a revision and two operations. Keeping this
+/// small also lets failure tests use an in-memory destination.
+@MainActor
+protocol ClipboardDestination: AnyObject {
+    var changeCount: Int { get }
+    @discardableResult func clearContents() -> Int
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool
+}
+
+extension NSPasteboard: ClipboardDestination {}
+
 /// Writes history entries back to the system pasteboard, and optionally
 /// synthesises a ⌘V keystroke into the previously active app.
 enum PasteboardWriter {
-    /// Put a payload on the general pasteboard. Returns the new `changeCount`
-    /// so the monitor can ignore its own write.
-    @discardableResult
-    static func write(_ payload: ClipPayload) -> Int {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-
-        var objects: [NSPasteboardWriting] = []
-
+    /// Only a successful write returns a revision that can trigger auto-paste.
+    @MainActor @discardableResult
+    static func write(_ payload: ClipPayload, to pasteboard: any ClipboardDestination = NSPasteboard.general) -> Int? {
+        var objects = fileObjects(payload)
+        if let image = imageObject(payload) { objects.append(image) }
+        guard !objects.isEmpty || payload.text?.isEmpty == false else { return nil }
+        // Preserve the primary type even for multi-representation clips.
         switch payload.kind {
         case .files, .image:
-            objects.append(contentsOf: fileObjects(payload))
-            if let image = imageObject(payload) { objects.append(image) }
             if let text = payload.text { objects.append(text as NSString) }
         case .text, .richText, .mixed:
-            if let text = payload.text { objects.append(text as NSString) }
-            objects.append(contentsOf: fileObjects(payload))
-            if let image = imageObject(payload) { objects.append(image) }
+            if let text = payload.text { objects.insert(text as NSString, at: 0) }
         }
 
-        if objects.isEmpty, let text = payload.text {
-            objects.append(text as NSString)
-        }
-
-        pasteboard.writeObjects(objects)
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects(objects) else { return nil }
         return pasteboard.changeCount
     }
 
     private static func fileObjects(_ payload: ClipPayload) -> [NSPasteboardWriting] {
-        payload.fileURLs.map { URL(fileURLWithPath: $0) as NSURL }
+        payload.fileURLs.compactMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) as NSURL }
     }
 
     private static func imageObject(_ payload: ClipPayload) -> NSPasteboardWriting? {

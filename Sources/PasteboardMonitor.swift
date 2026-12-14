@@ -56,8 +56,8 @@ final class PasteboardMonitor: NSObject {
 
     /// Mark the current pasteboard state as "already seen" so our own writes
     /// are not captured as a fresh user copy.
-    func syncChangeCount() {
-        lastChangeCount = NSPasteboard.general.changeCount
+    func syncChangeCount(_ writtenRevision: Int? = nil) {
+        lastChangeCount = writtenRevision ?? NSPasteboard.general.changeCount
     }
 
     @objc private func tick() {
@@ -65,10 +65,10 @@ final class PasteboardMonitor: NSObject {
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
         lastChangeCount = count
-        capture(from: pasteboard)
+        capture(from: pasteboard, revision: count)
     }
 
-    private func capture(from pasteboard: NSPasteboard) {
+    private func capture(from pasteboard: NSPasteboard, revision: Int) {
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return }
 
         let declaredTypes = Set(items.flatMap { $0.types.map(\.rawValue) })
@@ -104,7 +104,8 @@ final class PasteboardMonitor: NSObject {
                 options: [.urlReadingFileURLsOnly: true]
             ) as? [URL] ?? []
             let perItem = items.compactMap { item -> String? in
-                guard let raw = item.string(forType: .fileURL), let url = URL(string: raw) else { return nil }
+                guard let raw = item.string(forType: .fileURL), let url = URL(string: raw),
+                      url.isFileURL, !url.path.isEmpty else { return nil }
                 return url.path
             }
             DebugLog.log("file-url branch readObjects=\(readObjects.count) perItem=\(perItem.count)")
@@ -128,6 +129,9 @@ final class PasteboardMonitor: NSObject {
             payload.text = pasteboard.string(forType: .string)
         }
 
+        // Lazy pasteboard providers may finish after a newer copy has arrived.
+        // Let the next tick capture that revision with its own privacy markers.
+        guard pasteboard.changeCount == revision else { return }
         guard !payload.isEmpty else {
             DebugLog.log("capture skipped (empty) types=\(declaredTypes.sorted())")
             return

@@ -339,8 +339,11 @@ final class AppModel {
             bundleID: item.bundleID
         )
 
-        let writtenChangeCount = PasteboardWriter.write(payload)
-        monitor?.syncChangeCount()
+        guard let writtenChangeCount = PasteboardWriter.write(payload) else {
+            lastError = "无法拷贝这条记录，请检查原内容是否仍可读取。"
+            return
+        }
+        monitor?.syncChangeCount(writtenChangeCount)
         do { try database.bumpCopyCount(id: item.id) }
         catch { lastError = error.localizedDescription }
 
