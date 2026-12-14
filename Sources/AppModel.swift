@@ -26,11 +26,12 @@ final class AppModel {
     private(set) var lastError: String?
     private(set) var storageURL: URL
 
+    private var search = HistorySearch()
     var searchText: String = "" {
         didSet { if searchText != oldValue { rebuildFiltered() } }
     }
     var filter: ClipFilter = .all {
-        didSet { if filter != oldValue { rebuildFiltered() } }
+        didSet { if filter != oldValue { applyFilter() } }
     }
     private(set) var filteredItems: [ClipItem] = []
     private(set) var selectedIndex: Int = 0
@@ -104,8 +105,6 @@ final class AppModel {
         return support.appendingPathComponent("Unseen", isDirectory: true)
     }
 
-    /// Where the pinned-image records live. Normally the app's own defaults;
-
     init(
         settings: AppSettings = AppSettings(),
         photos: PhotosImporting = SystemPhotosLibrary()
@@ -122,8 +121,7 @@ final class AppModel {
         do {
             let database = try Database(path: storageURL.path)
             self.database = database
-            try? database.prune(olderThanDays: settings.retentionDays)
-            try? database.trim(maxItems: settings.maxItems)
+            applyRetention(to: database)
         } catch {
             self.lastError = error.localizedDescription
         }
@@ -180,14 +178,31 @@ final class AppModel {
 
     // MARK: - Ingest
 
-    private func store(_ payload: ClipPayload) {
-        guard let database else { return }
+    private func applyRetention(to database: Database) {
         do {
-            try database.upsert(hash: payload.contentHash, payload: payload)
+            try database.prune(olderThanDays: settings.retentionDays)
             try database.trim(maxItems: settings.maxItems)
-            reload()
         } catch {
             lastError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    private func store(_ payload: ClipPayload) -> Int64? {
+        guard let database else { return nil }
+        do {
+            let id = try database.upsert(hash: payload.contentHash, payload: payload)
+            let key = NSNumber(value: id)
+            thumbnailCache.removeObject(forKey: key)
+            previewCache.removeObject(forKey: key)
+            // A failed retention pass must not hide an already committed item.
+            do { try database.trim(maxItems: settings.maxItems) }
+            catch { lastError = error.localizedDescription }
+            reload()
+            return id
+        } catch {
+            lastError = error.localizedDescription
+            return nil
         }
     }
 
@@ -196,8 +211,10 @@ final class AppModel {
     func reload() {
         guard let database else { return }
         do {
-            items = try database.fetch(limit: 500, retentionDays: settings.retentionDays)
-            totalCount = try database.count()
+            let fetched = try database.fetch(limit: 500, retentionDays: settings.retentionDays)
+            let count = try database.count()
+            items = fetched
+            totalCount = count
             rebuildFiltered()
             DebugLog.log("reload: fetched=\(items.count) total=\(totalCount) filtered=\(filteredItems.count)")
         } catch {
@@ -208,26 +225,16 @@ final class AppModel {
 
     /// How many rows each sidebar segment would show (respecting the search).
     func count(for filter: ClipFilter) -> Int {
-        searchedItems.filter { filter.matches($0) }.count
-    }
-
-    private var searchedItems: [ClipItem] {
-        let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return items }
-        return items.filter { item in
-            if let text = item.text, text.lowercased().contains(needle) { return true }
-            if let app = item.sourceApp, app.lowercased().contains(needle) { return true }
-            if item.fileURLs.contains(where: { $0.lowercased().contains(needle) }) { return true }
-            if item.kind.displayName.lowercased().contains(needle) { return true }
-            return false
-        }
+        search.count(for: filter)
     }
 
     private func rebuildFiltered() {
-        // `searchedItems` already applies the search predicate (or returns
-        // every row when the field is empty); the segment filter is the only
-        // extra step.
-        filteredItems = searchedItems.filter { filter.matches($0) }
+        search = HistorySearch(items: items, query: searchText)
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        filteredItems = search.items(for: filter)
         // Keep the selection on a valid row.
         selectedIndex = filteredItems.isEmpty ? 0 : min(selectedIndex, filteredItems.count - 1)
     }
@@ -324,7 +331,8 @@ final class AppModel {
 
         let writtenChangeCount = PasteboardWriter.write(payload)
         monitor?.syncChangeCount()
-        try? database.bumpCopyCount(id: item.id)
+        do { try database.bumpCopyCount(id: item.id) }
+        catch { lastError = error.localizedDescription }
 
         // Close the panel first so the target app gets a clean foreground.
         onRequestClose?()
@@ -420,7 +428,6 @@ final class AppModel {
         sourceFolder: String?,
         photoAssetID: String?
     ) -> Bool {
-        guard let database else { return false }
         let payload = ClipPayload(
             kind: .image,
             text: nil,
@@ -430,23 +437,11 @@ final class AppModel {
             sourceApp: "文件夹导入",
             bundleID: Bundle.main.bundleIdentifier
         )
-        do {
-            let id = try database.upsert(hash: payload.contentHash, payload: payload)
-            try database.trim(maxItems: settings.maxItems)
-            reload()
-            guard AlbumStore.save(
-                pngData: pngData,
-                itemID: id,
-                sourceName: sourceName,
-                sourceFolder: sourceFolder,
-                photoAssetID: photoAssetID
-            ) != nil else { return false }
-            reloadAlbum()
-            return true
-        } catch {
-            lastError = error.localizedDescription
-            return false
-        }
+        guard let id = store(payload),
+              AlbumStore.save(pngData: pngData, itemID: id, sourceName: sourceName,
+                              sourceFolder: sourceFolder, photoAssetID: photoAssetID) != nil else { return false }
+        reloadAlbum()
+        return true
     }
 
     func togglePin(_ item: ClipItem) {
@@ -470,7 +465,8 @@ final class AppModel {
     /// A pinned image must not be aged out from under the pin.
     func protectFromTrimming(_ item: ClipItem) {
         guard !item.pinned, let database else { return }
-        try? database.setPinned(id: item.id, pinned: true)
+        do { try database.setPinned(id: item.id, pinned: true) }
+        catch { lastError = error.localizedDescription }
         reload()
     }
 
@@ -478,6 +474,9 @@ final class AppModel {
         guard let database else { return }
         do {
             try database.delete(ids: [item.id])
+            let key = NSNumber(value: item.id)
+            thumbnailCache.removeObject(forKey: key)
+            previewCache.removeObject(forKey: key)
             reload()
         } catch {
             lastError = error.localizedDescription
@@ -488,6 +487,8 @@ final class AppModel {
         guard let database else { return }
         do {
             try database.clearAll(keepingPinned: keepingPinned)
+            thumbnailCache.removeAllObjects()
+            previewCache.removeAllObjects()
             reload()
         } catch {
             lastError = error.localizedDescription
@@ -533,8 +534,7 @@ final class AppModel {
     func settingsDidChange() {
         monitor?.restart()
         if let database {
-            try? database.prune(olderThanDays: settings.retentionDays)
-            try? database.trim(maxItems: settings.maxItems)
+            applyRetention(to: database)
         }
         reload()
     }

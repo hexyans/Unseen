@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SQLite3
 @testable import Unseen
 
 struct HistoryTests {
@@ -83,5 +84,84 @@ struct HistoryTests {
         #expect(!PasteboardWriter.canFinishPaste(target: 42, frontmost: nil, written: 7, current: 7))
         #expect(!PasteboardWriter.canFinishPaste(target: 42, frontmost: 43, written: 7, current: 7))
         #expect(!PasteboardWriter.canFinishPaste(target: 42, frontmost: 42, written: 7, current: 8))
+    }
+
+    @Test func embeddedNullDoesNotTruncateClipboardText() throws {
+        let db = try Database(path: ":memory:")
+        let payload = text("first\0second 中文")
+        let id = try db.upsert(hash: payload.contentHash, payload: payload)
+        #expect(try db.item(id: id)?.text == payload.text)
+        #expect(try db.fetch().first?.text == payload.text)
+    }
+
+    @Test func failedUpdatesAndRetentionReportErrors() throws {
+        let directory = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("history.sqlite").path
+        let db = try Database(path: path)
+        let id = try db.upsert(hash: "a", payload: text("a"), at: now)
+
+        var connection: OpaquePointer?
+        try #require(sqlite3_open(path, &connection) == SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        for action in ["DELETE", "UPDATE"] {
+            let trigger = """
+            CREATE TRIGGER reject_\(action) BEFORE \(action) ON items
+            BEGIN SELECT RAISE(ABORT, 'test failure'); END;
+            """
+            try #require(sqlite3_exec(connection, trigger, nil, nil, nil) == SQLITE_OK)
+        }
+        #expect(throws: DatabaseError.self) { try db.bumpCopyCount(id: id) }
+        #expect(throws: DatabaseError.self) { try db.trim(maxItems: 0) }
+        #expect(throws: DatabaseError.self) { try db.prune(olderThanDays: 1, now: now.addingTimeInterval(172_800)) }
+        #expect(try db.count() == 1)
+    }
+
+    @Test func concurrentCopiesShareOneRow() async throws {
+        let db = try Database(path: ":memory:")
+        let payload = text("one")
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<40 {
+                group.addTask { try db.upsert(hash: "one", payload: payload) }
+            }
+            try await group.waitForAll()
+        }
+        #expect(try db.count() == 1)
+        #expect(try db.fetch().first?.copyCount == 39)
+    }
+
+    @Test func searchCountsRespectMixedItemsAndSearchableFields() throws {
+        let db = try Database(path: ":memory:")
+        let mixed = ClipPayload(kind: .mixed, imagePNG: Data([3]), fileURLs: ["/Users/中文/ABC.png"],
+                                sourceApp: "Preview")
+        try db.upsert(hash: "a", payload: mixed, at: now)
+        try db.upsert(hash: "b", payload: text("aBc"), at: now.addingTimeInterval(-1))
+        let items = try db.fetch()
+        for query in ["中文", "  prevIEW\n", "混合内容", "png"] {
+            let search = HistorySearch(items: items, query: query)
+            #expect(search.count(for: .all) == 1)
+            #expect(search.count(for: .image) == 1)
+            #expect(search.count(for: .file) == 1)
+            #expect(search.items(for: .text).isEmpty)
+        }
+        for query in ["", "   ", "ABC"] {
+            let search = HistorySearch(items: items, query: query)
+            #expect(search.items(for: .all) == items)
+            for filter in ClipFilter.allCases {
+                #expect(search.count(for: filter) == items.filter(filter.matches).count)
+            }
+        }
+        #expect(HistorySearch(items: items, query: "nothing").count(for: .all) == 0)
+    }
+
+    @Test func trimmingBreaksTimestampTiesInDisplayOrder() throws {
+        let db = try Database(path: ":memory:")
+        for value in ["first", "second", "third"] {
+            try db.upsert(hash: value, payload: text(value), at: now)
+        }
+        let latest = try db.fetch(limit: 2)
+        #expect(latest.compactMap(\.text) == ["third", "second"])
+        try db.trim(maxItems: 2)
+        #expect(try db.fetch() == latest)
     }
 }
