@@ -57,8 +57,13 @@ enum RecordingRecovery {
     }
 
     static func register(_ file: RecordingFile, in root: URL? = nil) throws -> Lease {
-        let directory = entryDirectory(for: file, in: root ?? storage)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+        let registry = root ?? storage
+        let directory = entryDirectory(for: file, in: registry)
+        try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        // Own this entry exclusively before attempting any cleanup. An existing
+        // lease or a record left by an interrupted session must survive a retry.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         do {
             let lease = try Lease(directory: directory, create: true)
@@ -155,9 +160,10 @@ enum RecordingRecovery {
             input = composition
         }
 
-        let temporary = file.directory.appendingPathComponent(RecordingFile.temporaryPrefix + file.id.uuidString + "-recover",
-                                                               isDirectory: true)
-        try? files.removeItem(at: temporary)
+        let temporary = file.directory.appendingPathComponent(
+            RecordingFile.temporaryPrefix + file.id.uuidString + "-recover-" + UUID().uuidString,
+            isDirectory: true
+        )
         try files.createDirectory(at: temporary, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: temporary) }
         let staging = temporary.appendingPathComponent("movie").appendingPathExtension(file.format.fileExtension)

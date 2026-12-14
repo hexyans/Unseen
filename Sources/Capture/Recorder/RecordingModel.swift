@@ -107,6 +107,7 @@ struct RecordingTimeline: Equatable, Sendable {
     private(set) var beganAt: TimeInterval?
     private(set) var pausedTotal: TimeInterval = 0
     private(set) var pauseStartedAt: TimeInterval?
+    private var endedAt: TimeInterval?
 
     var isPaused: Bool { pauseStartedAt != nil }
 
@@ -114,6 +115,7 @@ struct RecordingTimeline: Equatable, Sendable {
         beganAt = time
         pausedTotal = 0
         pauseStartedAt = nil
+        endedAt = nil
     }
 
     /// Returns `false` when the timeline is not running or already paused, so
@@ -121,7 +123,7 @@ struct RecordingTimeline: Equatable, Sendable {
     /// double-counting.
     @discardableResult
     mutating func pause(at time: TimeInterval) -> Bool {
-        guard beganAt != nil, pauseStartedAt == nil else { return false }
+        guard beganAt != nil, endedAt == nil, pauseStartedAt == nil else { return false }
         pauseStartedAt = time
         return true
     }
@@ -139,16 +141,18 @@ struct RecordingTimeline: Equatable, Sendable {
         // While paused the clock is frozen at the pause instant; the paused
         // segment is not part of `pausedTotal` until resume, so subtracting it
         // here would double-count.
-        let end = pauseStartedAt ?? time
+        let end = endedAt ?? pauseStartedAt ?? time
         return max(0, end - beganAt - pausedTotal)
     }
 
     /// Freeze the final value and report it.
     @discardableResult
     mutating func end(at time: TimeInterval) -> TimeInterval {
-        let value = elapsed(at: time)
-        pauseStartedAt = nil
-        return value
+        if beganAt != nil, endedAt == nil {
+            endedAt = pauseStartedAt ?? time
+            pauseStartedAt = nil
+        }
+        return elapsed(at: time)
     }
 }
 

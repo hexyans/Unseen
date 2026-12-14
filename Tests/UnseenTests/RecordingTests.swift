@@ -13,8 +13,46 @@ struct RecordingTests {
         #expect(state.resume(at: 30) == true)
         #expect(state.stop(at: 31) == true)
         #expect(state.lastElapsed == 3)
+        #expect(state.elapsed(at: 41) == 3)
         #expect(state.start(at: 60) == true)
         #expect(state.elapsed(at: 61) == 1)
+    }
+
+    @Test func stoppingWhilePausedFreezesTheTimelineUntilRestart() {
+        var clock = RecordingTimeline()
+        #expect(clock.end(at: 1) == 0)
+        clock.begin(at: 10)
+        #expect(clock.pause(at: 12) == true)
+        #expect(clock.end(at: 20) == 2)
+        #expect(!clock.isPaused)
+        #expect(clock.elapsed(at: 25) == 2)
+        #expect(clock.end(at: 30) == 2)
+        #expect(clock.pause(at: 35) == false)
+        #expect(clock.resume(at: 36) == false)
+        clock.begin(at: 40)
+        #expect(clock.elapsed(at: 43) == 3)
+    }
+
+    @MainActor @Test func duplicateRegistrationPreservesLiveAndRecoverableSessions() throws {
+        let folder = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let registry = folder.appendingPathComponent("recovery")
+        let file = RecordingFile(directory: folder, date: Date(), format: .mov)
+        let entry = registry.appendingPathComponent(file.id.uuidString)
+        let record = entry.appendingPathComponent("record.json")
+        let bytes: Data
+        do {
+            let lease = try RecordingRecovery.register(file, in: registry)
+            defer { withExtendedLifetime(lease) {} }
+            bytes = try Data(contentsOf: record)
+            #expect(throws: (any Error).self) { try RecordingRecovery.register(file, in: registry) }
+            #expect(try Data(contentsOf: record) == bytes)
+            try lease.markDiscarded()
+        }
+        #expect(throws: (any Error).self) { try RecordingRecovery.register(file, in: registry) }
+        let abandoned = try RecordingRecovery.Lease(directory: entry)
+        #expect(abandoned.discarded)
+        #expect(try Data(contentsOf: record) == bytes)
     }
 
     @Test(arguments: RecordingFormat.allCases)
