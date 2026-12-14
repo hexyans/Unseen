@@ -2111,12 +2111,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         let target = CGSize(
             width: rect.width + delta, height: rect.height + delta
         )
-        let resized = SelectionBorderView.centeredResize(rect, to: target, within: bounds, pixelSide: selectionBorder.pixelSide)
-        // Same rule as the chip editor: an armed window that gets an explicit
-        // rectangle becomes an ordinary selection.
-        armedWindowPick = nil
-        selectionBorder.setSelection(resized)
-        layoutSelection()
+        let resized = resizeSelection(rect, to: target)
         DebugLog.log(
             "toolbar size-step: \(SizeIndicatorView.text(for: rect.size)) → "
             + "\(SizeIndicatorView.text(for: resized.size)) delta=\(delta)"
@@ -2170,19 +2165,24 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         finishSizeEditing()
 
         let size = CGSize(width: values.width ?? rect.width, height: values.height ?? rect.height)
-        let resized = SelectionBorderView.centeredResize(rect, to: size, within: bounds, pixelSide: selectionBorder.pixelSide)
-
-        // Editing an armed window promotes it to a real selection: the user
-        // just asked for an exact rectangle, so the window identity no longer
-        // describes what will be captured.
-        armedWindowPick = nil
-        selectionBorder.setSelection(resized)
-        layoutSelection()
+        let resized = resizeSelection(rect, to: size)
         DebugLog.log(
             "size-chip: commit \(SizeIndicatorView.text(for: rect.size)) → "
             + "\(SizeIndicatorView.text(for: resized.size)) "
             + "\(NSStringFromRect(resized))"
         )
+    }
+
+    /// Both editor commits and stepper presses turn an armed window into
+    /// an explicit rectangle. Its old window identity no longer describes it.
+    private func resizeSelection(_ rect: CGRect, to target: CGSize) -> CGRect {
+        let resized = SelectionBorderView.centeredResize(
+            rect, to: target, within: bounds, pixelSide: selectionBorder.pixelSide
+        )
+        armedWindowPick = nil
+        selectionBorder.setSelection(resized)
+        layoutSelection()
+        return resized
     }
 
     /// Escape path: drop the editor, leave the selection exactly as it was.

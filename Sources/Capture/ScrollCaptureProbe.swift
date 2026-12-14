@@ -123,6 +123,7 @@ enum ScrollCaptureProbe {
         }
     }
 
+    @MainActor
     static func run() -> Never {
         let environment = ProcessInfo.processInfo.environment
         guard let raw = environment["UNSEEN_SCROLL_PROBE"],
@@ -140,7 +141,7 @@ enum ScrollCaptureProbe {
         let out = outputDirectory
 
         NSApp.setActivationPolicy(.accessory)
-        MainActor.assumeIsolated {
+        do {
             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(region) })
                 ?? NSScreen.main else {
                 print("scroll-probe: no screen contains \(NSStringFromRect(region))")
