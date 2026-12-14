@@ -32,11 +32,12 @@ enum DebugLog {
     }
 }
 
-/// `yyyyMMdd-HHmmss`, the stamp shared by screenshot / pin / beautify file names.
-func fileNameTimestamp() -> String {
+/// `yyyyMMdd-HHmmss`, the stamp shared by screenshot / recording / pin / beautify file names.
+func fileNameTimestamp(_ date: Date = Date()) -> String {
     let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyyMMdd-HHmmss"
-    return formatter.string(from: Date())
+    return formatter.string(from: date)
 }
 
 /// Renders Carbon key codes / modifier masks the way macOS displays shortcuts.

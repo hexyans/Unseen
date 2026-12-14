@@ -1,0 +1,86 @@
+import AppKit
+import Testing
+@testable import Unseen
+
+struct CaptureExportTests {
+    @MainActor private func testShot() throws -> CapturedScreenshot {
+        let canvas = try #require(CGContext(
+            data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        canvas.setFillColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 48, height: 64))
+        return CapturedScreenshot(image: try #require(canvas.makeImage()), scale: 2)
+    }
+
+    @MainActor @Test(arguments: ["png", "JPG", "unknown"])
+    func writesRetinaPixelsAndLogicalSize(_ format: String) throws {
+        let folder = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let shot = try testShot()
+        let jpeg = format == "JPG"
+        let ext = jpeg ? "jpg" : "png"
+        let url = try CaptureCoordinator.saveNewScreenshot(
+            shot, in: folder, format: format, timestamp: "20260101-123456"
+        )
+        #expect(url.lastPathComponent == "截图-20260101-123456.\(ext)")
+        let bytes = try Data(contentsOf: url)
+        #expect(bytes.starts(with: jpeg ? [0xff, 0xd8] : [0x89, 0x50, 0x4e, 0x47]))
+        let image = try #require(NSBitmapImageRep(data: bytes))
+        #expect(image.pixelsWide == 96)
+        #expect(image.pixelsHigh == 64)
+        #expect(abs(image.size.width - 48) < 0.02)
+        #expect(abs(image.size.height - 32) < 0.02)
+        let corner = try #require(image.colorAt(x: 92, y: 32)?.usingColorSpace(.deviceRGB))
+        if jpeg {
+            #expect(corner.redComponent > 0.95)
+            #expect(corner.greenComponent > 0.95)
+            #expect(corner.blueComponent > 0.95)
+        } else {
+            #expect(corner.alphaComponent == 0)
+        }
+
+        let nested = folder.appendingPathComponent("subfolder/image.\(ext)")
+        try CaptureCoordinator.writeScreenshot(shot, to: nested, format: format)
+        #expect(try Data(contentsOf: nested) == bytes)
+    }
+
+    @MainActor @Test func rapidCapturesPreserveOldFilesAndCleanUpTemporaryFiles() throws {
+        let folder = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let shot = try testShot()
+        let existing = folder.appendingPathComponent("截图-test.png")
+        try Data([1]).write(to: existing)
+        for index in 2...4 {
+            let url = try CaptureCoordinator.saveNewScreenshot(shot, in: folder, format: "png", timestamp: "test")
+            #expect(url.lastPathComponent == "截图-test-\(index).png")
+        }
+        #expect(throws: (any Error).self) {
+            try CaptureCoordinator.saveNewScreenshot(shot, in: existing, format: "png")
+        }
+        #expect(try Data(contentsOf: existing) == Data([1]))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
+    }
+
+    @Test func simultaneousRecordingExportsRetainEveryPayload() async throws {
+        let folder = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let date = Date(timeIntervalSince1970: 1_760_000_000)
+        let files = (0..<16).map { _ in RecordingFile(directory: folder, date: date, format: .mp4) }
+        for (index, file) in files.enumerated() {
+            try Data([UInt8(index)]).write(to: file.workingURL)
+        }
+        let urls = try await withThrowingTaskGroup(of: URL.self) { group in
+            for file in files {
+                group.addTask { try file.publish() }
+            }
+            var results: [URL] = []
+            for try await result in group { results.append(result) }
+            return results
+        }
+        #expect(Set(urls).count == files.count)
+        let payloads = try urls.map { try Data(contentsOf: $0) }
+        #expect(Set(payloads) == Set(files.indices.map { Data([UInt8($0)]) }))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == files.count)
+    }
+}

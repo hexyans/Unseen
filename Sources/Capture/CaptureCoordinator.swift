@@ -59,6 +59,18 @@ private enum CaptureDelivery {
     case saveAs
     case pin
     case ocr
+
+    init?(action: CaptureToolbarAction) {
+        switch action {
+        case .copyClosing: self = .copy
+        case .save: self = .save
+        case .saveAs: self = .saveAs
+        case .pin: self = .pin
+        case .ocr: self = .ocr
+        // These actions belong to the live editor or recording overlay.
+        case .record, .scroll, .copyKeeping, .cancel: return nil
+        }
+    }
 }
 
 /// Entry orchestration: mode dispatch, overlay lifecycle, pixel delivery.
@@ -385,12 +397,16 @@ final class CaptureCoordinator {
         windowFrame: CGRect?,
         point: CGPoint
     ) -> InstantCaptureResult {
-        copyToPasteboard(decorated(shot))
+        let clipboard = ScreenshotExport(decorated(shot))
+        clipboard.copy(to: capturePasteboard)
 
         var saved: URL?
         if settings.instantCaptureAlsoSave {
             do {
-                saved = try writeToDisk(decorated(shot, opaqueBackground: exportBackground))
+                // Only JPEG needs a separate white background for shadows.
+                let format = screenshotFormat
+                let export = format == .png ? clipboard : ScreenshotExport(decorated(shot, opaqueBackground: .white))
+                saved = try export.saveNew(in: settings.captureDirectory, format: format)
             } catch {
                 // Saving is a side effect; never lose the clipboard copy over it.
                 DebugLog.log("instant: save failed: \(error.localizedDescription)")
@@ -833,7 +849,7 @@ final class CaptureCoordinator {
                 return
             }
             let shot = CapturedScreenshot(image: flattened, scale: scale)
-            copyToPasteboard(decorated(shot))
+            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
             lastErrorMessage = nil
             lastMessage = "已拷贝当前长图（可继续滚动）"
             playCaptureSoundIfEnabled()
@@ -925,18 +941,7 @@ final class CaptureCoordinator {
         action: CaptureToolbarAction,
         region: CGRect?
     ) {
-        let delivery: CaptureDelivery
-        switch action {
-        case .copyClosing: delivery = .copy
-        case .save: delivery = .save
-        case .saveAs: delivery = .saveAs
-        case .pin: delivery = .pin
-        case .ocr: delivery = .ocr
-        // `.record` belongs to the recording overlay and is intercepted before
-        // this funnel. Reaching here would mean a recording action on a
-        // screenshot path, which must capture nothing rather than copy a box.
-        case .record, .scroll, .copyKeeping, .cancel: return
-        }
+        guard let delivery = CaptureDelivery(action: action) else { return }
         let surface = overlay
         surface?.suspendScrollControls()
         do {
@@ -1610,7 +1615,7 @@ final class CaptureCoordinator {
             report(AnnotationRenderError())
             return
         }
-        copyToPasteboard(decorated(flattened))
+        ScreenshotExport(decorated(flattened)).copy(to: capturePasteboard)
         lastErrorMessage = nil
         lastMessage = "已拷贝并保留（可继续编辑）"
         playCaptureSoundIfEnabled()
@@ -1626,17 +1631,7 @@ final class CaptureCoordinator {
         snapshot: CapturedScreenshot?,
         from surface: CaptureOverlayController
     ) {
-        let delivery: CaptureDelivery
-        switch action {
-        case .copyClosing: delivery = .copy
-        case .save: delivery = .save
-        case .saveAs: delivery = .saveAs
-        case .pin: delivery = .pin
-        case .ocr: delivery = .ocr
-        // `.record` belongs to the recording overlay and is intercepted before
-        // this funnel. Reaching here would mean a recording action on a
-        // screenshot path, which must capture nothing rather than copy a box.
-        case .record, .scroll, .copyKeeping, .cancel:
+        guard let delivery = CaptureDelivery(action: action) else {
             surface.restoreRegionEditing()
             return
         }
@@ -1780,10 +1775,8 @@ final class CaptureCoordinator {
 
     // MARK: Export decoration (截图圆角 / 截图阴影)
 
-    /// JPEG cannot carry the transparent padding a shadow needs, so a rounded
-    /// JPEG is composited onto white instead of the encoder's black.
-    private var exportBackground: NSColor? {
-        settings.captureFormat.lowercased() == "jpg" ? .white : nil
+    private var screenshotFormat: ScreenshotFormat {
+        ScreenshotFormat(setting: settings.captureFormat)
     }
 
     /// Applies the user's corner/shadow settings to one export copy of `shot`.
@@ -1841,15 +1834,23 @@ final class CaptureCoordinator {
 
         switch delivery {
         case .copy:
-            copyToPasteboard(decorated(shot))
+            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
             let size = "\(Int(shot.pointSize.width.rounded())) × \(Int(shot.pointSize.height.rounded()))"
             lastMessage = "已拷贝 \(size)"
 
         case .save, .saveAs:
-            let export = decorated(shot, opaqueBackground: exportBackground)
-            let url = try delivery == .save ? writeToDisk(export) : presentSavePanel(for: export)
+            let format = screenshotFormat
+            let url: URL
+            let export = ScreenshotExport(decorated(shot, opaqueBackground: format == .jpg ? .white : nil))
+            if delivery == .save {
+                url = try export.saveNew(in: settings.captureDirectory, format: format)
+            } else {
+                guard let selected = askForSaveURL(format: format) else { throw SavePanelCancelled() }
+                try export.write(to: selected, format: format)
+                url = selected
+            }
             if settings.captureSaveAlsoCopy {
-                copyToPasteboard(export)
+                export.copy(to: capturePasteboard)
                 lastMessage = "已保存到 \(url.lastPathComponent)，并拷贝到剪贴板"
             } else {
                 lastMessage = "已保存到 \(url.lastPathComponent)"
@@ -1930,7 +1931,7 @@ final class CaptureCoordinator {
 
         // 设置 → OCR → 识别后直接复制并关闭: skip the card entirely.
         if autoCopy {
-            let pasteboard = NSPasteboard.general
+            let pasteboard = capturePasteboard
             pasteboard.clearContents()
             pasteboard.setString(model.text, forType: .string)
             let barcodes = items.filter { $0.kind == .barcode }.count
@@ -1967,61 +1968,14 @@ final class CaptureCoordinator {
         playCaptureSoundIfEnabled()
     }
 
-    /// Shared by "copy and close" and "copy and keep".
-    ///
-    /// The pasteboard carries the same two representations the system
-    /// screenshot tool publishes: PNG (which most apps ask for first) and TIFF
-    /// (which AppKit's own `NSImage` reading uses). `encodedData` writes both
-    /// with the selection's point size as their DPI, so a 1600×1200 capture of
-    /// an 800×600 pt box lands as a 2× image everywhere instead of a 72 dpi
-    /// bitmap that some destinations rasterise at one pixel per point.
-    private func copyToPasteboard(_ shot: CapturedScreenshot) {
-        let pasteboard = capturePasteboard
-        pasteboard.clearContents()
-        let item = NSPasteboardItem()
-        var hasData = false
-        if let png = try? Self.encodedData(for: shot, format: "png") {
-            item.setData(png, forType: .png)
-            hasData = true
-        }
-        if let tiff = shot.nsImage.tiffRepresentation {
-            item.setData(tiff, forType: .tiff)
-            hasData = true
-        }
-        if hasData, pasteboard.writeObjects([item]) {
-            // Deliberately not syncing the monitor's change count: a screenshot
-            // is content the user wants in the history too.
-            return
-        }
-        // Encoding failed: the NSImage still carries the full-resolution frame.
-        pasteboard.clearContents()
-        pasteboard.writeObjects([shot.nsImage])
-        // Deliberately not syncing the monitor's change count: a screenshot is
-        // content the user wants in the history too.
-    }
-
-    /// `NSSavePanel` hand-off for the "保存至…" action.
-    ///
-    /// Split into "ask for a URL" (blocks in a modal, cannot be automated) and
-    /// "write the file" (`writeScreenshot`, pure and covered by the self test).
-    private func presentSavePanel(for shot: CapturedScreenshot) throws -> URL {
-        guard let url = askForSaveURL() else { throw SavePanelCancelled() }
-        try Self.writeScreenshot(shot, to: url, format: settings.captureFormat)
-        return url
-    }
-
-    /// The blocking half: panel configuration plus `runModal`.
-    private func askForSaveURL() -> URL? {
+    private func askForSaveURL(format: ScreenshotFormat) -> URL? {
         if let saveDestinationForTesting { return saveDestinationForTesting() }
-        let isJPEG = settings.captureFormat.lowercased() == "jpg"
-        let fileExtension = isJPEG ? "jpg" : "png"
-
         let panel = NSSavePanel()
         panel.title = "保存截图"
         panel.canCreateDirectories = true
         panel.directoryURL = settings.captureDirectory
-        panel.nameFieldStringValue = "截图-\(fileNameTimestamp()).\(fileExtension)"
-        panel.allowedContentTypes = [isJPEG ? .jpeg : .png]
+        panel.nameFieldStringValue = format.name().fileName
+        panel.allowedContentTypes = [format == .jpg ? .jpeg : .png]
 
         // The panel is the only window that should come forward; the app's own
         // background windows stay where the capture found them.
@@ -2036,79 +1990,6 @@ final class CaptureCoordinator {
 
     private struct SavePanelCancelled: LocalizedError {
         var errorDescription: String? { "已取消保存。" }
-    }
-
-    private func writeToDisk(_ shot: CapturedScreenshot) throws -> URL {
-        try Self.saveNewScreenshot(shot, in: settings.captureDirectory, format: settings.captureFormat)
-    }
-
-    static func saveNewScreenshot(
-        _ shot: CapturedScreenshot, in directory: URL, format: String, timestamp: String = fileNameTimestamp()
-    ) throws -> URL {
-        let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-        let ext = format.lowercased() == "jpg" ? "jpg" : "png"
-        let temporary = directory.appendingPathComponent(".\(UUID().uuidString).tmp")
-        defer { try? manager.removeItem(at: temporary) }
-        try encodedData(for: shot, format: format).write(to: temporary)
-        // Publish the finished image once. A second capture in the same second
-        // (including from another process) gets a new name.
-        var number = 1
-        while true {
-            let suffix = number == 1 ? "" : "-\(number)"
-            let url = directory.appendingPathComponent("截图-\(timestamp)\(suffix).\(ext)")
-            do {
-                try manager.moveItem(at: temporary, to: url)
-                return url
-            } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                number += 1
-            }
-        }
-    }
-
-    /// The file-writing half of both "存储" and "保存至…".
-    ///
-    /// Deliberately static and free of UI so the self test can point it at a
-    /// temporary URL and assert the real bytes, dimensions and format without
-    /// driving an `NSSavePanel`.
-    static func writeScreenshot(
-        _ shot: CapturedScreenshot,
-        to url: URL,
-        format: String
-    ) throws {
-        let data = try encodedData(for: shot, format: format)
-        try FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try data.write(to: url, options: .atomic)
-    }
-
-    static func encodedData(
-        for shot: CapturedScreenshot,
-        format: String
-    ) throws -> Data {
-        let isJPEG = format.lowercased() == "jpg"
-        let representation = NSBitmapImageRep(cgImage: shot.image)
-        // Tell the file what size the user actually selected, in points. PNG
-        // and JPEG carry that as their DPI: a 1600×1200 capture of an 800×600 pt
-        // selection is written as 144 dpi, which is exactly what the system
-        // screenshot tool writes. Leaving `NSBitmapImageRep` at its default
-        // (pixels = points, 72 dpi) makes every app that inserts the picture at
-        // "actual size" give it 1600×1200 pt — one image pixel per point — so
-        // it renders at half resolution on a Retina screen and reads as soft.
-        representation.size = shot.pointSize
-        let data: Data?
-        if isJPEG {
-            data = representation.representation(
-                using: .jpeg,
-                properties: [.compressionFactor: 0.9, .fallbackBackgroundColor: NSColor.white]
-            )
-        } else {
-            data = representation.representation(using: .png, properties: [:])
-        }
-        guard let data else { throw CaptureError.encodingFailed }
-        return data
     }
 
     private func playCaptureSoundIfEnabled() {

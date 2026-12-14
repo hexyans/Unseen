@@ -300,9 +300,7 @@ struct RecordingFile: Codable, Sendable {
     var suggestedURL: URL { RecordingNaming.url(in: directory, date: date, format: format) }
 
     func publish() throws -> URL {
-        let destination = suggestedURL
-        try FileManager.default.moveItem(at: workingURL, to: destination)
-        return destination
+        try RecordingNaming.name(date: date, format: format).publish(workingURL)
     }
 }
 
@@ -327,11 +325,13 @@ enum RecordingStatusBadge {
 /// (`截图-yyyyMMdd-HHmmss.png`) so screenshots and recordings sort together in
 /// the same folder.
 enum RecordingNaming {
-    static let prefix = "录屏"
+    static func name(date: Date, format: RecordingFormat) -> CaptureFileName {
+        CaptureFileName(stem: "录屏-\(fileNameTimestamp(date))", fileExtension: format.fileExtension)
+    }
 
     /// `录屏-20261022-190500.mp4`
     static func fileName(date: Date = Date(), format: RecordingFormat) -> String {
-        "\(prefix)-\(timestamp(date)).\(format.fileExtension)"
+        name(date: date, format: format).fileName
     }
 
     /// A URL in `directory` that does not exist yet. Two recordings started in
@@ -342,20 +342,6 @@ enum RecordingNaming {
         format: RecordingFormat,
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> URL {
-        let base = "\(prefix)-\(timestamp(date))"
-        var candidate = directory.appendingPathComponent("\(base).\(format.fileExtension)")
-        var suffix = 2
-        while fileExists(candidate) {
-            candidate = directory.appendingPathComponent("\(base)-\(suffix).\(format.fileExtension)")
-            suffix += 1
-        }
-        return candidate
-    }
-
-    static func timestamp(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return formatter.string(from: date)
+        name(date: date, format: format).availableURL(in: directory, fileExists: fileExists)
     }
 }
