@@ -492,6 +492,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbar.onShadowLevelChanged = { [weak self] level in
             self?.applyShadowLevel(level)
         }
+        toolbar.onShadowStyleChanged = { [weak self] style in
+            self?.settings?.captureShadowStyle = style
+        }
         toolbar.onCrosshairToggled = { [weak self] on in
             self?.applyCrosshairVisibility(on)
         }
@@ -516,6 +519,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         toolbar.setCrosshairOn(showCrosshair)
         toolbar.setShadowLevel(Self.shadowLevel(for: settings))
+        toolbar.shadowStyle = settings?.captureShadowStyle ?? .light
         if !rendersOffscreen {
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(applicationActivityChanged(_:)),

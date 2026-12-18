@@ -101,6 +101,7 @@ extension AppSettings {
         static let captureCornerRadius = "captureCornerRadius"
         static let captureShadowEnabled = "captureShadowEnabled"
         static let captureShadowSize = "captureShadowSize"
+        static let captureShadowStyle = "captureShadowStyle"
         static let showCrosshair = "showCrosshair"
         static let showLoupe = "showLoupe"
         static let timeOfDelayScreenshots = "timeOfDelayScreenshots"
@@ -207,6 +208,7 @@ extension AppSettings {
             Key.captureCornerRadius: AppSettings.defaultExportCornerRadius,
             Key.captureShadowEnabled: true,
             Key.captureShadowSize: AppSettings.defaultExportShadowSize,
+            Key.captureShadowStyle: ScreenshotShadowStyle.light.rawValue,
             Key.showCrosshair: true,
             Key.showLoupe: true,
             Key.timeOfDelayScreenshots: 3,

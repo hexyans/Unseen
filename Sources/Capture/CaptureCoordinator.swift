@@ -403,9 +403,10 @@ final class CaptureCoordinator {
         var saved: URL?
         if settings.instantCaptureAlsoSave {
             do {
-                // Only JPEG needs a separate white background for shadows.
+                // A dark shadow already has an opaque backdrop, even on the clipboard.
                 let format = screenshotFormat
-                let export = format == .png ? clipboard : ScreenshotExport(decorated(shot, opaqueBackground: .white))
+                let needsWhite = format == .jpg && !settings.screenshotDecoration.usesDarkBackground
+                let export = needsWhite ? ScreenshotExport(decorated(shot, opaqueBackground: .white)) : clipboard
                 saved = try export.saveNew(in: settings.captureDirectory, format: format)
             } catch {
                 // Saving is a side effect; never lose the clipboard copy over it.

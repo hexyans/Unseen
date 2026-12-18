@@ -45,6 +45,36 @@ struct CaptureExportTests {
         #expect(try Data(contentsOf: nested) == bytes)
     }
 
+    @MainActor @Test func darkShadowAddsACharcoalBackdropAndKeepsTheSourcePixels() throws {
+        let shot = try testShot()
+        let style = ScreenshotDecoration(cornerRadius: 12, shadowSize: 12, shadowStyle: .dark)
+        let pad = Int(ScreenshotDecorator.padding(for: style, scale: shot.scale))
+        for background: NSColor? in [nil, .white] {
+            let result = ScreenshotDecorator.render(shot.image, scale: shot.scale, decoration: style, background: background)
+            #expect(result.width == shot.image.width + 2 * pad)
+            #expect(result.height == shot.image.height + 2 * pad)
+            let bitmap = NSBitmapImageRep(cgImage: result)
+            func sample(_ x: Int) throws -> NSColor {
+                try #require(bitmap.colorAt(x: x, y: result.height / 2)?.usingColorSpace(.sRGB))
+            }
+            let outer = try sample(1)
+            let edge = try sample(pad - 1)
+            #expect(outer.alphaComponent == 1)
+            #expect(outer.brightnessComponent < 0.3)
+            #expect(edge.brightnessComponent + 0.02 < outer.brightnessComponent)
+            let content = try sample(pad + 24)
+            #expect(content.redComponent > 0.7 && content.greenComponent < 0.3)
+        }
+    }
+
+    @MainActor @Test func darkStyleWithoutAShadowPreservesTransparentCorners() throws {
+        let shot = try testShot()
+        let style = ScreenshotDecoration(cornerRadius: 12, shadowStyle: .dark)
+        let result = ScreenshotDecorator.render(shot.image, scale: shot.scale, decoration: style)
+        #expect(result.width == shot.image.width && result.height == shot.image.height)
+        #expect(NSBitmapImageRep(cgImage: result).colorAt(x: 0, y: 0)?.alphaComponent == 0)
+    }
+
     @MainActor @Test func rapidCapturesPreserveOldFilesAndCleanUpTemporaryFiles() throws {
         let folder = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }

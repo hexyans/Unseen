@@ -209,6 +209,20 @@ extension SettingsView {
 
             if settings.captureShadowEnabled {
                 GroupDivider()
+                GroupRow(
+                    symbol: "circle.lefthalf.filled",
+                    color: .purple,
+                    title: "阴影外观",
+                    subtitle: "浅色保留 PNG 透明背景，深色使用不透明深灰底"
+                ) {
+                    NeutralSegmentedControl(
+                        items: ScreenshotShadowStyle.allCases,
+                        selection: binding(\.captureShadowStyle),
+                        title: { $0.title }
+                    )
+                }
+
+                GroupDivider()
                 exportSlider(
                     title: "阴影强度",
                     value: binding(\.captureShadowSize),

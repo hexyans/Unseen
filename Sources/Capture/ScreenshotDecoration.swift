@@ -1,6 +1,17 @@
 import AppKit
 import CoreGraphics
 
+enum ScreenshotShadowStyle: String, CaseIterable {
+    case light, dark
+
+    var title: String {
+        switch self {
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+}
+
 /// The corner radius + drop shadow applied to the **exported** screenshot.
 ///
 /// This is iShot's `needFilletOfnotSingleWindow` / `sizeOfImageFillet` and
@@ -9,7 +20,7 @@ import CoreGraphics
 ///
 /// * the fillet is a per-image corner radius in points;
 /// * the shadow's `size` is a single number that both pads the canvas and
-///   drives the blur (`blur = size × 1.1`, offset 0, black at 30 %).
+///   drives the blur (`blur = size × 1.1`, offset 0, black at 30 % by default).
 ///
 /// It is deliberately separate from 套壳 / 美化 (`BeautifyRenderer`): that one
 /// adds a *display stand* (whitespace + background), this one changes the
@@ -20,10 +31,12 @@ struct ScreenshotDecoration: Equatable {
     var cornerRadius: CGFloat = 0
     /// Shadow size in **points**. 0 disables the shadow.
     var shadowSize: CGFloat = 0
+    var shadowStyle: ScreenshotShadowStyle = .light
 
     static let none = ScreenshotDecoration()
 
     var isActive: Bool { cornerRadius > 0 || shadowSize > 0 }
+    var usesDarkBackground: Bool { shadowSize > 0 && shadowStyle == .dark }
 }
 
 /// Pure Core Graphics renderer, so the self test can assert exact sizes and
@@ -70,9 +83,8 @@ enum ScreenshotDecorator {
 
     /// Round the corners, then lay the shadow underneath.
     ///
-    /// - Parameter background: fills the padded canvas before the shadow so a
-    ///   JPEG export has a real colour behind it (JPEG has no alpha, and the
-    ///   encoder would otherwise composite the corners onto black).
+    /// - Parameter background: fallback for formats without alpha. The dark
+    ///   style supplies its own opaque background for every destination.
     /// - Returns: the original image when nothing is enabled or Core Graphics
     ///   cannot allocate the bitmap.
     static func render(
@@ -112,8 +124,10 @@ enum ScreenshotDecorator {
         context.interpolationQuality = .high
 
         let canvas = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
-        if let background {
-            context.setFillColor(background.withAlphaComponent(1).cgColor)
+        let dark = decoration.usesDarkBackground
+        let backdrop = dark ? NSColor(srgbRed: 0.18, green: 0.18, blue: 0.19, alpha: 1) : background
+        if let backdrop {
+            context.setFillColor(backdrop.withAlphaComponent(1).cgColor)
             context.fill(canvas)
         }
 
@@ -125,7 +139,8 @@ enum ScreenshotDecorator {
         )
         draw(image, in: imageRect, context: context,
              cornerRadius: decoration.cornerRadius * safeScale, shadowOffset: .zero,
-             shadowBlur: decoration.shadowSize * safeScale * shadowBlurFactor, shadowOpacity: shadowOpacity)
+             shadowBlur: decoration.shadowSize * safeScale * shadowBlurFactor,
+             shadowOpacity: dark ? 0.70 : shadowOpacity)
         return context.makeImage() ?? image
     }
 
