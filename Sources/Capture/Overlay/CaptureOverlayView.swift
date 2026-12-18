@@ -1550,7 +1550,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // paint, not confirm a capture the user did not ask for.
         if event.clickCount >= 2, currentTool == .move {
             let rect = selectionBorder.selectionRect
-            if rect.contains(point) {
+            // A quick second press on the border can start another adjustment.
+            if rect.contains(point), selectionBorder.handle(at: point) == nil {
                 if isScrollActive {
                     onScrollConfirm?()
                 } else {
@@ -1700,8 +1701,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         guard !isEditingLongImage else { return }
 
-        // Read these before `endInteraction`, which resets the creating flag.
+        // A handle press releases the guides even if the edge never moves.
         let wasCreating = selectionBorder.isCreatingSelection
+        let wasResizing = selectionBorder.activeHandle != nil
         // Whether a committed box existed when the mouse went down. A click
         // outside it is a *cancel*, not a window pick: the pointer happens to
         // be over some window, but the user's last act was dismissing their
@@ -1725,7 +1727,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // it: pinning means pinned, and a click on the toolbar never needs the
         // cross to follow the pointer.
         if selectionBorder.hasSelection,
-           wasCreating || selectionBorder.selectionRect != pressSelectionRect {
+           wasCreating || wasResizing || selectionBorder.selectionRect != pressSelectionRect {
             freezeCrosshair(
                 for: selectionBorder.selectionRect,
                 releasedAt: interactionPoint

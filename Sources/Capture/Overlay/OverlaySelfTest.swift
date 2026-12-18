@@ -155,6 +155,7 @@ enum OverlaySelfTest {
             return result()
         }
         if focused == "window-crop-offscreen" {
+            runSelectionEdgeTests()
             runWindowPickerTests()
             runWindowCropOffscreenTests()
             check("window-crop: the harness is prohibited from activating and has no visible windows",
@@ -1358,6 +1359,67 @@ enum OverlaySelfTest {
               exact.width == 0.5 && exact.height == 7
                 && abs(exact.midX - initial.midX) <= 0.25 && abs(exact.midY - initial.midY) <= 0.25,
               format(exact))
+    }
+
+    private static func runSelectionEdgeTests() {
+        let canvas = CGRect(x: 0, y: 0, width: 1200, height: 900)
+        let crop = CGRect(x: 320, y: 300, width: 360, height: 200)
+        // A diagonal drag must move only the grabbed edge, including between grips.
+        let cases: [(String, [CGPoint], CGRect)] = [
+            ("left", [CGPoint(x: 320, y: 350), CGPoint(x: 319, y: 350), CGPoint(x: 321, y: 400)],
+             CGRect(x: 344, y: 300, width: 336, height: 200)),
+            ("right", [CGPoint(x: 680, y: 350), CGPoint(x: 681, y: 350), CGPoint(x: 679, y: 400)],
+             CGRect(x: 320, y: 300, width: 384, height: 200)),
+            ("bottom", [CGPoint(x: 410, y: 300), CGPoint(x: 410, y: 299)],
+             CGRect(x: 320, y: 310, width: 360, height: 190)),
+            ("top", [CGPoint(x: 410, y: 500), CGPoint(x: 410, y: 501)],
+             CGRect(x: 320, y: 300, width: 360, height: 210))
+        ]
+        for (side, points, expected) in cases {
+            for point in points {
+                let view = CaptureOverlayView(frame: canvas, mode: .region, showCrosshair: true,
+                                              rendersOffscreen: true, windowPickEnabled: false)
+                drag(view, from: crop.origin, to: CGPoint(x: crop.maxX, y: crop.maxY))
+                click(view, at: point)
+                check("region: click on \(side) at \(point) keeps the crop",
+                      view.committedRectForTesting == crop, format(view.selectionRectForTesting))
+                drag(view, from: point, to: CGPoint(x: point.x + 24, y: point.y + 10))
+                check("region: drag on \(side) at \(point) moves only that edge",
+                      view.committedRectForTesting == expected, format(view.selectionRectForTesting))
+            }
+        }
+
+        let view = CaptureOverlayView(frame: canvas, mode: .region, showCrosshair: true, rendersOffscreen: true)
+        view.setWindowPickCandidatesForTesting([])
+        guard let snapshot = makeConfettiImage(width: Int(canvas.width), height: Int(canvas.height)) else {
+            check("region: build the magnifier fixture", false)
+            return
+        }
+        view.setLoupeImageForTesting(snapshot, scale: CGSize(width: 1, height: 1))
+        view.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: 600, y: 400)))
+        check("region: the magnifier is available before selection", view.isLoupeVisibleForTesting)
+        drag(view, from: crop.origin, to: CGPoint(x: crop.maxX, y: crop.maxY))
+        click(view, at: CGPoint(x: crop.minX - 1, y: 350))
+        check("loupe: a click just outside the left edge keeps the guides frozen and the magnifier hidden",
+              view.isCrosshairFrozenForTesting && !view.isLoupeVisibleForTesting)
+        var actions: [CaptureToolbarAction] = []
+        view.onConfirm = { _, _, action in actions.append(action) }
+        let edge = CGPoint(x: crop.minX, y: 350)
+        let end = CGPoint(x: edge.x - 24, y: edge.y)
+        click(view, at: edge)
+        view.mouseDown(with: event(.leftMouseDown, at: edge, clickCount: 2))
+        view.mouseDragged(with: event(.leftMouseDragged, at: end))
+        view.mouseUp(with: event(.leftMouseUp, at: end))
+        check("region: a quick second press on the left edge can resize without copying",
+              actions.isEmpty && view.committedRectForTesting == CGRect(x: 296, y: 300, width: 384, height: 200))
+        actions.removeAll()
+        let center = CGPoint(x: crop.midX, y: crop.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: center, clickCount: 2))
+        check("region: double-clicking the interior still copies", actions == [.copyClosing])
+
+        drag(view, from: CGPoint(x: 280, y: 350), to: CGPoint(x: 240, y: 410))
+        check("region: dragging clear of the border still starts a new selection",
+              view.committedRectForTesting == CGRect(x: 240, y: 350, width: 40, height: 60))
     }
 
     private static func runWindowCropOffscreenTests() {
@@ -22172,7 +22234,7 @@ enum OverlaySelfTest {
         overlay.mouseUp(with: event(.leftMouseUp, at: point))
     }
 
-    private static func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent {
+    private static func event(_ type: NSEvent.EventType, at point: CGPoint, clickCount: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(
             with: type,
             location: point,
@@ -22181,7 +22243,7 @@ enum OverlaySelfTest {
             windowNumber: 0,
             context: nil,
             eventNumber: 0,
-            clickCount: 1,
+            clickCount: clickCount,
             pressure: 1
         )!
     }
