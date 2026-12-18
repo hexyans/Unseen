@@ -70,6 +70,10 @@ enum SettingsScrollingSelfTest {
                   abs(fromTop) <= 2 && abs(viewport.midY - initial.midY) > 2 && atBottom)
             return scroll
         }
+        func usesOverlay(_ scroll: NSScrollView) -> Bool {
+            scroll.hasVerticalScroller && scroll.scrollerStyle == .overlay
+                && abs(scroll.contentSize.width - scroll.bounds.width) < 1
+        }
         if let scroll = await reachBottom("general menu"), let doc = scroll.documentView {
             let lastField = descendants(NSTextField.self, in: doc).first { $0.stringValue == "末项测试" }
             check("settings scroll: the final menu rename control is visible",
@@ -99,6 +103,7 @@ enum SettingsScrollingSelfTest {
             model.reload()
             host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: PageGroupID.usageHeatmap))
             await settle()
+            check("settings scroll: usage has a floating vertical scroller", scrollView().map(usesOverlay) == true)
             let firstY = scrollView()?.documentVisibleRect.midY
             host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: PageGroupID.usageWeek))
             await settle()
@@ -112,6 +117,34 @@ enum SettingsScrollingSelfTest {
             host.rootView = AnyView(MainView(model: model, navigation: navigation).middleColumn)
             _ = await reachBottom("clipboard history")
         } catch { check("settings scroll: populate the private history", false) }
+
+        let navigation = NavigationState()
+        navigation.item = .capture
+        navigation.captureTool = .region
+        window.setContentSize(CGSize(width: minimum.width, height: detailHeight + padding))
+        host.rootView = AnyView(MainView(model: model, navigation: navigation))
+        await settle()
+        func column(at x: CGFloat) -> NSScrollView? {
+            descendants(NSScrollView.self, in: host).first {
+                let frame = $0.convert($0.bounds, to: host)
+                return frame.minX <= x && x < frame.maxX
+            }
+        }
+        if let sidebar = column(at: MainColumnMetrics.outerPadding + MainColumnMetrics.navigation / 2),
+           let detail = column(at: minimum.width - MainColumnMetrics.outerPadding - detailWidth / 2) {
+            check("settings scroll: sidebar overlays its scroller without reserving width", usesOverlay(sidebar))
+            check("settings scroll: region settings overlay their scroller without reserving width", usesOverlay(detail))
+
+            // Simulate AppKit switching to legacy scrollers when a mouse connects.
+            sidebar.scrollerStyle = .legacy
+            detail.scrollerStyle = .legacy
+            NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+            await settle()
+            check("settings scroll: both columns keep their overlays after a device change",
+                  usesOverlay(sidebar) && usesOverlay(detail))
+        } else {
+            check("settings scroll: sidebar and region settings have native scroll views", false)
+        }
         check("settings scroll: all scrolling took place in a hidden window", !window.isVisible)
     }
 

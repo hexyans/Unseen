@@ -14,7 +14,7 @@ struct UsagePage: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            SettingsScrollView {
                 VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
                     header.id(PageGroupID.usageHeatmap)
                     heatmapCard
