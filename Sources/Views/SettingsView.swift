@@ -234,7 +234,7 @@ struct SettingsView: View {
         maxWidth: CGFloat? = 720,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        ScrollView {
+        SettingsScrollView {
             VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
                 pageHeader(subtitle)
                 content()
