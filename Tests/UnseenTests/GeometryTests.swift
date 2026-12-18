@@ -15,8 +15,49 @@ struct GeometryTests {
             for zone in WindowPlacementZone.allCases {
                 #expect(area.contains(zone.frame(in: area)))
             }
-            #expect(WindowPlacementLayout.zone(at: CGPoint(x: area.midX, y: area.midY), in: area) == .maximize)
+            #expect(WindowPlacementLayout.zone(at: CGPoint(x: area.midX, y: area.midY), in: area) == .center)
         }
+    }
+
+    @Test func placementCenterKeepsSizeWithinTheWorkArea() {
+        let area = CGRect(x: -1300, y: 71, width: 1201, height: 811)
+        let size = CGSize(width: 420, height: 280)
+        let frame = WindowPlacementZone.center.frame(in: area, windowSize: size)
+        #expect(frame.size == size)
+        #expect(abs(frame.midX - area.midX) <= 0.5)
+        #expect(abs(frame.midY - area.midY) <= 0.5)
+        let large = CGSize(width: 1600, height: 280)
+        let fitted = WindowPlacementZone.center.frame(in: area, windowSize: large)
+        #expect(fitted == CGRect(x: area.minX, y: frame.minY, width: area.width, height: large.height))
+        let tall = CGSize(width: 420, height: 1000)
+        let shortened = WindowPlacementZone.center.frame(in: area, windowSize: tall)
+        #expect(shortened == CGRect(x: frame.minX, y: area.minY, width: tall.width, height: area.height))
+    }
+
+    @Test func placementDwellRequiresOneContinuousVisit() throws {
+        let start = ContinuousClock.now
+        func sample(_ milliseconds: Int, x: CGFloat = 0, screenX: CGFloat = 0,
+                    after previous: WindowPlacementChoice? = nil) throws -> WindowPlacementChoice {
+            let screen = CGRect(x: screenX, y: 0, width: 1200, height: 900)
+            let point = CGPoint(x: screen.midX + x, y: screen.midY)
+            let pointer = WindowPlacementPointer(location: point, screenFrame: screen, visibleFrame: screen)
+            return try #require(WindowPlacementChoice(pointer, windowSize: CGSize(width: 420, height: 280),
+                                                       previous: previous, now: start + .milliseconds(milliseconds)))
+        }
+        let initial = try sample(0)
+        let moved = try sample(599, x: 53, after: initial)
+        #expect(initial.zone == .center && moved.zone == .center)
+        let held = try sample(600, after: moved)
+        #expect(held.zone == .maximize && held.frame == held.visibleFrame)
+        // Confirmation may be the first sample since entry if the wake-up is late.
+        #expect(try sample(650, after: initial).zone == .maximize)
+        #expect(try sample(700, x: 53, after: held).zone == .maximize)
+        let outside = try sample(700, x: 56, after: held)
+        #expect(outside.zone == .right)
+        #expect(try sample(701, after: outside).zone == .center)
+        let switched = try sample(600, screenX: -1200, after: moved)
+        #expect(switched.zone == .center && switched.frame.midX == -600)
+        #expect(try sample(1200, screenX: -1200, after: switched).zone == .maximize)
     }
 
     @Test func snappingHasHysteresisAndKeepsSmallSelections() {

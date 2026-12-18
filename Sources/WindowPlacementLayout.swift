@@ -2,7 +2,7 @@ import CoreGraphics
 
 enum WindowPlacementZone: CaseIterable {
     case topLeft, top, topRight
-    case left, maximize, right
+    case left, center, maximize, right
     case bottomLeft, bottom, bottomRight
 
     var supportsCycle: Bool {
@@ -30,6 +30,7 @@ enum WindowPlacementZone: CaseIterable {
         case .top: "上方居中"
         case .topRight: "右上角"
         case .left: "左半屏"
+        case .center: "居中"
         case .maximize: "最大化"
         case .right: "右半屏"
         case .bottomLeft: "左下角"
@@ -45,7 +46,7 @@ enum WindowPlacementZone: CaseIterable {
         case .top: CGVector(dx: 0, dy: 1)
         case .topRight: CGVector(dx: 1, dy: 1)
         case .left: CGVector(dx: -1, dy: 0)
-        case .maximize: .zero
+        case .center, .maximize: .zero
         case .right: CGVector(dx: 1, dy: 0)
         case .bottomLeft: CGVector(dx: -1, dy: -1)
         case .bottom: CGVector(dx: 0, dy: -1)
@@ -54,7 +55,19 @@ enum WindowPlacementZone: CaseIterable {
     }
 
     /// Round only the dividing line so adjoining halves tile even odd-sized screens.
-    func frame(in available: CGRect, cycle: Int = 0) -> CGRect {
+    func frame(in available: CGRect, cycle: Int = 0, windowSize: CGSize? = nil) -> CGRect {
+        if self == .center {
+            // The miniature uses a symbolic inset. Actual placement keeps the
+            // captured size unless a dimension exceeds the destination display.
+            guard let windowSize else {
+                return available.insetBy(dx: available.width / 5, dy: available.height / 5)
+            }
+            let width = min(available.width, windowSize.width)
+            let height = min(available.height, windowSize.height)
+            return CGRect(x: available.minX + ((available.width - width) / 2).rounded(.down),
+                          y: available.minY + ((available.height - height) / 2).rounded(.down),
+                          width: width, height: height)
+        }
         let direction = self.direction
         let ratio: (part: CGFloat, total: CGFloat)
         switch supportsCycle ? max(0, cycle) % 3 : 0 {
@@ -100,10 +113,10 @@ enum WindowPlacementLayout {
         let radialSlop = min(4, hub * 0.1)
         let threshold = switch previous {
         case nil: hub
-        case .maximize: hub + radialSlop
+        case .center, .maximize: hub + radialSlop
         default: hub - radialSlop
         }
-        if hypot(dx, dy) <= threshold { return .maximize }
+        if hypot(dx, dy) <= threshold { return .center }
 
         // Keep the circular controls under the cursor. Beyond the rim, scale each
         // axis toward a square so that even an ultrawide display has four usable corners.

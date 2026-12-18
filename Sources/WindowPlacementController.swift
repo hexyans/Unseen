@@ -14,16 +14,29 @@ struct WindowPlacementChoice: Equatable {
     let zone: WindowPlacementZone
     let screenFrame: CGRect
     let visibleFrame: CGRect
+    let maximizeAt: ContinuousClock.Instant?
+    private let windowSize: CGSize
     var cycle = 0
 
-    var frame: CGRect { zone.frame(in: visibleFrame, cycle: cycle) }
+    var frame: CGRect { zone.frame(in: visibleFrame, cycle: cycle, windowSize: windowSize) }
 
-    init?(_ pointer: WindowPlacementPointer?, previous: WindowPlacementChoice? = nil) {
-        guard let pointer, !pointer.visibleFrame.isEmpty,
-              let zone = WindowPlacementLayout.zone(at: pointer.location, in: pointer.screenFrame,
-                                                     previous: previous?.screenFrame == pointer.screenFrame ? previous?.zone : nil)
-        else { return nil }
-        self.zone = zone
+    init?(_ pointer: WindowPlacementPointer?, windowSize: CGSize, previous: WindowPlacementChoice? = nil,
+          now: ContinuousClock.Instant = .now) {
+        guard let pointer, !pointer.visibleFrame.isEmpty else { return nil }
+        let prior = previous?.screenFrame == pointer.screenFrame ? previous : nil
+        guard let hit = WindowPlacementLayout.zone(at: pointer.location, in: pointer.screenFrame,
+                                                   previous: prior?.zone) else { return nil }
+        // Use the same deadline on motion, timer wake-up and release. A delayed
+        // wake-up must not change which action a release selects.
+        if hit == .center {
+            let deadline = prior?.maximizeAt ?? now + .milliseconds(600)
+            maximizeAt = deadline
+            zone = now >= deadline ? .maximize : .center
+        } else {
+            maximizeAt = nil
+            zone = hit
+        }
+        self.windowSize = windowSize
         screenFrame = pointer.screenFrame
         visibleFrame = pointer.visibleFrame
     }
@@ -57,8 +70,7 @@ private final class DesktopPlacementSurface: WindowPlacementSurface {
     }
 
     func preview(_ choice: WindowPlacementChoice) {
-        overlay.show(zone: choice.zone, screenFrame: choice.screenFrame,
-                     visibleFrame: choice.visibleFrame, cycle: choice.cycle)
+        overlay.show(choice)
     }
 
     func stop() {
@@ -81,6 +93,7 @@ final class WindowPlacementController {
     private let selectionFeedback: @MainActor () -> Void
     private let report: @MainActor (Error) -> Void
     private var session: Session?
+    private var dwellTask: Task<Void, Never>?
     private var applying = false
 
     init(service: WindowResizeService = WindowResizeService(),
@@ -100,7 +113,7 @@ final class WindowPlacementController {
         do {
             guard let pid else { throw WindowResizeError.noWindow }
             let target = try service.resolve(pid: pid)
-            guard let choice = WindowPlacementChoice(surface.sample()) else { return }
+            guard let choice = WindowPlacementChoice(surface.sample(), windowSize: target.currentSize) else { return }
             let started = Session(target: target, mode: mode, choice: choice)
             session = started
             surface.start(mode: mode) { [weak self] event in
@@ -108,8 +121,7 @@ final class WindowPlacementController {
                 self.handle(event)
             }
             if let active = session, active.id == started.id {
-                surface.preview(active.choice)
-                selectionFeedback()
+                preview(active.choice, feedback: true)
             }
         } catch {
             // Control also starts ordinary app shortcuts. A passive hold over
@@ -128,8 +140,26 @@ final class WindowPlacementController {
 
     func cancel() {
         guard session != nil else { return }
+        dwellTask?.cancel()
+        dwellTask = nil
         session = nil
         surface.stop()
+    }
+
+    private func preview(_ choice: WindowPlacementChoice, feedback: Bool) {
+        dwellTask?.cancel()
+        dwellTask = nil
+        // A stationary pointer sends no move events. Re-sample once at the
+        // deadline in case the pointer has already left the hub.
+        if choice.zone == .center, let deadline = choice.maximizeAt {
+            dwellTask = Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.updateSelection()
+            }
+        }
+        surface.preview(choice)
+        if feedback { selectionFeedback() }
     }
 
     private func handle(_ event: WindowPlacementInputEvent) {
@@ -147,8 +177,10 @@ final class WindowPlacementController {
     /// after the Carbon release event. The preview and the commit use one mapping.
     @discardableResult
     private func updateSelection(cycling: Bool = false, feedback: Bool = true) -> Bool {
-        guard let previous = session?.choice else { return false }
-        guard var current = WindowPlacementChoice(surface.sample(), previous: previous) else {
+        guard let active = session else { return false }
+        let previous = active.choice
+        guard var current = WindowPlacementChoice(surface.sample(), windowSize: active.target.currentSize,
+                                                 previous: previous) else {
             cancel()
             return false
         }
@@ -157,8 +189,7 @@ final class WindowPlacementController {
         if cycling && current.zone.supportsCycle { current.cycle = (current.cycle + 1) % 3 }
         if current != previous {
             session?.choice = current
-            surface.preview(current)
-            if feedback && (!sameSector || current.cycle != previous.cycle) { selectionFeedback() }
+            preview(current, feedback: feedback && (!sameSector || current.cycle != previous.cycle))
         }
         return true
     }
