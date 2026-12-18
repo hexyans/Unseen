@@ -113,8 +113,9 @@ def swap(current, staged):
         raise OSError(error, os.strerror(error))
 
 
-def deploy(current, staged, backups, expected, check_tip):
-    previous = fingerprint(current)
+def deploy(current, staged, backups, previous, expected, check_tip):
+    candidate = staged.lstat()
+    require(fingerprint(current) == previous, "Installed application changed during build")
     require(fingerprint(staged) == expected, "Staged application changed")
     archive = backup(current, backups)
     print(f"Verified backup: {archive}", flush=True)
@@ -123,10 +124,16 @@ def deploy(current, staged, backups, expected, check_tip):
     swap(current, staged)
     try:
         require(fingerprint(staged) == previous, "Original app changed during swap")
-        require(fingerprint(current) == expected, "Installed build differs from staged build")
         check_tip()
+        require(os.path.samestat(candidate, current.lstat()) and fingerprint(current) == expected,
+                "Installed build differs from staged build")
     except BaseException:
+        # Never undo an installation made outside this user's lock.
+        require(os.path.samestat(candidate, current.lstat()),
+                f"Another application is now installed; not rolling back. Backup: {archive}")
         swap(current, staged)
+        require(os.path.samestat(candidate, staged.lstat()),
+                f"Concurrent replacement during rollback. Check {staged} and {archive}")
         require(fingerprint(current) == previous, f"Restore from {archive}")
         raise
 
@@ -148,14 +155,21 @@ def install(merged):
             remote = git("ls-remote", "--exit-code", "origin", "refs/heads/main").split()[0]
             require(remote == sha, "main advanced, retry with the latest main")
 
-        source, staged = Path(tmp) / "source", Path(tmp) / APP.name
+        source = Path(tmp) / "source"
         snapshot(sha, source)
         previous = fingerprint(APP)
         print(f"Building main {sha}", flush=True)
-        expected = build(source, staged, previous[0])
-        os.chown(staged, -1, APP.stat().st_gid)
-        require(fingerprint(APP) == previous, "Installed application changed during build")
-        deploy(APP, staged, BACKUPS, expected, check_tip)
+        # Keep any displaced bundle available for recovery if an exchange is interrupted.
+        stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=BACKUPS))
+        staged = stage / APP.name
+        try:
+            expected = build(source, staged, previous[0])
+            os.chown(staged, -1, APP.stat().st_gid)
+            deploy(APP, staged, BACKUPS, previous, expected, check_tip)
+        except BaseException:
+            print(f"Inspect staging directory: {stage}", file=sys.stderr)
+            raise
+        shutil.rmtree(stage)
         info = plistlib.loads(expected[1])
         print(f"Installed {sha} at {APP}, {info['CFBundleShortVersionString']} "
               f"({info['CFBundleVersion']}), executable SHA-256 {expected[2]}")

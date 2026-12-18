@@ -47,13 +47,13 @@ class InstallTests(unittest.TestCase):
 
     def assert_preserves_current(self, check_tip=lambda: None, *, swapped=False):
         with redirect_stdout(StringIO()), self.assertRaises(RuntimeError):
-            install.deploy(self.current, self.staged, self.backups, "new", check_tip)
+            install.deploy(self.current, self.staged, self.backups, "old", "new", check_tip)
         self.assertEqual(self.swap.called, swapped)
         self.assertEqual(fingerprint(self.current), "old")
 
     def test_success_keeps_original_backup(self):
         with redirect_stdout(StringIO()):
-            install.deploy(self.current, self.staged, self.backups, "new", lambda: None)
+            install.deploy(self.current, self.staged, self.backups, "old", "new", lambda: None)
         self.assertEqual(fingerprint(self.current), "new")
         self.assertEqual(fingerprint(self.backups / "saved.app"), "old")
 
@@ -74,6 +74,33 @@ class InstallTests(unittest.TestCase):
                 raise RuntimeError("main advanced")
 
         self.assert_preserves_current(check_tip, swapped=True)
+
+    def test_changed_installation_during_build_stops_before_backup(self):
+        (self.current / "version").write_text("other")
+        with self.assertRaises(RuntimeError):
+            install.deploy(self.current, self.staged, self.backups, "old", "new", lambda: None)
+        self.backup.assert_not_called()
+        self.swap.assert_not_called()
+
+    def check_concurrent_install(self, remote_error):
+        def check_tip():
+            if fingerprint(self.current) == "new":
+                self.current.rename(self.root / "replaced")
+                self.current.mkdir()
+                (self.current / "version").write_text("other")
+                if remote_error:
+                    raise RuntimeError("main advanced")
+
+        with redirect_stdout(StringIO()), self.assertRaises(RuntimeError):
+            install.deploy(self.current, self.staged, self.backups, "old", "new", check_tip)
+        self.assertEqual(fingerprint(self.current), "other")
+        self.assertEqual(self.swap.call_count, 1)
+
+    def test_rollback_does_not_replace_another_installation(self):
+        self.check_concurrent_install(remote_error=True)
+
+    def test_successful_remote_check_does_not_hide_another_installation(self):
+        self.check_concurrent_install(remote_error=False)
 
     def test_failed_installed_verification_rolls_back(self):
         def verify(app):
