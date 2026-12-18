@@ -79,6 +79,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     var onScrollPreviewSizeChanged: ((CGSize) -> Void)?
     /// Scrolling capture: forward the wheel to the page under the overlay.
     var onScrollWheel: ((NSEvent) -> Void)?
+    var onRecordingStop: (() -> Void)?
     var onCancel: (() -> Void)?
 
     // MARK: - Configuration
@@ -2706,9 +2707,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     // MARK: - Keyboard
 
     override func keyDown(with event: NSEvent) {
-        // Esc / Return must not tear the overlay down while a stream owns it:
-        // the HUD's 停止 is the only way out.
-        guard !isRecordingLive else { return }
+        // If Carbon couldn't claim Return, the focused overlay can still
+        // request a save. Only the recorder may tear down the live selection.
+        if isRecordingLive {
+            if GlobalHotKeyCenter.matchesRecordingStop(event) { onRecordingStop?() }
+            return
+        }
         // While editing, every key belongs to the chip. This is the safety net
         // for hosts where the field editor does not hold first responder: the
         // local monitor handles the same keys in production, and no key may

@@ -1168,6 +1168,8 @@ final class CaptureCoordinator {
                     self?.applyRecordingState(state)
                 }
                 recorder.onStreamInterrupted = { [weak self] in self?.stopRecording() }
+                // Wait for the first frame so setup and permission prompts keep Return.
+                GlobalHotKeyCenter.shared.registerRecordingStop { [weak self] in self?.stopRecording() }
                 self.lastErrorMessage = nil
                 self.recordingState = .recording
                 self.recordingElapsedText = "00:00"
@@ -1225,6 +1227,7 @@ final class CaptureCoordinator {
             DebugLog.log("recording: stop ignored, not recording")
             return
         }
+        GlobalHotKeyCenter.shared.unregisterRecordingStop()
         recordingTicker?.cancel()
         recordingTicker = nil
         recordingIsFinishing = true
@@ -1359,6 +1362,7 @@ final class CaptureCoordinator {
     /// it exist only while a session is live, so every exit path (stop,
     /// failure, cancel) goes through here.
     private func hideRecordingDecorations() {
+        GlobalHotKeyCenter.shared.unregisterRecordingStop()
         recordingDisplayID = nil
         recordingIndicator?.hide()
         recordingIndicator = nil

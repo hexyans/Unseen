@@ -111,7 +111,7 @@ final class CaptureOverlayController {
     var onRecordingStarted: ((CGRect, NSScreen) -> Void)?
     /// The HUD's pause/resume button. The coordinator owns the recorder.
     var onRecordingPauseToggle: (() -> Void)?
-    /// The HUD's stop button.
+    /// The HUD's stop button or Return in the live overlay.
     var onRecordingStop: (() -> Void)?
     /// Discard the current recording.
     var onRecordingCancel: (() -> Void)?
@@ -892,6 +892,7 @@ final class CaptureOverlayController {
         let indicator = RecordingIndicatorController()
         indicator.onPauseToggle = { [weak self] in self?.onRecordingPauseToggle?() }
         indicator.onStop = { [weak self] in self?.onRecordingStop?() }
+        entry.view.onRecordingStop = indicator.onStop
         indicator.onCancel = { [weak self] in self?.onRecordingCancel?() }
         indicator.show(state: .recording, elapsedText: "00:00", origin: hudOrigin)
         recordingIndicator = indicator

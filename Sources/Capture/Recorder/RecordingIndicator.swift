@@ -168,7 +168,7 @@ final class RecordingIndicatorView: NSView {
         stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "停止并保存")
         stopButton.target = self
         stopButton.action = #selector(stopTapped)
-        stopButton.toolTip = "停止并保存"
+        stopButton.toolTip = "停止并保存（回车）"
         stopButton.frame = NSRect(x: 166, y: 24, width: 32, height: 28)
         addSubview(stopButton)
 

@@ -32,7 +32,10 @@ struct SettingsTests {
             let ids = HotKeyBindingID.allCases.filter(\.isGlobal)
             #expect(ids.count == 23)
             #expect(Set(AppSettings.globalShortcuts.map(\.id)) == Set(ids))
-            let temporary: Set<HotKeyAction> = [.scrollEscape, .scrollReturn, .scrollSpace, .scrollOCR, .scrollEnter]
+            let temporary: Set<HotKeyAction> = [
+                .scrollEscape, .scrollReturn, .scrollSpace, .scrollOCR, .scrollEnter,
+                .recordingReturn, .recordingEnter
+            ]
             #expect(Set(AppSettings.globalShortcuts.map(\.action)) == Set(HotKeyAction.allCases).subtracting(temporary))
             var keys: Set<String> = []
             for (index, id) in ids.enumerated() {

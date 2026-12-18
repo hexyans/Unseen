@@ -18429,12 +18429,22 @@ enum OverlaySelfTest {
             sameRect(live.selectionRectForTesting, box),
             "selection=\(format(live.selectionRectForTesting))"
         )
+        var liveStops = 0
+        live.onRecordingStop = { liveStops += 1 }
         live.keyDown(with: keyEvent(keyCode: 53, modifiers: [], characters: "\u{1b}"))
+        live.keyDown(with: keyEvent(keyCode: 36, modifiers: [], characters: "\r", isRepeat: true))
+        for modifier: NSEvent.ModifierFlags in [.shift, .command, .option, .control] {
+            live.keyDown(with: keyEvent(keyCode: 36, modifiers: modifier, characters: "\r"))
+        }
         check(
-            "record-ui: Esc cannot dismiss the recording UI (停止 is the exit)",
-            liveCancels == 0 && live.isRecordingLiveForTesting,
-            "cancels=\(liveCancels) live=\(live.isRecordingLiveForTesting)"
+            "record-ui: Esc, held Return and modified Return leave the recording alone",
+            liveStops == 0 && liveCancels == 0 && liveConfirms == 0 && live.isRecordingLiveForTesting
         )
+        live.keyDown(with: keyEvent(keyCode: 36, modifiers: [], characters: "\r"))
+        check("record-ui: Return requests stop and save once", liveStops == 1)
+        live.keyDown(with: keyEvent(keyCode: 76, modifiers: .numericPad, characters: "\u{3}"))
+        check("record-ui: keypad Enter also stops without cancelling or re-confirming the selection",
+              liveStops == 2 && liveCancels == 0 && liveConfirms == 0 && live.isRecordingLiveForTesting)
 
         // 7b. 回归: e524f12 kept a 33 ms `NSEvent.mouseLocation` poller alive
         //     during 录制中 so the crosshair could keep following the pointer.
@@ -22326,12 +22336,12 @@ enum OverlaySelfTest {
         )!
     }
 
-    /// Synthetic ⌘Z / ⇧⌘Z. `charactersIgnoringModifiers` is always "z"; the
-    /// overlay reads that plus the modifier flags.
+    /// A detached key press, defaulting to the undo shortcut's character.
     private static func keyEvent(
         keyCode: UInt16,
         modifiers: NSEvent.ModifierFlags,
-        characters: String = "z"
+        characters: String = "z",
+        isRepeat: Bool = false
     ) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown,
@@ -22342,7 +22352,7 @@ enum OverlaySelfTest {
             context: nil,
             characters: characters,
             charactersIgnoringModifiers: characters,
-            isARepeat: false,
+            isARepeat: isRepeat,
             keyCode: keyCode
         )!
     }
