@@ -10136,24 +10136,26 @@ enum OverlaySelfTest {
         settings.captureShadowSize = 19
         settings.captureSound = false
         let overlay = makeOverlay(settings: settings)
-        let toolbar = overlay.subviews.compactMap { $0 as? CaptureToolbarView }.first
-        func menu() -> NSMenu? {
-            toolbar?.menu(for: event(.rightMouseDown, at: .zero))?.item(withTitle: "导出阴影")?.submenu
+        let second = makeOverlay(settings: settings)
+        func menu(_ view: CaptureOverlayView) -> NSMenu? {
+            let toolbar = view.subviews.compactMap { $0 as? CaptureToolbarView }.first
+            return toolbar?.menu(for: event(.rightMouseDown, at: .zero))?.item(withTitle: "导出阴影")?.submenu
         }
 
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         let coordinator = CaptureCoordinator(settings: settings, pasteboard: pasteboard)
         let shot = CapturedScreenshot(image: image, scale: 1)
-        check("shadow settings: the initial style is light", menu()?.item(withTitle: "浅色")?.state == .on)
+        check("shadow settings: the initial style is light", menu(overlay)?.item(withTitle: "浅色")?.state == .on)
         for (title, style) in [("深色", ScreenshotShadowStyle.dark), ("浅色", .light)] {
-            guard let choices = menu(), let item = choices.item(withTitle: title), item.isEnabled else {
+            guard let choices = menu(overlay), let item = choices.item(withTitle: title), item.isEnabled else {
                 check("shadow settings: can select \(title)", false)
                 return
             }
             choices.performActionForItem(at: choices.index(of: item))
-            check("shadow settings: \(title) is checked and preserves the custom size",
-                  menu()?.item(withTitle: title)?.state == .on && settings.captureShadowStyle == style
+            check("shadow settings: \(title) is checked on both displays and preserves the custom size",
+                  [overlay, second].allSatisfy { menu($0)?.item(withTitle: title)?.state == .on }
+                    && settings.captureShadowStyle == style
                     && settings.screenshotDecoration.shadowSize == 19)
 
             for format in ["png", "jpg"] {
@@ -10180,8 +10182,9 @@ enum OverlaySelfTest {
             }
         }
         overlay.selectShadowLevelForTesting(.none)
-        check("shadow settings: no shadow disables the style controls",
-              menu()?.item(withTitle: "深色")?.isEnabled == false && !settings.captureShadowEnabled)
+        check("shadow settings: no shadow disables style controls on both displays",
+              [overlay, second].allSatisfy { menu($0)?.item(withTitle: "深色")?.isEnabled == false }
+                && !settings.captureShadowEnabled)
     }
 
     private static func runSettingsArchitectureTests(into directory: URL) {

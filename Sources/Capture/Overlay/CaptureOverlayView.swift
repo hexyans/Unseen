@@ -489,6 +489,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbar.onStepSize = { [weak self] delta in
             self?.stepSelectionSize(by: delta)
         }
+        // Other displays can change these preferences during the same capture.
+        toolbar.shadowSelection = { [weak settings] in
+            (Self.shadowLevel(for: settings), settings?.captureShadowStyle ?? .light)
+        }
         toolbar.onShadowLevelChanged = { [weak self] level in
             self?.applyShadowLevel(level)
         }
@@ -518,8 +522,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             self.settings?.captureCornerRadius = radius
         }
         toolbar.setCrosshairOn(showCrosshair)
-        toolbar.setShadowLevel(Self.shadowLevel(for: settings))
-        toolbar.shadowStyle = settings?.captureShadowStyle ?? .light
         if !rendersOffscreen {
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(applicationActivityChanged(_:)),
@@ -2133,7 +2135,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         if level.isEnabled {
             settings?.captureShadowSize = level.size
         }
-        toolbar.setShadowLevel(level)
         DebugLog.log(
             "toolbar shadow: \(level.title) enabled=\(level.isEnabled) size=\(level.size)"
         )
