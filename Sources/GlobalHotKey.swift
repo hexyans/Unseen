@@ -118,6 +118,9 @@ enum HotKeyAction: UInt32, CaseIterable {
     case openPins = 26
     case windowResize = 27
     case windowPlacement = 28
+    /// Temporary, like the scroll commands. Only active while recording or paused.
+    case recordingReturn = 29
+    case recordingEnter = 30
 }
 
 /// Every row that owns a configurable shortcut, in the order the
@@ -565,23 +568,38 @@ final class GlobalHotKeyCenter {
         heldHandlers.removeValue(forKey: action)?.cancel()
     }
 
-    /// Own bare Escape for the lifetime of a scrolling session.
-    ///
-    /// A running scroll capture is mouse-transparent **and** hands activation
-    /// to the page it is sampling, so the overlay never receives `keyDown`:
-    /// the page's app owns the keyboard. Carbon hot keys are the app's
-    /// existing, permission-free transport, and a zero-modifier binding is
-    /// deliberately unavailable to users (`HotKeyConfiguration.isBound`), so
-    /// this can only ever be the internal escape hatch for that session.
-    ///
-    /// Register the same unmodified keys as the in-app editor while the page
-    /// owns keyboard focus. End the lease as soon as a panel takes focus.
+    /// The page owns keyboard focus until the scroll editor takes it back.
     func registerScrollCommands(_ handler: @escaping (UInt16) -> Void) -> Set<HotKeyAction> {
-        installEventHandlerIfNeeded()
-        let bindings: [(HotKeyAction, Int)] = [
+        registerCaptureCommands([
             (.scrollEscape, kVK_Escape), (.scrollReturn, kVK_Return),
             (.scrollEnter, kVK_ANSI_KeypadEnter), (.scrollSpace, kVK_Space), (.scrollOCR, kVK_ANSI_O)
-        ]
+        ], handler: handler)
+    }
+
+    private static let recordingStopKeys: [(action: HotKeyAction, key: Int)] = [
+        (.recordingReturn, kVK_Return), (.recordingEnter, kVK_ANSI_KeypadEnter)
+    ]
+
+    static func matchesRecordingStop(_ event: NSEvent) -> Bool {
+        !event.isARepeat && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            && recordingStopKeys.contains { $0.key == Int(event.keyCode) }
+    }
+
+    func registerRecordingStop(_ stop: @escaping () -> Void) {
+        _ = registerCaptureCommands(Self.recordingStopKeys) { _ in stop() }
+    }
+
+    func unregisterRecordingStop() {
+        for binding in Self.recordingStopKeys { unregister(binding.action) }
+    }
+
+    /// Click-through overlays can lose keyboard focus to another app. Use
+    /// Carbon for these session-only keys, bypassing the user binding's
+    /// zero-modifier "unbound" convention.
+    private func registerCaptureCommands(
+        _ bindings: [(HotKeyAction, Int)], handler: @escaping (UInt16) -> Void
+    ) -> Set<HotKeyAction> {
+        installEventHandlerIfNeeded()
         var registered = Set<HotKeyAction>()
         for (action, key) in bindings {
             unregister(action)
@@ -589,7 +607,7 @@ final class GlobalHotKeyCenter {
             var reference: EventHotKeyRef?
             let status = RegisterEventHotKey(UInt32(key), 0, id, GetApplicationEventTarget(), 0, &reference)
             guard status == noErr, let reference else {
-                DebugLog.log("scroll: unable to register key \(key): \(status)")
+                DebugLog.log("capture: unable to register \(action) key \(key): \(status)")
                 continue
             }
             references[action] = reference

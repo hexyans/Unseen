@@ -225,7 +225,7 @@ extension SettingsView {
     private var recordingOutputGroup: some View {
         group(
             "输出与权限",
-            footer: "录像与截图放在同一目录；开始 / 停止用上面的快捷键。"
+            footer: "录像与截图保存在同一目录。录制或暂停时，在任何应用中单按回车都会停止并保存录屏。"
         ) {
             GroupRow(
                 symbol: "folder.fill",
