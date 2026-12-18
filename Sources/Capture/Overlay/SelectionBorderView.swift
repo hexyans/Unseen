@@ -94,7 +94,7 @@ final class SelectionBorderView: NSView {
     var pixelScale: CGFloat = 1
     var pixelSide: CGFloat { Self.minimumSide(forScale: window?.backingScaleFactor ?? pixelScale) }
 
-    static let handleRadius: CGFloat = 5
+    private static let edgeHitTolerance: CGFloat = 5
     static let handleHitRadius: CGFloat = 9
 
     var cornerRadius: CGFloat = 0 { didSet { needsDisplay = true } }
@@ -115,7 +115,7 @@ final class SelectionBorderView: NSView {
         case idle
         case creating(anchor: CGPoint)
         case moving(start: CGPoint, original: CGRect)
-        case resizing(handle: BorderHandle, original: CGRect)
+        case resizing(handle: BorderHandle, start: CGPoint, original: CGRect)
     }
 
     private var dragMode: DragMode = .idle
@@ -217,7 +217,7 @@ final class SelectionBorderView: NSView {
     /// Which handle, if any, is under `point`. Nearest wins so overlapping
     /// handles on a tiny selection behave predictably.
     func handle(at point: CGPoint) -> BorderHandle? {
-        guard hasSelection else { return nil }
+        guard style == .selection, hasSelection else { return nil }
         // Reserve the central portion for moving a narrow selection even when
         // the eight normal hit targets overlap.
         let radius = Self.handleHitRadius
@@ -231,12 +231,25 @@ final class SelectionBorderView: NSView {
             let dx = point.x - centre.x
             let dy = point.y - centre.y
             let distance = dx * dx + dy * dy
-            guard distance <= Self.handleHitRadius * Self.handleHitRadius else { continue }
+            guard distance <= radius * radius else { continue }
             if best == nil || distance < best!.distance {
                 best = (handle, distance)
             }
         }
-        return best?.handle
+        if let best { return best.handle }
+
+        // Between grips, accept the same narrow band on both sides of each
+        // edge. CGRect.contains treats the minimum and maximum edges differently.
+        let rect = selectionRect
+        if (rect.minY...rect.maxY).contains(point.y),
+           min(abs(point.x - rect.minX), abs(point.x - rect.maxX)) <= Self.edgeHitTolerance {
+            return point.x < rect.midX ? .left : .right
+        }
+        if (rect.minX...rect.maxX).contains(point.x),
+           min(abs(point.y - rect.minY), abs(point.y - rect.maxY)) <= Self.edgeHitTolerance {
+            return point.y < rect.midY ? .bottom : .top
+        }
+        return nil
     }
 
     // MARK: - Interaction
@@ -261,7 +274,7 @@ final class SelectionBorderView: NSView {
         if hasSelection {
             if let handle = handle(at: point) {
                 activeHandle = handle
-                dragMode = .resizing(handle: handle, original: selectionRect)
+                dragMode = .resizing(handle: handle, start: point, original: selectionRect)
                 needsDisplay = true
                 return
             }
@@ -286,8 +299,8 @@ final class SelectionBorderView: NSView {
             setSelection(creationRect(from: anchor, to: clamped))
         case .moving(let start, let original):
             setSelection(movedRect(original, from: start, to: clamped))
-        case .resizing(let handle, let original):
-            setSelection(resizedRect(original, handle: handle, to: clamped))
+        case .resizing(let handle, let start, let original):
+            setSelection(resizedRect(original, handle: handle, from: start, to: point))
         case .idle:
             break
         }
@@ -309,7 +322,7 @@ final class SelectionBorderView: NSView {
         case .creating(let anchor):
             return CGPoint(x: pointer.x < anchor.x ? rect.minX : rect.maxX,
                            y: pointer.y < anchor.y ? rect.minY : rect.maxY)
-        case .resizing(let handle, _):
+        case .resizing(let handle, _, _):
             var point = pointer
             if handle.movesLeftEdge { point.x = rect.minX }
             if handle.movesRightEdge { point.x = rect.maxX }
@@ -342,7 +355,10 @@ final class SelectionBorderView: NSView {
         return rect
     }
 
-    private func resizedRect(_ original: CGRect, handle: BorderHandle, to point: CGPoint) -> CGRect {
+    private func resizedRect(_ original: CGRect, handle: BorderHandle, from start: CGPoint, to point: CGPoint) -> CGRect {
+        // Keep the initial grab offset so a click near the edge never moves it.
+        let dx = point.x - start.x
+        let dy = point.y - start.y
         var minX = original.minX
         var maxX = original.maxX
         var minY = original.minY
@@ -352,16 +368,16 @@ final class SelectionBorderView: NSView {
         // against the opposite edge, so overshooting stops at one pixel instead
         // of swapping the two edges (the old "selection flips inside out" bug).
         if handle.movesLeftEdge {
-            minX = max(interactionBounds.minX, min(point.x, maxX - pixelSide))
+            minX = max(interactionBounds.minX, min(minX + dx, maxX - pixelSide))
         }
         if handle.movesRightEdge {
-            maxX = min(interactionBounds.maxX, max(point.x, minX + pixelSide))
+            maxX = min(interactionBounds.maxX, max(maxX + dx, minX + pixelSide))
         }
         if handle.movesBottomEdge {
-            minY = max(interactionBounds.minY, min(point.y, maxY - pixelSide))
+            minY = max(interactionBounds.minY, min(minY + dy, maxY - pixelSide))
         }
         if handle.movesTopEdge {
-            maxY = min(interactionBounds.maxY, max(point.y, minY + pixelSide))
+            maxY = min(interactionBounds.maxY, max(maxY + dy, minY + pixelSide))
         }
 
         return CGRect(
