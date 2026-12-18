@@ -7,8 +7,9 @@ final class WindowPlacementOverlay {
     private var dismissal: Task<Void, Never>?
     private let drawing = WindowPlacementView(frame: .zero)
 
-    func show(zone: WindowPlacementZone, screenFrame: CGRect, visibleFrame: CGRect, cycle: Int = 0) {
-        guard !screenFrame.isEmpty, !visibleFrame.isEmpty else { hide(); return }
+    func show(_ choice: WindowPlacementChoice) {
+        let screenFrame = choice.screenFrame
+        guard !screenFrame.isEmpty, !choice.visibleFrame.isEmpty else { hide(); return }
         let window: NSPanel
         if let panel {
             window = panel
@@ -34,9 +35,9 @@ final class WindowPlacementOverlay {
         if window.appearance?.name != AppearanceRuntime.overrideAppearance?.name {
             window.appearance = AppearanceRuntime.overrideAppearance
         }
-        let preview = zone.frame(in: visibleFrame, cycle: cycle).offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
+        let preview = choice.frame.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
         let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        drawing.update(zone: zone, preview: preview, cycle: cycle, animated: motion && !opening && !moved)
+        drawing.update(zone: choice.zone, preview: preview, cycle: choice.cycle, animated: motion && !opening && !moved)
         if opening {
             drawing.setPresented(true, animated: motion, fresh: !window.isVisible)
             if !window.isVisible { window.orderFrontRegardless() }
@@ -205,7 +206,8 @@ final class WindowPlacementView: NSView {
     }
 
     private func updateLabel(ink: NSColor) {
-        let text = NSAttributedString(string: selected.title(cycle: selectedCycle), attributes: [
+        let title = selected == .center ? "居中 · 停留可最大化" : selected.title(cycle: selectedCycle)
+        let text = NSAttributedString(string: title, attributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: ink.withAlphaComponent(0.90)
         ])
         let size = text.size()

@@ -153,15 +153,21 @@ struct WindowResizeService {
         guard actual.size != frame.size, let zone, let visibleFrame,
               !visibleFrame.isEmpty, !visibleFrame.isInfinite else { return actual }
         // Terminal cells and minimum sizes can overshoot or undershoot a tile.
-        // Preserve its chosen edge with the size the application actually uses.
-        let direction = zone.direction
+        // Preserve the chosen alignment with the size the application actually uses.
         let x: CGFloat
-        switch zone {
-        case .top, .bottom: x = (visibleFrame.midX - actual.width / 2).rounded(.down)
-        case .right, .topRight, .bottomRight: x = frame.maxX - actual.width
-        default: x = frame.minX
+        let y: CGFloat
+        if zone == .center {
+            let centered = zone.frame(in: visibleFrame, windowSize: actual.size)
+            x = centered.minX
+            y = centered.maxY
+        } else {
+            switch zone {
+            case .top, .bottom: x = (visibleFrame.midX - actual.width / 2).rounded(.down)
+            case .right, .topRight, .bottomRight: x = frame.maxX - actual.width
+            default: x = frame.minX
+            }
+            y = zone.direction.dy < 0 ? frame.minY + actual.height : frame.maxY
         }
-        let y = direction.dy < 0 ? frame.minY + actual.height : frame.maxY
         // If the window exceeds even the working area, keep the title bar and
         // the leading edge reachable. The far edges cannot both fit.
         let anchor = CGPoint(x: max(visibleFrame.minX, min(visibleFrame.maxX - actual.width, x)),

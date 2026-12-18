@@ -77,7 +77,7 @@ enum WindowPlacementInteractionTests {
                                                      screenFrame: display, visibleFrame: workArea)
         }
         func waitFor(_ predicate: () -> Bool) async {
-            let deadline = ContinuousClock.now + .seconds(1)
+            let deadline = ContinuousClock.now + .seconds(2)
             while !predicate() && ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         }
 
@@ -154,12 +154,61 @@ enum WindowPlacementInteractionTests {
         surface.event?(.click)
         await waitFor { next.frame == WindowPlacementZone.right.frame(in: visible) }
         check("placement gesture: a menu click confirms the current zone", next.frame == WindowPlacementZone.right.frame(in: visible))
+        let centered = Window()
+        access.focus = centered
         aim(90, 450)
         controller.begin(for: pid, mode: .menu)
         aim(600, 450)
         surface.event?(.confirm)
-        await waitFor { next.frame == visible }
-        check("placement gesture: Return confirms a menu session using the current pointer", next.frame == visible)
+        await waitFor { centered.writes > 0 }
+        check("placement gesture: Return at the hub centers the original size even without a final move event",
+              centered.frame == CGRect(x: 390, y: 315, width: 420, height: 280) && centered.writes == 1)
+
+        aim(-600, 450, display: second, workArea: secondVisible)
+        controller.begin(for: pid, mode: .held)
+        let shortPreview = surface.lastChoice
+        controller.releaseHotKey()
+        await waitFor { centered.writes > 1 }
+        check("placement gesture: a short hold moves without resizing on a display with a side Dock",
+              shortPreview?.zone == .center && shortPreview?.frame == centered.frame &&
+              centered.frame == CGRect(x: -790, y: 297, width: 420, height: 280) && centered.writes == 2)
+
+        aim(600, 450)
+        controller.begin(for: pid, mode: .controlHeld)
+        let initialFeedback = feedbackCount
+        check("placement gesture: the hub initially previews the captured dimensions",
+              surface.lastChoice?.zone == .center &&
+              surface.lastChoice?.frame == CGRect(x: 390, y: 315, width: 420, height: 280))
+        await waitFor { surface.lastChoice?.zone == .maximize }
+        check("placement gesture: dwelling without movement previews maximum once without applying",
+              surface.lastChoice?.zone == .maximize && surface.lastChoice?.frame == visible &&
+              feedbackCount == initialFeedback + 1 && centered.writes == 2)
+        aim(653, 450)
+        surface.event?(.pointerMoved)
+        controller.releaseHotKey()
+        await waitFor { centered.frame == visible }
+        check("placement gesture: Control release commits the maximum preview even near the hub edge",
+              centered.frame == visible && feedbackCount == initialFeedback + 1)
+
+        aim(600, 450)
+        controller.begin(for: pid, mode: .menu)
+        let cancelledDeadline = surface.lastChoice?.maximizeAt
+        let beforeCancel = centered.writes
+        surface.event?(.cancel)
+        aim(90, 450)
+        controller.begin(for: pid, mode: .held)
+        aim(600, 450)
+        surface.event?(.pointerMoved)
+        check("placement gesture: entering the hub after cancellation starts a fresh dwell",
+              surface.lastChoice?.zone == .center && cancelledDeadline != nil &&
+              surface.lastChoice?.maximizeAt != cancelledDeadline && centered.writes == beforeCancel)
+        aim(1120, 450)
+        // Do not deliver the final move. The dwell wake-up itself must sample it.
+        await waitFor { surface.lastChoice?.zone == .right }
+        check("placement gesture: a pending dwell rechecks the pointer before selecting maximum",
+              surface.lastChoice?.zone == .right && centered.writes == beforeCancel)
+        controller.cancel()
+        access.focus = next
 
         // Feed the production gesture state machine directly, without installing
         // a global monitor, posting an event, or opening a desktop surface.

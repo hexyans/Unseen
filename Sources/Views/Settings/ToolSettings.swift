@@ -238,7 +238,7 @@ extension SettingsView {
     var windowResizeTab: some View {
         page("选中一个窗口，输入精确尺寸，或将它快速放到屏幕指定位置。") {
             if isSelected(PageGroupID.windowResizeShortcut) {
-                group("快捷键与权限", footer: "输入 400*300 后按回车应用。只输入长度时，回车会选中当前宽度。尺寸以点为单位，包含标题栏。按住放置快捷键，用指针选方向，松开确认。从菜单启动时，可按 Tab 切换分屏比例，单击或回车确认，Esc 取消。") {
+                group("快捷键与权限", footer: "输入 400*300 后按回车应用。只输入长度时，回车会选中当前宽度。尺寸以点为单位，包含标题栏。按住放置快捷键，用指针选方向，松开确认。移到圆心可居中，停留 0.6 秒切换为最大化。从菜单启动时，可按 Tab 切换分屏比例，单击或回车确认，Esc 取消。") {
                     hotKeyRow(.windowResize)
                     GroupDivider()
                     hotKeyRow(.windowPlacement)
