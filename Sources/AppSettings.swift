@@ -334,6 +334,9 @@ final class AppSettings {
     var captureShadowSize: Double {
         didSet { defaults.set(captureShadowSize, forKey: Key.captureShadowSize) }
     }
+    var captureShadowStyle: ScreenshotShadowStyle {
+        didSet { defaults.set(captureShadowStyle.rawValue, forKey: Key.captureShadowStyle) }
+    }
 
     var exportShadowSize: Double {
         min(max(captureShadowSize, 0), Self.maxExportShadowSize)
@@ -364,7 +367,8 @@ final class AppSettings {
     var screenshotDecoration: ScreenshotDecoration {
         ScreenshotDecoration(
             cornerRadius: captureCornerRadiusEnabled ? CGFloat(exportCornerRadius) : 0,
-            shadowSize: captureShadowEnabled ? CGFloat(exportShadowSize) : 0
+            shadowSize: captureShadowEnabled ? CGFloat(exportShadowSize) : 0,
+            shadowStyle: captureShadowEnabled ? captureShadowStyle : .light
         )
     }
     /// Delay before a timed screenshot fires, in whole seconds.
@@ -722,6 +726,7 @@ final class AppSettings {
         captureCornerRadius = defaults.double(forKey: Key.captureCornerRadius)
         captureShadowEnabled = defaults.bool(forKey: Key.captureShadowEnabled)
         captureShadowSize = defaults.double(forKey: Key.captureShadowSize)
+        captureShadowStyle = defaults.string(forKey: Key.captureShadowStyle).flatMap(ScreenshotShadowStyle.init(rawValue:)) ?? .light
         showCrosshair = defaults.bool(forKey: Key.showCrosshair)
         showLoupe = defaults.bool(forKey: Key.showLoupe)
         timeOfDelayScreenshots = defaults.integer(forKey: Key.timeOfDelayScreenshots)
@@ -847,6 +852,7 @@ final class AppSettings {
         captureCornerRadius = defaults.double(forKey: Key.captureCornerRadius)
         captureShadowEnabled = defaults.bool(forKey: Key.captureShadowEnabled)
         captureShadowSize = defaults.double(forKey: Key.captureShadowSize)
+        captureShadowStyle = defaults.string(forKey: Key.captureShadowStyle).flatMap(ScreenshotShadowStyle.init(rawValue:)) ?? .light
         showCrosshair = defaults.bool(forKey: Key.showCrosshair)
         showLoupe = defaults.bool(forKey: Key.showLoupe)
         timeOfDelayScreenshots = defaults.integer(forKey: Key.timeOfDelayScreenshots)

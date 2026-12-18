@@ -10124,6 +10124,69 @@ enum OverlaySelfTest {
         CGFloat(HotKeyBindingID.allCases.count) * (HotKeyListMetrics.rowMinHeight + 1) + 600
     }
 
+    private static func runShadowStyleTests(into directory: URL) {
+        let suite = "UnseenShadowMenu-" + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite),
+              let image = makeBeautifySourceImage(width: 480, height: 280) else {
+            check("shadow settings: create isolated fixture", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.captureShadowSize = 19
+        settings.captureSound = false
+        let overlay = makeOverlay(settings: settings)
+        let second = makeOverlay(settings: settings)
+        func menu(_ view: CaptureOverlayView) -> NSMenu? {
+            let toolbar = view.subviews.compactMap { $0 as? CaptureToolbarView }.first
+            return toolbar?.menu(for: event(.rightMouseDown, at: .zero))?.item(withTitle: "导出阴影")?.submenu
+        }
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: pasteboard)
+        let shot = CapturedScreenshot(image: image, scale: 1)
+        check("shadow settings: the initial style is light", menu(overlay)?.item(withTitle: "浅色")?.state == .on)
+        for (title, style) in [("深色", ScreenshotShadowStyle.dark), ("浅色", .light)] {
+            guard let choices = menu(overlay), let item = choices.item(withTitle: title), item.isEnabled else {
+                check("shadow settings: can select \(title)", false)
+                return
+            }
+            choices.performActionForItem(at: choices.index(of: item))
+            check("shadow settings: \(title) is checked on both displays and preserves the custom size",
+                  [overlay, second].allSatisfy { menu($0)?.item(withTitle: title)?.state == .on }
+                    && settings.captureShadowStyle == style
+                    && settings.screenshotDecoration.shadowSize == 19)
+
+            for format in ["png", "jpg"] {
+                settings.captureFormat = format
+                let url = directory.appendingPathComponent("shadow-\(style.rawValue).\(format)")
+                coordinator.saveDestinationForTesting = { url }
+                pasteboard.clearContents()
+                do {
+                    try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+                    let file = try Data(contentsOf: url)
+                    let samples = [file, pasteboard.data(forType: .png)].compactMap { data in
+                        data.flatMap { NSBitmapImageRep(data: $0)?.colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB) }
+                    }
+                    check("shadow settings: \(title) backdrop survives \(format) and copy",
+                          samples.count == 2 && samples.allSatisfy { color in
+                              if style == .dark {
+                                  return color.alphaComponent == 1 && (0.1...0.3).contains(color.brightnessComponent)
+                              }
+                              return format == "png" ? color.alphaComponent < 0.05 : color.brightnessComponent > 0.95
+                          })
+                } catch {
+                    check("shadow settings: export \(title) \(format)", false, "\(error)")
+                }
+            }
+        }
+        overlay.selectShadowLevelForTesting(.none)
+        check("shadow settings: no shadow disables style controls on both displays",
+              [overlay, second].allSatisfy { menu($0)?.item(withTitle: "深色")?.isEnabled == false }
+                && !settings.captureShadowEnabled)
+    }
+
     private static func runSettingsArchitectureTests(into directory: URL) {
         runSettingsNavigationTests()
         print("[settings] --- middle-column page groups ---")
@@ -10369,6 +10432,8 @@ enum OverlaySelfTest {
                       "bytes=\(png.count)")
             }
         }
+
+        runShadowStyleTests(into: directory)
 
         // MARK: 菜单栏内容可自定义
         //
