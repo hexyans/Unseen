@@ -53,6 +53,21 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 
 表中路径相对于 [Sources](../Sources)。新增快捷键时同步检查出厂值、存储键、菜单显示、冲突检测和注册动作。调整数据库写入时，保留旧记录 ID，钉图和相册会引用这些 ID。
 
+## 本机测试安装
+
+每次合并后，由主对话在用户的 Mac 上完成。使用已核实的主线脚本。先运行 `git fetch origin main`，若当前目录的脚本与 `origin/main` 不同，改用最新主线的干净临时 worktree。将 `P` 替换为已合并的 PR 号。
+
+```sh
+MERGED="$(gh pr view P -R github.com/hexyans/Unseen --json mergeCommit --jq '.mergeCommit.oid')"
+python3 Scripts/install-local.py "$MERGED"
+```
+
+- 需要完整 Xcode、可写的应用目录、已签名的 `/Applications/Unseen.app` 和同一签名身份的私钥。脚本在本机串行运行，确认最新远端主线包含该合并提交，从独立 Git 快照执行 `python3 Scripts/test-offscreen.py --release`。只使用主线的源码、图标和原始 `Info.plist`，不写版本号、构建号或 `dist`。
+- 旧版备份保存在 `~/Library/Application Support/Unseen Local Backups/`。解压比对、签名和身份检查通过后才原子交换两个应用。替换前后均核对远端主线。替换后校验失败会尝试换回原版。主线变化时用同一个合并提交重新执行，不能用旧构建覆盖新版。
+- 核实输出的安装提交、版本、构建号、可执行文件摘要和备份。若中断，先核对现有应用和备份。保留原签名，不降级为临时签名，不用发布脚本补救。正在运行的进程由用户自行退出重开。
+
+修改安装流程时运行 `python3 Scripts/test-install-local.py -v` 和 `python3 Scripts/test-agent.py -v`。安装测试仅使用临时目录，签名和替换使用测试替身。
+
 ## 版本与打包
 
 [Resources/Info.plist](../Resources/Info.plist) 是版本号和构建号的来源。开发提交按功能拆分，未发布内容放在 [更新记录](../CHANGELOG.md) 顶部。准备发布前检查 `git status --short --branch` 和 `git diff --check`，确认构建所用源码与要发布的提交一致。
