@@ -1,0 +1,113 @@
+name: Sync issue status
+
+"on":
+  issues:
+    types: [opened, reopened, closed]
+  issue_comment:
+    types: [created]
+
+# Only the default branch workflow runs. Never check out or execute a PR here.
+permissions: {}
+
+jobs:
+  sync:
+    if: >-
+      vars.UNSEEN_PROJECT_NUMBER != '' && !github.event.repository.fork &&
+      !github.event.issue.pull_request &&
+      (github.event_name == 'issues' ||
+       (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        startsWith(github.event.comment.body, '<!-- unseen-agent:')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: unseen-project-issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Update the owner's project
+        env:
+          PROJECT_NUMBER: ${{ vars.UNSEEN_PROJECT_NUMBER }}
+          PROJECT_TOKEN: ${{ secrets.UNSEEN_PROJECT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          token = os.environ.get("PROJECT_TOKEN")
+          if not token:
+              print("Project sync disabled. UNSEEN_PROJECT_TOKEN is unset.")
+              raise SystemExit
+
+          event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+          target = "Backlog"
+          if "comment" in event:
+              target = {
+                  "<!-- unseen-agent:doing -->": "Doing",
+                  "<!-- unseen-agent:review -->": "Review",
+              }.get(event["comment"]["body"].splitlines()[0])
+              if not target:
+                  raise SystemExit
+
+          def graphql(query, **variables):
+              request = Request("https://api.github.com/graphql",
+                                json.dumps(dict(query=query, variables=variables)).encode(),
+                                {"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+              with urlopen(request, timeout=30) as response:
+                  result = json.load(response)
+              if result.get("errors"):
+                  raise SystemExit("GraphQL error. Check the project number and token permissions.")
+              return result["data"]
+
+          issue = event["issue"]["node_id"]
+          data = graphql("""
+              query($owner: String!, $number: Int!, $issue: ID!) {
+                  user(login: $owner) {
+                      projectV2(number: $number) {
+                          id
+                          field(name: "Status") {
+                              ... on ProjectV2SingleSelectField { id options { id name } }
+                          }
+                      }
+                  }
+                  node(id: $issue) { ... on Issue { closed } }
+              }
+          """, owner=os.environ["GITHUB_REPOSITORY_OWNER"], number=int(os.environ["PROJECT_NUMBER"]), issue=issue)
+          # Re-read the issue in case it changed while this event was queued.
+          if data["node"]["closed"]:
+              target = "Done"
+          project = data["user"]["projectV2"]
+          status = project["field"]
+          options = {opt["name"]: opt["id"] for opt in status["options"]}
+          if target not in options:
+              raise SystemExit(f"Missing Status option: {target}")
+
+          # GitHub returns the existing item if the issue is already on the board.
+          item = graphql("""
+              mutation($project: ID!, $issue: ID!) {
+                  addProjectV2ItemById(input: {projectId: $project, contentId: $issue}) {
+                      item {
+                          id
+                          fieldValueByName(name: "Status") {
+                              ... on ProjectV2ItemFieldSingleSelectValue { name }
+                          }
+                      }
+                  }
+              }
+          """, project=project["id"], issue=issue)["addProjectV2ItemById"]["item"]
+          current = (item["fieldValueByName"] or {}).get("name")
+          if current == target or (current == "Blocked" and target != "Done"):
+              raise SystemExit
+          if target == "Backlog" and current in ("Ready", "Doing", "Review"):
+              raise SystemExit
+
+          graphql("""
+              mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+                  updateProjectV2ItemFieldValue(input: {
+                      projectId: $project, itemId: $item, fieldId: $field,
+                      value: {singleSelectOptionId: $option}
+                  }) { projectV2Item { id } }
+              }
+          """, project=project["id"], item=item["id"], field=status["id"], option=options[target])
+          print(f"Issue #{event['issue']['number']} → {target}")
+          PY

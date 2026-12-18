@@ -1,0 +1,18 @@
+name: 功能建议
+description: 描述希望 Unseen 帮你完成的事情。
+body:
+  - type: markdown
+    attributes:
+      value: 可以用虚构的文件名或示例文字说明场景，请勿附上私人截图、剪贴板记录或凭据。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你想完成什么，现在哪一步不方便？
+      placeholder: 我每天都要截取相同尺寸的区域，每次都需要重新输入宽度和高度。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 你希望 Unseen 怎样改进？
+      placeholder: 再次打开固定尺寸截图时，能直接选用最近用过的尺寸。

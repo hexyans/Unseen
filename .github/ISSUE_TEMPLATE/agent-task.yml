@@ -1,0 +1,42 @@
+name: 开发任务
+description: 为一个可独立验收、合并的改动约定分工。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先核对开放的 Issue 和 PR。分派时在评论中记录会话短名和分支 `codex/issue-<编号>`。
+        请用合成数据描述用例，隐去个人路径、剪贴板内容和凭据。
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 说明要解决的问题、完成后的行为，以及本次不处理的内容。
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 允许修改的路径与分工
+      description: 每行列出一个仓库相对路径。若其他任务也涉及该文件，标明唯一负责写入的任务。
+      placeholder: |
+        Sources/Capture/Overlay/SelectionBorderView.swift
+        Sources/Capture/Overlay/OverlaySelfTest.swift（本任务独占写入）
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 依赖与阻塞
+      description: 列出前置 Issue 和解除阻塞的条件，并在 GitHub 设置 Blocked by。没有依赖时填“无”。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收条件
+      description: 列出可观察的结果和验证命令。界面仅做离屏测试。
+      placeholder: |
+        - [ ] 拖动选区左边时，上下边界保持不变。
+        - [ ] python3 Scripts/test-offscreen.py window-crop-offscreen 通过。
+    validations:
+      required: true

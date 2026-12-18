@@ -1,0 +1,78 @@
+name: Parallel changes
+
+"on":
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: unseen-overlap-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  overlap:
+    name: PR path overlap
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 5
+    steps:
+      # 只读 GitHub 的 PR 元数据，不检出或执行分支代码。
+      - name: 比较同一目标分支的开放 PR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+        shell: python
+        run: |
+          import html
+          import json
+          import os
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          env = os.environ
+          api = f"{env['GITHUB_API_URL']}/repos/{env['GITHUB_REPOSITORY']}/pulls"
+          current = int(env["PR_NUMBER"])
+          base = env["GITHUB_BASE_REF"]
+
+          def pages(path, **filters):
+              page = 1
+              while True:
+                  query = urlencode(dict(filters, page=page, per_page=100))
+                  request = Request(f"{api}{path}?{query}", headers={
+                      "Authorization": f"Bearer {env['GITHUB_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                  })
+                  with urlopen(request, timeout=15) as response:
+                      yield from json.load(response)
+                      if 'rel="next"' not in response.headers.get("Link", ""):
+                          break
+                  page += 1
+
+          def paths(number):
+              files = list(pages(f"/{number}/files"))
+              if len(files) >= 3000:
+                  print(f"⚠️ #{number} 已达到 API 的 3000 文件上限，结果可能不完整。", file=summary)
+              return {f[key] for f in files for key in ("filename", "previous_filename") if key in f}
+
+          with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print("## 并行修改检查\n", file=summary)
+              found = False
+              try:
+                  own = paths(current)
+                  for pr in pages("", state="open", base=base):
+                      number = int(pr["number"])
+                      if number == current or pr["base"]["ref"] != base:
+                          continue
+                      shared = sorted(own & paths(number))
+                      if shared:
+                          found = True
+                          print(f"⚠️ 与 #{number} 共同修改 {len(shared)} 个路径，请协调写入范围。", file=summary)
+                          # 文件名可能包含换行或 HTML。只展示前 20 个，限制摘要大小。
+                          names = "\n".join(json.dumps(name[:300], ensure_ascii=False) for name in shared[:20])
+                          print(f"<pre>{html.escape(names, quote=False)}</pre>\n", file=summary)
+                  if not found:
+                      print("在已检查的路径中未发现重叠。", file=summary)
+              except (OSError, ValueError) as error:
+                  print(f"⚠️ 查询中断（{type(error).__name__}），请人工核对其他开放 PR。", file=summary)

@@ -2,6 +2,8 @@
 
 在 macOS 14 或更新版本的 Mac 上使用 Swift 6 和 Python 3。制作安装包需要完整的 Xcode 和 `actool`。合成音视频用例还需要 `ffmpeg`。
 
+多个对话并行开发时，先阅读[协作指南](COLLABORATION.md)，确认任务范围、工作目录和交接记录。
+
 ## 验证改动
 
 在仓库根目录执行常规检查。

@@ -1,0 +1,25 @@
+name: 报告问题
+description: 反馈崩溃、异常行为或更新后出现的问题。
+body:
+  - type: markdown
+    attributes:
+      value: 请用示例内容复现问题。提交前请遮盖截图和日志中的个人信息，勿粘贴真实剪贴板记录或密钥。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 问题是怎么出现的？
+      description: 描述当时做了哪些操作。如果偶尔发生，写下记得的步骤即可。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际发生了什么？你期望的结果是什么？
+      placeholder: 拖动选区左边时，选区高度也变了。我希望只有宽度变化。
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Unseen 和 macOS 版本
+      placeholder: Unseen 1.6.5，macOS 15.5

@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Coordinate one GitHub issue, branch and worktree per writer. Never merge or release."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urlencode
+
+SESSION = r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}"
+RECORD = re.compile(rf"<!-- unseen-writer:({SESSION}) (active|handoff) ([0-9a-f]{{40}}) -->")
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit(reason)
+
+
+def run(*args, data=None):
+    return subprocess.run(args, input=data, check=True, text=True,
+                          stdout=subprocess.PIPE).stdout.strip()
+
+
+def git(*args):
+    return run("git", *args)
+
+
+class GitHub:
+    def __init__(self):
+        origin = git("remote", "get-url", "origin")
+        match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                             r"([\w.-]+/[\w.-]+?)(?:\.git)?/?", origin)
+        require(match, "origin 必须是 GitHub.com HTTPS 或 SSH 仓库。")
+        self.repo = match[1]
+        require(git("remote", "get-url", "--push", "--all", "origin") == origin,
+                "origin 推送地址与拉取地址不同，请先核对。")
+
+    def api(self, path, payload=None, *, pages=False):
+        args = ["gh", "api", "--hostname", "github.com", f"repos/{self.repo}/{path}"]
+        if pages:
+            args += ["--paginate", "--slurp"]
+        data = None
+        if payload is not None:
+            args += ["--method", "POST", "--input", "-"]
+            data = json.dumps(payload)
+        result = json.loads(run(*args, data=data))
+        return [item for page in result for item in page] if pages else result
+
+    def pr(self, *args):
+        return run("gh", "pr", *args, "--repo", "github.com/" + self.repo)
+
+
+def writer(comments):
+    for comment in reversed(comments):
+        if comment["author_association"] in TRUSTED:
+            lines = comment["body"].splitlines()
+            if len(lines) >= 2 and lines[0] == "<!-- unseen-agent:doing -->":
+                record = RECORD.fullmatch(lines[1])
+                if record:
+                    return record.groups()
+    return None
+
+
+def clean(directory="."):
+    require(not git("-C", directory, "status", "--porcelain", "--untracked-files=all"),
+            f"{directory} 有未提交的改动。先核对并单独提交本任务的文件。")
+
+
+def worktree(branch, sha, destination=None):
+    """Reuse only a clean, matching checkout. Never reset another writer's files."""
+    ref = "refs/heads/" + branch
+    rows = git("worktree", "list", "--porcelain", "-z").split("\0\0")
+    for row in rows:
+        lines = row.split("\0")
+        if "branch " + ref in lines:
+            path = lines[0][len("worktree "):]
+            clean(path)
+            require(git("-C", path, "rev-parse", "HEAD") == sha, "原 worktree 与远端 SHA 不同。")
+            return path
+
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    path = destination or common.parent.with_name(common.parent.name + "-" + branch.split("/")[-1])
+    git("fetch", "origin", ref + ":refs/remotes/origin/" + branch)
+    remote = "refs/remotes/origin/" + branch
+    require(git("rev-parse", remote) == sha, "远端分支已变化，请重新核对。")
+    if git("branch", "--list", branch):
+        require(git("rev-parse", ref) == sha, "本地同名分支存在不同提交，保留原状。")
+        git("worktree", "add", str(path), branch)
+    else:
+        git("worktree", "add", "--track", "-b", branch, str(path), remote)
+    return str(path)
+
+
+class Task:
+    def __init__(self, hub, number):
+        self.hub = hub
+        self.number = number
+        self.issue = f"issues/{number}"
+        self.branch = f"codex/issue-{number}"
+        self.info = hub.api(self.issue)
+        require("pull_request" not in self.info, "请提供 Issue 编号。")
+        self.comments = hub.api(self.issue + "/comments", pages=True)
+        self.owner = writer(self.comments)
+
+    def pull(self):
+        filters = urlencode(dict(head=self.hub.repo.split("/")[0] + ":" + self.branch,
+                                 base="main", state="open"))
+        pulls = self.hub.api("pulls?" + filters)
+        if not pulls:
+            return None
+        pr = pulls[0]
+        require(pr["head"]["repo"]["full_name"].lower() == self.hub.repo.lower(),
+                "PR 来源与 origin 不符。")
+        return pr
+
+    def context(self, review):
+        print(self.info["html_url"], self.info["title"], self.info.get("body") or "", sep="\n")
+        for comment in self.comments:
+            print(comment["html_url"], comment["body"], sep="\n")
+        pr = self.pull()
+        if pr:
+            print(pr["html_url"], pr.get("body") or "", sep="\n")
+            print(self.hub.pr("view", str(pr["number"]), "--comments"))
+            if review:
+                diff = self.hub.pr("diff", str(pr["number"]))
+                current = self.pull()
+                require(current and current["number"] == pr["number"] and
+                        all(current[ref]["sha"] == pr[ref]["sha"] for ref in ("head", "base")),
+                        "审查期间 PR 或主线有变化，请重新读取。")
+                print("HEAD", pr["head"]["sha"])
+                print(diff)
+        else:
+            require(not review, "还没有关联到 main 的开放 PR。")
+
+    def check_open(self, check_dependencies=True):
+        require(self.info["state"] == "open", "任务已关闭。")
+        if not check_dependencies:
+            return
+        blockers = self.hub.api(self.issue + "/dependencies/blocked_by", pages=True)
+        pending = [b["html_url"] for b in blockers if b["state"] == "open"]
+        require(not pending, "尚有前置任务 " + ", ".join(pending))
+
+    def record(self, session, state, sha, message):
+        body = (f"<!-- unseen-agent:doing -->\n<!-- unseen-writer:{session} {state} {sha} -->\n"
+                f"{message}\n\n分支 `{self.branch}`，提交 `{sha}`。")
+        comment = self.hub.api(self.issue + "/comments", {"body": body})
+        require(writer([comment]) == (session, state, sha), "未获可信写入记录，请协调者检查。")
+        print(comment["html_url"])
+
+    def remote_head(self):
+        return self.hub.api("git/ref/heads/" + self.branch)["object"]["sha"]
+
+    def checkout(self, args):
+        if args.command == "claim":
+            require(not self.owner, "已有分派记录，先查阅 start；接力使用 resume。")
+            sha = self.hub.api("git/ref/heads/main")["object"]["sha"]
+            ref = "refs/heads/" + self.branch
+            # Creating a ref is exclusive even when both contenders have the same base SHA.
+            result = self.hub.api("git/refs", dict(ref=ref, sha=sha))
+            require(result["ref"] == ref and result["object"]["sha"] == sha, "远端分支创建结果不符。")
+            print("已创建远端分支", self.branch, flush=True)
+            latest = Task(self.hub, self.number)
+            latest.check_open()
+            require(not latest.owner, "认领期间分派已变化，保留分支待核对。")
+            self.record(args.session, "active", sha, f"`{args.session}` 认领任务。")
+        else:
+            sha = self.remote_head()
+            require(self.owner in ((args.session, "handoff", sha), (args.session, "active", sha)),
+                    "没有给此会话的交接或认领记录，或记录的 SHA 与远端不符。")
+        directory = worktree(self.branch, sha, args.worktree)
+        if args.command == "resume" and self.owner[1] == "handoff":
+            require(Task(self.hub, self.number).owner == self.owner and self.remote_head() == sha,
+                    "接手期间分派或提交发生变化，请重新核对。")
+            self.record(args.session, "active", sha, f"`{args.session}` 已接手。")
+        print("工作目录", directory)
+
+    def update(self, args):
+        require(self.owner and self.owner[:2] == (args.session, "active"), "此会话不是当前写入者。")
+        require(git("branch", "--show-current") == self.branch, "请在对应的任务 worktree 内执行。")
+        clean()
+        sha = git("rev-parse", "HEAD")
+        pr = self.pull()
+        if args.command == "sync":
+            if not pr:
+                require(args.body_file, "首次同步请用 --body-file 提供已脱敏的 PR 说明。")
+                body = args.body_file.read_text(encoding="utf-8").strip()
+                require(body, "PR 说明不能为空。")
+                closing = f"Closes #{self.number}"
+                if closing not in body.splitlines():
+                    body = closing + "\n\n" + body
+            # Require both a fast-forward and an exact old SHA, even if the branch is deleted mid-push.
+            remote = self.remote_head()
+            if not pr:
+                git("fetch", "origin", "refs/heads/main:refs/remotes/origin/main")
+                require(git("diff", "--name-only", "refs/remotes/origin/main..." + sha),
+                        "相对 main 尚无独立改动，无法创建 PR。")
+            git("merge-base", "--is-ancestor", remote, sha)
+            latest = Task(self.hub, self.number)
+            latest.check_open(check_dependencies=False)
+            require(latest.owner == self.owner, "当前写入者已变更。")
+            ref = "refs/heads/" + self.branch
+            git("push", f"--force-with-lease={ref}:{remote}", "origin", sha + ":" + ref)
+            require(self.remote_head() == sha, "推送后远端提交有变化，请核对。")
+            if not pr:
+                pr = self.hub.api("pulls", dict(head=self.branch, base="main", draft=True,
+                                                title=self.info["title"], body=body))
+            print(pr["html_url"])
+            return
+
+        require(self.remote_head() == sha, "本地与远端提交不一致，先核对 sync。")
+        if pr:
+            require(pr["head"]["sha"] == sha, "PR 提交已变化。")
+        if args.command == "handoff":
+            require(args.to != args.session, "请指定另一个会话。")
+            note = args.note_file.read_text(encoding="utf-8").strip()
+            require(note, "交接内容不能为空。")
+            message = f"`{args.session}` 已停止写入，交给 `{args.to}`。\n\n{note}"
+            if pr:
+                comment = self.hub.api(f"issues/{pr['number']}/comments",
+                                       {"body": f"{message}\n\nHEAD `{sha}`"})
+                message = f"`{args.session}` 已停止写入，交给 `{args.to}`。{comment['html_url']}"
+            self.record(args.to, "handoff", sha, message)
+        else:
+            require(pr, "没有开放的 PR，请先 sync。")
+            number = str(pr["number"])
+            try:
+                checks = json.loads(self.hub.pr("checks", number, "--json", "name,state"))
+            except subprocess.CalledProcessError:
+                sys.exit(f"无法确认 CI 已通过。请用 gh pr checks {number} 查看。")
+            passed = {check["name"] for check in checks if check["state"] == "SUCCESS"}
+            require({"Unseen macOS", "Agent CLI"} <= passed, "两项 CI 尚未全部通过。")
+            require(self.remote_head() == sha, "检查期间远端提交已变化。")
+            if pr["draft"]:
+                print(self.hub.pr("ready", number))
+            body = f"<!-- unseen-agent:review -->\n{pr['html_url']} 已提交审查，HEAD `{sha}`。"
+            print(self.hub.api(self.issue + "/comments", {"body": body})["html_url"])
+
+
+def session(value):
+    if not re.fullmatch(SESSION, value):
+        raise argparse.ArgumentTypeError("会话名限 1–40 个英文字母、数字、下划线及短横线，首位为字母或数字。")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="列出本地 worktree 和开放的 Issue、PR")
+    for command, help_text in [
+        ("start", "查看任务及交接"), ("review", "只读查看任务、PR 与差异"),
+        ("claim", "认领已分配任务并创建 worktree"), ("resume", "接收指定给当前会话的交接"),
+        ("sync", "推送已提交改动，首次创建草稿 PR"), ("handoff", "交给另一个会话并停止写入"),
+        ("finish", "CI 通过后将草稿转为待审，不合并"),
+    ]:
+        sub = commands.add_parser(command, help=help_text)
+        sub.add_argument("number", type=int, metavar="ISSUE")
+        if command not in ("start", "review"):
+            sub.add_argument("--session", required=True, type=session)
+        if command in ("claim", "resume"):
+            sub.add_argument("--worktree", type=Path, help="新建 worktree 的位置，默认在主目录旁")
+        if command == "sync":
+            sub.add_argument("--body-file", type=Path)
+        if command == "handoff":
+            sub.add_argument("--to", required=True, type=session)
+            sub.add_argument("--note-file", required=True, type=Path)
+    args = parser.parse_args()
+    hub = GitHub()
+    if args.command == "status":
+        print(git("worktree", "list"))
+        for item in hub.api("issues?state=open", pages=True):
+            kind = "PR" if "pull_request" in item else "Issue"
+            print(kind, item["html_url"], item["title"])
+        return
+    require(args.number > 0, "请输入有效的 Issue 编号。")
+    task = Task(hub, args.number)
+    if args.command in ("start", "review"):
+        return task.context(args.command == "review")
+    task.check_open(check_dependencies=args.command in ("claim", "finish"))
+    if args.command in ("claim", "resume"):
+        task.checkout(args)
+    else:
+        task.update(args)
+
+
+if __name__ == "__main__":
+    os.environ["GH_PROMPT_DISABLED"] = "1"
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"{error.cmd[0]} 执行失败。请核对远端分支、任务评论和本地改动后再继续。")
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

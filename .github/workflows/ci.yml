@@ -1,0 +1,39 @@
+name: Unseen CI
+
+"on":
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unseen-ci-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Unseen macOS
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: xcodebuild -version && swift --version
+      - run: swift test
+      - run: python3 .github/ci-offscreen.py "${{ github.event.pull_request.base.sha }}"
+      - run: python3 Scripts/test-release.py -v
+      - run: bash Scripts/release.sh --dry-run
+
+  agent:
+    name: Agent CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 Scripts/test-agent.py -v
