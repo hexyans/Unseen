@@ -29,6 +29,9 @@ struct GeometryTests {
         let large = CGSize(width: 1600, height: 280)
         let fitted = WindowPlacementZone.center.frame(in: area, windowSize: large)
         #expect(fitted == CGRect(x: area.minX, y: frame.minY, width: area.width, height: large.height))
+        let tall = CGSize(width: 420, height: 1000)
+        let shortened = WindowPlacementZone.center.frame(in: area, windowSize: tall)
+        #expect(shortened == CGRect(x: frame.minX, y: area.minY, width: tall.width, height: area.height))
     }
 
     @Test func placementDwellRequiresOneContinuousVisit() throws {
@@ -46,6 +49,8 @@ struct GeometryTests {
         #expect(initial.zone == .center && moved.zone == .center)
         let held = try sample(600, after: moved)
         #expect(held.zone == .maximize && held.frame == held.visibleFrame)
+        // Confirmation may be the first sample since entry if the wake-up is late.
+        #expect(try sample(650, after: initial).zone == .maximize)
         #expect(try sample(700, x: 53, after: held).zone == .maximize)
         let outside = try sample(700, x: 56, after: held)
         #expect(outside.zone == .right)

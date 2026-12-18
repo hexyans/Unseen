@@ -190,6 +190,15 @@ enum WindowPlacementInteractionTests {
         check("placement gesture: Control release commits the maximum preview even near the hub edge",
               centered.frame == visible && feedbackCount == initialFeedback + 1)
 
+        aim(-600, 450, display: second, workArea: secondVisible)
+        controller.begin(for: pid, mode: .menu)
+        await waitFor { surface.lastChoice?.zone == .maximize }
+        let menuPreview = surface.lastChoice
+        surface.event?(.click)
+        await waitFor { centered.frame == secondVisible }
+        check("placement gesture: a menu click after dwelling commits maximum on the selected display",
+              menuPreview?.zone == .maximize && menuPreview?.frame == secondVisible && centered.frame == secondVisible)
+
         aim(600, 450)
         controller.begin(for: pid, mode: .menu)
         let cancelledDeadline = surface.lastChoice?.maximizeAt
