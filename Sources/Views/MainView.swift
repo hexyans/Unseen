@@ -91,7 +91,7 @@ struct MainView: View {
     private var navColumn: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView {
+                SettingsScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(NavItem.groups, id: \.0) { header, items in
                             Text(header)
