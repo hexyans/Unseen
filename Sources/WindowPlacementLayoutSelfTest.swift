@@ -43,11 +43,12 @@ enum WindowPlacementLayoutSelfTest {
                           WindowPlacementLayout.zone(at: across, in: screen, previous: zone) == next
                   })
             check("placement: the center has stable entry and exit thresholds on display \(index)",
-                  WindowPlacementLayout.zone(at: point(0, 0), in: screen) == .maximize &&
-                  WindowPlacementLayout.zone(at: point(53, 0), in: screen, previous: .maximize) == .maximize &&
+                  WindowPlacementLayout.zone(at: point(0, 0), in: screen) == .center &&
+                  WindowPlacementLayout.zone(at: point(53, 0), in: screen, previous: .center) == .center &&
+                  WindowPlacementLayout.zone(at: point(53, 0), in: screen, previous: .maximize) == .center &&
                   WindowPlacementLayout.zone(at: point(56, 0), in: screen, previous: .maximize) == .right &&
                   WindowPlacementLayout.zone(at: point(49, 0), in: screen, previous: .right) == .right &&
-                  WindowPlacementLayout.zone(at: point(46, 0), in: screen, previous: .right) == .maximize)
+                  WindowPlacementLayout.zone(at: point(46, 0), in: screen, previous: .right) == .center)
         }
         check("placement: no destination for an empty display or a pointer outside it",
               WindowPlacementLayout.zone(at: .zero, in: .zero) == nil &&
@@ -123,10 +124,13 @@ enum WindowPlacementLayoutSelfTest {
             let directory = URL(fileURLWithPath: path, isDirectory: true)
             let samples: [(String, NSAppearance.Name, WindowPlacementZone, Int)] = [
                 ("placement-ring-light", .aqua, .topRight, 0),
-                ("placement-ring-dark", .darkAqua, .top, 2)
+                ("placement-ring-dark", .darkAqua, .top, 2),
+                ("placement-ring-center", .aqua, .center, 0),
+                ("placement-ring-maximize", .aqua, .maximize, 0)
             ]
             for (name, appearance, zone, cycle) in samples {
-                view.update(zone: zone, preview: zone.frame(in: bounds, cycle: cycle), cycle: cycle)
+                let frame = zone.frame(in: bounds, cycle: cycle, windowSize: CGSize(width: 280, height: 220))
+                view.update(zone: zone, preview: frame, cycle: cycle)
                 let rep = bitmap(of: view, appearance: appearance, scale: 2)
                 try? rep?.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent(name + ".png"))
             }

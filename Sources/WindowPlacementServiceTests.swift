@@ -146,6 +146,12 @@ enum WindowPlacementServiceTests {
             check("placement: a window snapping down to whole rows stays flush with the bottom-right corner",
                   gridded.height == 460 && gridded.minY == visible.minY && gridded.maxX == visible.maxX)
 
+            let hub = WindowPlacementZone.center.frame(in: visible, windowSize: CGSize(width: 480, height: 415))
+            let adjusted = try await service.place(target, in: hub, zone: .center, visibleFrame: visible)
+            check("placement: the hub centers both axes after minimum width and row constraints",
+                  adjusted.width == 520 && adjusted.height == 400 &&
+                  adjusted.midX == visible.midX && adjusted.midY == visible.midY)
+
             selected.rowHeight = nil
             let top = WindowPlacementZone.top.frame(in: visible, cycle: 1)
             let centered = try await service.place(target, in: top, zone: .top, visibleFrame: visible)
