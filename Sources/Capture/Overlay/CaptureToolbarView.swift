@@ -108,7 +108,9 @@ final class CaptureToolbarView: NSView {
     var onAction: ((CaptureToolbarAction) -> Void)?
     var onStepSize: ((CGFloat) -> Void)?
     var onSizeChipTap: (() -> Void)?
+    var shadowSelection: () -> (level: CaptureToolbarShadowLevel, style: ScreenshotShadowStyle) = { (.none, .light) }
     var onShadowLevelChanged: ((CaptureToolbarShadowLevel) -> Void)?
+    var onShadowStyleChanged: ((ScreenshotShadowStyle) -> Void)?
     var onCrosshairToggled: ((Bool) -> Void)?
     var onUserMoved: (() -> Void)?
     var onControlClick: (() -> Void)?
@@ -123,7 +125,6 @@ final class CaptureToolbarView: NSView {
     private var canUndo = false
     private var canRedo = false
     private var sizeEnabled = true
-    private var shadowLevel = CaptureToolbarShadowLevel.none
     private var crosshairOn = true
     private var toolButtons: [AnnotationTool: CaptureToolbarToolButton] = [:]
     private var actionButtons: [CaptureToolbarAction: CaptureToolbarButton] = [:]
@@ -282,7 +283,6 @@ final class CaptureToolbarView: NSView {
     }
 
     func setSizeControlsEnabled(_ enabled: Bool) { sizeEnabled = enabled }
-    func setShadowLevel(_ level: CaptureToolbarShadowLevel) { shadowLevel = level }
     func setCrosshairOn(_ enabled: Bool) { crosshairOn = enabled }
     func resetUserOffset() { userOffset = .zero }
     func clearPointerHover() { for case let button as CaptureToolbarIconButton in subviews { button.isHovering = false } }
@@ -437,7 +437,8 @@ final class CaptureToolbarView: NSView {
     override func mouseUp(with event: NSEvent) { dragStart = nil }
 
     private enum Entry {
-        case tool(AnnotationTool), action(CaptureToolbarAction), style, redo, editSize, step(Bool), shadow(CaptureToolbarShadowLevel), crosshair, reset
+        case tool(AnnotationTool), action(CaptureToolbarAction), style, redo, editSize, step(Bool)
+        case shadow(CaptureToolbarShadowLevel), shadowStyle(ScreenshotShadowStyle), crosshair, reset
         var title: String {
             switch self {
             case .tool(let tool): tool.title
@@ -449,6 +450,7 @@ final class CaptureToolbarView: NSView {
             case .editSize: "编辑选区尺寸…"
             case .step(let shrink): shrink ? "缩小选区" : "放大选区"
             case .shadow(let level): level.title
+            case .shadowStyle(let style): style.title
             case .crosshair: "显示十字线"
             case .reset: "重置工具栏位置"
             }
@@ -469,7 +471,8 @@ final class CaptureToolbarView: NSView {
         case .redo: if canRedo { onRedo?() }
         case .editSize: if sizeEnabled { onSizeChipTap?() }
         case .step(let shrink): if sizeEnabled { onStepSize?((shrink ? -1 : 1) * (NSEvent.modifierFlags.contains(.shift) ? 10 : 1)) }
-        case .shadow(let level): shadowLevel = level; onShadowLevelChanged?(level)
+        case .shadow(let level): onShadowLevelChanged?(level)
+        case .shadowStyle(let style): onShadowStyleChanged?(style)
         case .crosshair: crosshairOn.toggle(); onCrosshairToggled?(crosshairOn)
         case .reset: resetUserOffset(); onUserMoved?()
         }
@@ -482,7 +485,11 @@ final class CaptureToolbarView: NSView {
         switch entry {
         case .tool(let tool): item.state = currentTool == tool ? .on : .off
         case .crosshair: item.state = crosshairOn ? .on : .off
-        case .shadow(let level): item.state = level == shadowLevel ? .on : .off
+        case .shadow(let level): item.state = level == shadowSelection().level ? .on : .off
+        case .shadowStyle(let style):
+            let selection = shadowSelection()
+            item.state = style == selection.style ? .on : .off
+            item.isEnabled = selection.level.isEnabled
         case .redo: item.isEnabled = canRedo
         case .editSize, .step: item.isEnabled = sizeEnabled
         default: break
@@ -508,7 +515,10 @@ final class CaptureToolbarView: NSView {
         }
         let shadows = NSMenu(title: "导出阴影")
         shadows.appearance = AppearanceRuntime.overrideAppearance
+        shadows.autoenablesItems = false
         for level in CaptureToolbarShadowLevel.allCases { shadows.addItem(menuItem(.shadow(level))) }
+        shadows.addItem(.separator())
+        for style in ScreenshotShadowStyle.allCases { shadows.addItem(menuItem(.shadowStyle(style))) }
         let item = NSMenuItem(title: "导出阴影", action: nil, keyEquivalent: "")
         item.submenu = shadows
         menu.addItem(item)
@@ -573,7 +583,7 @@ final class CaptureToolbarView: NSView {
     var canUndoForTesting: Bool { canUndo }
     var canRedoForTesting: Bool { canRedo }
     var userOffsetForTesting: CGSize { userOffset }
-    var shadowLevelForTesting: CaptureToolbarShadowLevel { shadowLevel }
+    var shadowLevelForTesting: CaptureToolbarShadowLevel { shadowSelection().level }
     var isCrosshairOnForTesting: Bool { crosshairOn }
     var moreMenuItemTitlesForTesting: [String] { entries.map(\.title) }
     func performMoreMenuItemForTesting(title: String) -> Bool {

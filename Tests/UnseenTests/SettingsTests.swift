@@ -11,18 +11,34 @@ struct SettingsTests {
         try body(AppSettings(defaults: defaults), defaults, suite)
     }
 
-    @Test func factoryProfileMatchesExistingRelease() throws {
+    @Test func factoryProfileAddsOnlyLightShadowStyleToExistingRelease() throws {
         let url = try #require(Bundle.module.url(forResource: "Defaults-1.6.4", withExtension: "plist",
                                                  subdirectory: "Fixtures"))
-        let expected = try #require(try PropertyListSerialization.propertyList(
+        var profile = try #require(try PropertyListSerialization.propertyList(
             from: Data(contentsOf: url), format: nil
-        ) as? NSDictionary)
+        ) as? [String: Any])
+        profile["captureShadowStyle"] = "light"
+        let expected = profile as NSDictionary
         try withSettings { settings, _, _ in
+            #expect(settings.captureShadowStyle == .light)
             #expect(expected.isEqual(to: settings.exportPreferences()))
             settings.recordHotKeyModifiers = 0
             settings.recordingSystemAudio = true
             try settings.readPreferences(from: url)
             #expect(expected.isEqual(to: settings.exportPreferences()))
+        }
+    }
+
+    @Test func disablingShadowsPreservesStyleAcrossRestarts() throws {
+        try withSettings { settings, defaults, _ in
+            settings.captureShadowStyle = .dark
+            settings.captureShadowEnabled = false
+            let reopened = AppSettings(defaults: defaults)
+            #expect(reopened.captureShadowStyle == .dark)
+            #expect(reopened.screenshotDecoration.shadowSize == 0)
+            reopened.captureShadowEnabled = true
+            #expect(reopened.screenshotDecoration.shadowStyle == .dark)
+            #expect(reopened.screenshotDecoration.shadowSize > 0)
         }
     }
 
@@ -73,15 +89,18 @@ struct SettingsTests {
             settings.watchedFolderPath = "/local/private"
             settings.maxItems = 350
             settings.recordingMicrophone = true
+            settings.captureShadowStyle = .dark
             settings.scrollHotKeyEnabled = false
             settings.setAnnotationToolConfiguration(.unbound, for: .text)
             try settings.writePreferences(to: backup)
             #expect(settings.exportPreferences()[AppSettings.Key.watchedFolderPath] == nil)
             settings.resetAll()
+            #expect(settings.captureShadowStyle == .light)
             #expect(settings.maxItems == 1000 && settings.watchedFolderPath.isEmpty)
             #expect(!settings.recordingMicrophone && settings.scrollHotKeyEnabled)
             settings.watchedFolderPath = "/new/mac"
             try settings.readPreferences(from: backup)
+            #expect(settings.captureShadowStyle == .dark)
             #expect(settings.maxItems == 350 && settings.recordingMicrophone)
             #expect(!settings.hotKeyState(.scroll).enabled)
             #expect(settings.annotationToolConfiguration(.text) == .unbound)
@@ -107,11 +126,13 @@ struct SettingsTests {
     @Test func malformedStoredValuesHaveSafeFallbacks() throws {
         try withSettings { _, defaults, _ in
             defaults.set(-1, forKey: AppSettings.Key.maxItems)
+            defaults.set("unknown", forKey: AppSettings.Key.captureShadowStyle)
             defaults.set(-1, forKey: AppSettings.Key.recordHotKeyKeyCode)
             defaults.set(Int.max, forKey: AppSettings.Key.pinHotKeyModifiers)
             defaults.set(["text": ["keyCode": Int.max, "modifiers": 1]], forKey: AppSettings.Key.annotationToolHotKeys)
             let reopened = AppSettings(defaults: defaults)
             #expect(reopened.maxItems == 1000)
+            #expect(reopened.captureShadowStyle == .light)
             #expect(reopened.recordHotKeyConfiguration == .unbound)
             #expect(reopened.pinHotKeyConfiguration == .unbound)
             #expect(reopened.annotationToolConfiguration(.text) == .annotationTool(.text))
