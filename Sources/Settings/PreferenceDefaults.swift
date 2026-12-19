@@ -7,6 +7,11 @@ extension AppSettings {
         static let retentionDays = "retentionDays"
         static let ignoreConcealed = "ignoreConcealed"
         static let ignorePasswordManagers = "ignorePasswordManagers"
+        static let privacyWallpaper = "privacyWallpaper"
+        static let privacyRequiresAuthentication = "privacyRequiresAuthentication"
+        static let privacyHidesCursor = "privacyHidesCursor"
+        static let privacyPreventsSleep = "privacyPreventsSleep"
+        static let privacyKeepsDisplayAwake = "privacyKeepsDisplayAwake"
         static let captureImages = "captureImages"
         static let maxImageBytes = "maxImageBytes"
         static let autoPaste = "autoPaste"
@@ -62,6 +67,8 @@ extension AppSettings {
         static let windowResizeHotKeyModifiers = "windowResizeHotKeyModifiers"
         static let windowPlacementHotKeyKeyCode = "windowPlacementHotKeyKeyCode"
         static let windowPlacementHotKeyModifiers = "windowPlacementHotKeyModifiers"
+        static let privacyScreenHotKeyKeyCode = "privacyScreenHotKeyKeyCode"
+        static let privacyScreenHotKeyModifiers = "privacyScreenHotKeyModifiers"
         static let openSettingsHotKeyKeyCode = "openSettingsHotKeyKeyCode"
         static let openSettingsHotKeyModifiers = "openSettingsHotKeyModifiers"
         static let pinClipboardHotKeyKeyCode = "pinClipboardHotKeyKeyCode"
@@ -160,6 +167,11 @@ extension AppSettings {
             Key.retentionDays: 0,
             Key.ignoreConcealed: false,
             Key.ignorePasswordManagers: false,
+            Key.privacyWallpaper: PrivacyWallpaper.automatic.rawValue,
+            Key.privacyRequiresAuthentication: false,
+            Key.privacyHidesCursor: true,
+            Key.privacyPreventsSleep: true,
+            Key.privacyKeepsDisplayAwake: true,
             Key.captureImages: true,
             Key.maxImageBytes: 8 * 1024 * 1024,
             Key.autoPaste: true,

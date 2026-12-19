@@ -131,6 +131,7 @@ final class CaptureCoordinator {
     private var colorPicker: ColorPickerController?
     /// Present only while keys should be shown on screen.
     private var keyDisplay: KeyDisplayController?
+    private var privacyScreenActive = false
     /// Present only while the 套壳 / 美化 preview is open.
     private var beautifyWindow: BeautifyWindowController?
     /// Present only while the camera picture-in-picture is on screen.
@@ -1170,7 +1171,7 @@ final class CaptureCoordinator {
                 }
                 recorder.onStreamInterrupted = { [weak self] in self?.stopRecording() }
                 // Wait for the first frame so setup and permission prompts keep Return.
-                GlobalHotKeyCenter.shared.registerRecordingStop { [weak self] in self?.stopRecording() }
+                self.registerRecordingStopIfVisible()
                 self.lastErrorMessage = nil
                 self.recordingState = .recording
                 self.recordingElapsedText = "00:00"
@@ -1422,12 +1423,31 @@ final class CaptureCoordinator {
         controller.present()
     }
 
+    private func registerRecordingStopIfVisible() {
+        guard !privacyScreenActive else { return }
+        GlobalHotKeyCenter.shared.registerRecordingStop { [weak self] in self?.stopRecording() }
+    }
+
+    // Return must be available to the system authentication prompt. Preserve
+    // the recording itself and the user's key-display preference throughout.
+    func setPrivacyScreenActive(_ active: Bool) {
+        privacyScreenActive = active
+        overlay?.setPrivacyScreenActive(active)
+        if active {
+            GlobalHotKeyCenter.shared.unregisterRecordingStop()
+            stopKeyDisplaySession()
+        } else {
+            if recorder?.isActive == true, !recordingIsFinishing { registerRecordingStopIfVisible() }
+            if overlay != nil || recordingState.isActive { startKeyDisplaySessionIfEnabled() }
+        }
+    }
+
     // MARK: - Key display
 
     /// Best-effort overlay: without Accessibility permission the controller
     /// reports `false` and nothing is shown, with no prompt and no crash.
     private func startKeyDisplaySessionIfEnabled() {
-        guard settings.keyDisplayEnabled else { return }
+        guard !privacyScreenActive, settings.keyDisplayEnabled else { return }
         guard keyDisplay == nil else { return }
         let controller = KeyDisplayController()
         let installed = controller.start(

@@ -13,6 +13,13 @@ extension AppSettings {
         payload[Key.retentionDays] = retentionDays
         payload[Key.autoImportEnabled] = autoImportEnabled
         payload[Key.autoImportKeepOriginal] = autoImportKeepOriginal
+        // A portable profile must not reveal a private file or select an
+        // unrelated picture already stored on the destination Mac.
+        payload[Key.privacyWallpaper] = (privacyWallpaper == .custom ? .automatic : privacyWallpaper).rawValue
+        payload[Key.privacyRequiresAuthentication] = privacyRequiresAuthentication
+        payload[Key.privacyHidesCursor] = privacyHidesCursor
+        payload[Key.privacyPreventsSleep] = privacyPreventsSleep
+        payload[Key.privacyKeepsDisplayAwake] = privacyKeepsDisplayAwake
         for (key, value) in shortcutValues { payload[key] = value }
         return payload
     }
@@ -93,7 +100,10 @@ extension AppSettings {
                 guard let count = preferenceInteger(value), count > 0 else { throw invalid }
             case Key.retentionDays:
                 guard let days = preferenceInteger(value), days >= 0 else { throw invalid }
-            case Key.autoImportEnabled, Key.autoImportKeepOriginal:
+            case Key.privacyWallpaper:
+                guard let raw = value as? String, let choice = PrivacyWallpaper(rawValue: raw), choice != .custom else { throw invalid }
+            case Key.autoImportEnabled, Key.autoImportKeepOriginal, Key.privacyRequiresAuthentication,
+                 Key.privacyHidesCursor, Key.privacyPreventsSleep, Key.privacyKeepsDisplayAwake:
                 guard preferenceBoolean(value) != nil else { throw invalid }
             default:
                 break

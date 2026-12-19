@@ -639,6 +639,14 @@ final class CaptureOverlayController {
         scrollPointerTimer = nil
     }
 
+    private var privacyScreenActive = false
+
+    func setPrivacyScreenActive(_ active: Bool) {
+        privacyScreenActive = active
+        if active { releaseScrollCommands() }
+        else if scrollPassthroughRequested { installScrollCommands() }
+    }
+
     /// Register bare Esc for the click-through window of a scroll session.
     ///
     /// The handler funnels into `CaptureOverlayView.handleScrollEscape()`, so
@@ -648,7 +656,7 @@ final class CaptureOverlayController {
     /// activation back. Carbon hot keys are the app's existing transport and
     /// need no Accessibility grant.
     private func installScrollCommands() {
-        guard scrollCommands.isEmpty else { return }
+        guard !privacyScreenActive, scrollCommands.isEmpty else { return }
         scrollCommands = GlobalHotKeyCenter.shared.registerScrollCommands { [weak self] key in
             guard let self, !self.didFinish else { return }
             _ = self.entries.first(where: { $0.view.isScrollActive })?.view.handleScrollKey(key)

@@ -85,6 +85,10 @@ def build(source, staged, identity):
         "--output-partial-info-plist", icon.parent / "partial.plist", "--compile", assets)
     require((assets / "Assets.car").stat().st_size > 0, "Missing compiled icon")
     shutil.copyfile(resources / "AppIcon.icns", assets / "AppIcon.icns")
+    wallpapers = assets / "PrivacyWallpapers"
+    wallpapers.mkdir()
+    for name in ("portrait.png", "wide.png", "standard.png"):
+        shutil.copyfile(resources / "PrivacyWallpapers" / name, wallpapers / name)
     run("codesign", "--force", "--sign", identity, "--timestamp=none", staged)
     signed = fingerprint(staged)
     require(signed[:2] == (identity, (resources / "Info.plist").read_bytes()),

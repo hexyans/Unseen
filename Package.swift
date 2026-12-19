@@ -13,6 +13,7 @@ let package = Package(
         .executableTarget(
             name: "Unseen",
             path: "Sources",
+            resources: [.copy("../Resources/PrivacyWallpapers")],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ],

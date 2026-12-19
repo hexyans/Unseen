@@ -46,6 +46,7 @@ final class AppModel {
     private(set) var accessibilityTrusted: Bool = PasteboardWriter.isAccessibilityTrusted
 
     /// UI callbacks, wired up by `AppDelegate`.
+    @ObservationIgnored var onRequestPrivacyScreen: (() -> Void)?
     @ObservationIgnored var onRequestClose: (() -> Void)?
     @ObservationIgnored var onRequestMainWindow: (() -> Void)?
     @ObservationIgnored var onRequestQuit: (() -> Void)?
@@ -98,7 +99,7 @@ final class AppModel {
 
     /// `~/Library/Application Support/Unseen`, overridable with the
     /// `UNSEEN_HOME` environment variable (portable / testing use).
-    static func resolveStorageDirectory() -> URL {
+    nonisolated static func resolveStorageDirectory() -> URL {
         let environment = ProcessInfo.processInfo.environment
         if let override = environment["UNSEEN_HOME"], !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)

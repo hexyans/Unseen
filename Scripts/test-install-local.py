@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise local installation in temporary directories without macOS tools."""
 from contextlib import redirect_stdout
+import filecmp
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import os
@@ -50,6 +51,26 @@ class InstallTests(unittest.TestCase):
             install.deploy(self.current, self.staged, self.backups, "old", "new", check_tip)
         self.assertEqual(self.swap.called, swapped)
         self.assertEqual(fingerprint(self.current), "old")
+
+    def test_build_includes_privacy_wallpapers_before_signing(self):
+        (self.root / "Unseen").touch()
+        source = Path(__file__).resolve().parents[1]
+        assets = self.staged / "Contents/Resources"
+        signed_files = []
+
+        def simulate(*args):
+            if args[0] == "xcrun":
+                (assets / "Assets.car").write_bytes(b"icon")
+            if args[0] == "codesign":
+                signed_files.extend((assets / "PrivacyWallpapers").glob("*.png"))
+
+        signed = ("identity", (source / "Resources/Info.plist").read_bytes(), "digest")
+        with patch.object(install, "run", simulate), patch.object(install, "fingerprint", return_value=signed), \
+                patch.object(subprocess, "check_output", return_value=str(self.root)):
+            self.assertEqual(install.build(source, self.staged, "identity"), signed)
+        self.assertCountEqual([file.name for file in signed_files], ["portrait.png", "wide.png", "standard.png"])
+        for file in signed_files:
+            self.assertTrue(filecmp.cmp(file, source / "Resources/PrivacyWallpapers" / file.name, shallow=False))
 
     def test_success_keeps_original_backup(self):
         with redirect_stdout(StringIO()):

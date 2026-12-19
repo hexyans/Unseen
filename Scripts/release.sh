@@ -212,6 +212,8 @@ xcrun actool "$ICON_BUILD/AppIcon.icon" --platform macosx --target-device mac \
 [ -s "$STAGED_APP/Contents/Resources/Assets.car" ] || die "missing native app icon"
 # Keep the transparent menu bar and legacy icon in place of actool's flattened copy.
 cp "$ICON" "$STAGED_APP/Contents/Resources/AppIcon.icns"
+mkdir -p "$STAGED_APP/Contents/Resources/PrivacyWallpapers"
+cp "$ROOT/Resources/PrivacyWallpapers/"{portrait,wide,standard}.png "$STAGED_APP/Contents/Resources/PrivacyWallpapers/"
 xattr -cr "$STAGED_APP" 2>/dev/null || true
 chmod +x "$STAGED_APP/Contents/MacOS/$APP_NAME"
 
@@ -270,6 +272,10 @@ cmp -s "$STAGED_APP/Contents/MacOS/$APP_NAME" "$MOUNTED_APP/Contents/MacOS/$APP_
   || die "executable in the DMG does not match the signed app"
 cmp -s "$ICON" "$MOUNTED_APP/Contents/Resources/AppIcon.icns" \
   || die "AppIcon.icns in the DMG does not match Resources/AppIcon.icns"
+for file in portrait.png wide.png standard.png; do
+  cmp -s "$ROOT/Resources/PrivacyWallpapers/$file" "$MOUNTED_APP/Contents/Resources/PrivacyWallpapers/$file" \
+    || die "Privacy wallpaper mismatch in the DMG: $file"
+done
 [ -L "$MOUNT_POINT/Applications" ] && [ "$(readlink "$MOUNT_POINT/Applications")" = /Applications ] \
   || die "Applications link is missing or invalid"
 codesign --verify --deep --strict --all-architectures "$MOUNTED_APP" \
