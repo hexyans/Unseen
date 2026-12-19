@@ -89,6 +89,7 @@ enum OverlaySelfTest {
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
         if focused == "settings-architecture-offscreen" {
             await runPrivacyPanelTests()
+            await runWallpaperGalleryTests(into: outputDirectory)
             runShortcutProfileTests()
             runStatusMenuShortcutTests(into: outputDirectory)
             runSettingsArchitectureTests(into: outputDirectory)
@@ -10203,7 +10204,7 @@ enum OverlaySelfTest {
         promptWindows.restore()
         check("privacy: cancelling authentication restores the original HUD level once",
               hud.level == .screenSaver && !hud.isVisible)
-        await PrivacyWallpaperPreviews.shared.load()
+        try? await PrivacyWallpaperPreviews.shared.load()
         check("privacy: all three wallpaper previews decode", PrivacyWallpaperPreviews.shared.images.count == 3)
         for frame in [CGRect(x: -320, y: 5, width: 320, height: 180),
                       CGRect(x: 0, y: 0, width: 320, height: 200),
@@ -10220,6 +10221,67 @@ enum OverlaySelfTest {
             check("privacy: wallpaper loads at the expected orientation without presenting", size == frame.size && !panel.isVisible,
                   "image=\(String(describing: size)) expected=\(frame.size)")
             panel.retire()
+        }
+    }
+
+    private static func runWallpaperGalleryTests(into directory: URL) async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "UnseenGallery-\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("privacy gallery: isolated preferences", false)
+            return
+        }
+        let previousHome = ProcessInfo.processInfo.environment["UNSEEN_HOME"]
+        guard setenv("UNSEEN_HOME", root.path, 1) == 0 else {
+            check("privacy gallery: isolated storage", false)
+            return
+        }
+        defer {
+            if let previousHome { setenv("UNSEEN_HOME", previousHome, 1) }
+            else { unsetenv("UNSEEN_HOME") }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let settings = AppSettings(defaults: defaults)
+        let gallery = PrivacyWallpaperPreviews(store: .local)
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try await gallery.load()
+            var urls: [URL] = []
+            for (index, color) in [NSColor.systemTeal, .systemOrange, .systemIndigo, .systemPink, .systemGreen].enumerated() {
+                guard let sample = solidImage(width: index == 4 ? 100 : 160, height: 100, color: color) else { continue }
+                let url = root.appendingPathComponent("sample-\(index).png")
+                writePNG(sample, to: url)
+                urls.append(url)
+            }
+            let failures = await gallery.importImages(from: urls, settings: settings)
+            check("privacy gallery: batch import fills a second row with distinct cached thumbnails",
+                  failures.isEmpty && Set(gallery.customIDs).count == 5 &&
+                  gallery.customIDs.allSatisfy { gallery.cachedThumbnail(for: .custom($0)) != nil })
+            guard let last = gallery.customIDs.last else { return }
+            settings.privacyWallpaper = .custom(last)
+            let shield = PrivacyPanel(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
+            for (choice, width) in [(settings.privacyWallpaper, 100), (.custom(gallery.customIDs[0]), 160)] {
+                shield.refresh(choice, scale: 1)
+                await shield.load?.value
+                let size = (shield.contentView as? NSImageView)?.image?.size
+                check("privacy gallery: shield switches to custom image of width \(width)",
+                      !shield.isVisible && size == CGSize(width: width, height: 100))
+            }
+            shield.retire()
+            let hosting = NSHostingView(rootView: GroupSlab {
+                PrivacyWallpaperPicker(settings: settings, previews: gallery)
+            }.padding(16).frame(width: 526).background(Color(nsColor: .windowBackgroundColor)))
+            hosting.setFrameSize(hosting.fittingSize)
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                let name = appearance == .aqua ? "light" : "dark"
+                let url = directory.appendingPathComponent("privacy-gallery-\(name).png")
+                if let image = renderImage(of: hosting, appearance: appearance) { writePNG(image, to: url) }
+                check("privacy gallery: \(name) layout includes the second row offscreen",
+                      hosting.window == nil && hosting.bounds.height > 380 && FileManager.default.fileExists(atPath: url.path))
+            }
+        } catch {
+            check("privacy gallery: synthetic fixtures", false, error.localizedDescription)
         }
     }
 
