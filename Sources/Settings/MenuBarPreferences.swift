@@ -114,6 +114,9 @@ extension AppSettings {
         if !order.contains(.windowPlacement), let neighbor = order.firstIndex(of: .windowResize) {
             order.insert(.windowPlacement, at: neighbor + 1)
         }
+        if !order.contains(.privacyScreen), let neighbor = order.firstIndex(of: .camera) {
+            order.insert(.privacyScreen, at: neighbor + 1)
+        }
         for entry in MenuBarEntry.allCases where !order.contains(entry) {
             order.append(entry)
         }

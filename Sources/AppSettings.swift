@@ -90,6 +90,21 @@ final class AppSettings {
     var ignorePasswordManagers: Bool {
         didSet { defaults.set(ignorePasswordManagers, forKey: Key.ignorePasswordManagers) }
     }
+    var privacyWallpaper: PrivacyWallpaper {
+        didSet { defaults.set(privacyWallpaper.rawValue, forKey: Key.privacyWallpaper) }
+    }
+    var privacyRequiresAuthentication: Bool {
+        didSet { defaults.set(privacyRequiresAuthentication, forKey: Key.privacyRequiresAuthentication) }
+    }
+    var privacyHidesCursor: Bool {
+        didSet { defaults.set(privacyHidesCursor, forKey: Key.privacyHidesCursor) }
+    }
+    var privacyPreventsSleep: Bool {
+        didSet { defaults.set(privacyPreventsSleep, forKey: Key.privacyPreventsSleep) }
+    }
+    var privacyKeepsDisplayAwake: Bool {
+        didSet { defaults.set(privacyKeepsDisplayAwake, forKey: Key.privacyKeepsDisplayAwake) }
+    }
     var captureImages: Bool {
         didSet { defaults.set(captureImages, forKey: Key.captureImages) }
     }
@@ -680,6 +695,11 @@ final class AppSettings {
         retentionDays = Self.storedRetentionDays(in: defaults)
         ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
         ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
+        privacyWallpaper = defaults.string(forKey: Key.privacyWallpaper).flatMap(PrivacyWallpaper.init(rawValue:)) ?? .automatic
+        privacyRequiresAuthentication = Self.preferenceBoolean(defaults.object(forKey: Key.privacyRequiresAuthentication)) ?? false
+        privacyHidesCursor = Self.preferenceBoolean(defaults.object(forKey: Key.privacyHidesCursor)) ?? true
+        privacyPreventsSleep = Self.preferenceBoolean(defaults.object(forKey: Key.privacyPreventsSleep)) ?? true
+        privacyKeepsDisplayAwake = Self.preferenceBoolean(defaults.object(forKey: Key.privacyKeepsDisplayAwake)) ?? true
         captureImages = defaults.bool(forKey: Key.captureImages)
         maxImageBytes = defaults.integer(forKey: Key.maxImageBytes)
         autoPaste = defaults.bool(forKey: Key.autoPaste)
@@ -805,6 +825,11 @@ final class AppSettings {
         retentionDays = Self.storedRetentionDays(in: defaults)
         ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
         ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
+        privacyWallpaper = defaults.string(forKey: Key.privacyWallpaper).flatMap(PrivacyWallpaper.init(rawValue:)) ?? .automatic
+        privacyRequiresAuthentication = Self.preferenceBoolean(defaults.object(forKey: Key.privacyRequiresAuthentication)) ?? false
+        privacyHidesCursor = Self.preferenceBoolean(defaults.object(forKey: Key.privacyHidesCursor)) ?? true
+        privacyPreventsSleep = Self.preferenceBoolean(defaults.object(forKey: Key.privacyPreventsSleep)) ?? true
+        privacyKeepsDisplayAwake = Self.preferenceBoolean(defaults.object(forKey: Key.privacyKeepsDisplayAwake)) ?? true
         captureImages = defaults.bool(forKey: Key.captureImages)
         maxImageBytes = defaults.integer(forKey: Key.maxImageBytes)
         autoPaste = defaults.bool(forKey: Key.autoPaste)

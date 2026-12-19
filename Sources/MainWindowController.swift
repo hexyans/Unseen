@@ -252,6 +252,7 @@ enum PageGroupID {
     static let usageWeek = "usage-week"
     static let usageSummary = "usage-summary"
 
+    static let privacyScreen = "privacy-screen"
     static let privacyFilter = "privacy-filter"
     static let privacyIgnore = "privacy-ignore"
 
@@ -435,6 +436,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
             ]
         case .privacy:
             [
+                PageGroup(id: PageGroupID.privacyScreen, title: "隐私屏保", symbol: HotKeyBindingID.privacyScreen.symbol),
                 PageGroup(id: PageGroupID.privacyFilter, title: "过滤规则", symbol: "line.3.horizontal.decrease.circle"),
                 PageGroup(id: PageGroupID.privacyIgnore, title: "永不记录的应用", symbol: "hand.raised.slash")
             ]

@@ -88,6 +88,7 @@ enum OverlaySelfTest {
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
         if focused == "settings-architecture-offscreen" {
+            await runPrivacyPanelTests()
             runShortcutProfileTests()
             runStatusMenuShortcutTests(into: outputDirectory)
             runSettingsArchitectureTests(into: outputDirectory)
@@ -1047,7 +1048,7 @@ enum OverlaySelfTest {
 
     private static func runShortcutProfileTests() {
         check("shortcuts: recording is first in the tools group",
-              HotKeyGroup.tools.members == [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement])
+              HotKeyGroup.tools.members == [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement, .privacyScreen])
         check("shortcuts: scrolling capture sits between full screen and instant capture",
               HotKeyGroup.capture.members == [.region, .window, .capturePreset, .fullScreen,
                                               .scroll, .instantWindow, .instantFullScreen, .beautify])
@@ -1063,7 +1064,7 @@ enum OverlaySelfTest {
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
             .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
-            .windowResize: "⌘O", .windowPlacement: "⌃ Control", .openPanel: "⌘P", .pin: "⇧⌘P"
+            .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥⇧P", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
               !settings.captureCursor && settings.captureCornerRadiusEnabled && settings.exportCornerRadius == 12
@@ -10187,6 +10188,29 @@ enum OverlaySelfTest {
                 && !settings.captureShadowEnabled)
     }
 
+    // Use detached windows and synthetic geometry only. No event taps,
+    // activation, live screen reads, sleep assertions or authentication.
+    private static func runPrivacyPanelTests() async {
+        await PrivacyWallpaperPreviews.shared.load()
+        check("privacy: all three wallpaper previews decode", PrivacyWallpaperPreviews.shared.images.count == 3)
+        for frame in [CGRect(x: -320, y: 5, width: 320, height: 180),
+                      CGRect(x: 0, y: 0, width: 320, height: 200),
+                      CGRect(x: 320, y: -80, width: 180, height: 320)] {
+            let panel = PrivacyPanel(frame: frame)
+            check("privacy: full-frame opaque black shield accepts mouse and keyboard",
+                  !panel.isVisible && panel.isOpaque && panel.backgroundColor == .black &&
+                  panel.canBecomeKey && !panel.ignoresMouseEvents && !panel.hidesOnDeactivate &&
+                  panel.constrainFrameRect(frame, to: nil) == frame && panel.level.rawValue > NSWindow.Level.screenSaver.rawValue &&
+                  panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]))
+            panel.refresh(.automatic, scale: 1)
+            await panel.load?.value
+            let size = (panel.contentView as? NSImageView)?.image?.size
+            check("privacy: wallpaper loads at the expected orientation without presenting", size == frame.size && !panel.isVisible,
+                  "image=\(String(describing: size)) expected=\(frame.size)")
+            panel.retire()
+        }
+    }
+
     private static func runSettingsArchitectureTests(into directory: URL) {
         runSettingsNavigationTests()
         print("[settings] --- middle-column page groups ---")
@@ -10443,8 +10467,8 @@ enum OverlaySelfTest {
         // actual NSMenu the status item installs.
         print("[settings] --- status menu contents ---")
         check(
-            "menu bar: the sixteen configurable rows keep a stable default order",
-            MenuBarEntry.defaultOrder.count == 16
+            "menu bar: the seventeen configurable rows keep a stable default order",
+            MenuBarEntry.defaultOrder.count == 17
                 && MenuBarEntry.defaultOrder == MenuBarEntry.allCases,
             "count=\(MenuBarEntry.defaultOrder.count)"
         )
@@ -16182,6 +16206,7 @@ enum OverlaySelfTest {
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
             (.windowPlacement, "", [], ""),
+            (.privacyScreen, "P", [.option, .shift], "⌥⇧P"),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),
@@ -16448,6 +16473,11 @@ enum OverlaySelfTest {
         // name column; the anchors themselves are measured.
         let pagePadding: CGFloat = 22
 
+        let privacy = render(section: .privacy, groupID: PageGroupID.privacyScreen, width: pane, height: 860)
+        check("privacy: settings show the shortcut, wallpapers and power controls",
+              countSubviews(of: GroupSlabMarkerView.self, in: privacy.hosting) == 3 &&
+              write(privacy.image, as: "privacy-settings.png") > 0)
+
         let page = render(width: pane)
         let pageAnchors = anchors(in: page.hosting)
         let slots = pageAnchors.filter { $0.column == .shortcut }
@@ -16570,7 +16600,7 @@ enum OverlaySelfTest {
             HotKeyGroup.allCases.flatMap(\.members) == HotKeyBindingID.allCases
                 && HotKeyGroup.annotationTools.members.count == 12
                 && HotKeyGroup.capture.members.count == 8
-                && HotKeyGroup.tools.members.count == 6
+                && HotKeyGroup.tools.members.count == 7
                 && HotKeyGroup.application.members.count == 9,
             "blocks=" + HotKeyGroup.allCases
                 .map { "\($0.rawValue):\($0.members.count)" }.joined(separator: " ")

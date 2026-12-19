@@ -54,6 +54,8 @@ extension AppSettings {
               Key.windowResizeHotKeyKeyCode, Key.windowResizeHotKeyModifiers),
         .init(.windowPlacement, .windowPlacement, .windowPlacement,
               Key.windowPlacementHotKeyKeyCode, Key.windowPlacementHotKeyModifiers),
+        .init(.privacyScreen, .privacyScreen, .privacyScreen,
+              Key.privacyScreenHotKeyKeyCode, Key.privacyScreenHotKeyModifiers),
         .init(.capturePreset, .capturePreset, .capturePreset,
               Key.capturePresetHotKeyKeyCode, Key.capturePresetHotKeyModifiers),
         .init(.delayCapture, .delayCapture, .delayCapture,
@@ -206,6 +208,7 @@ extension AppSettings {
     var keyDisplayHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.keyDisplay).configuration }
     var windowResizeHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.windowResize).configuration }
     var windowPlacementHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.windowPlacement).configuration }
+    var privacyScreenHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.privacyScreen).configuration }
     var capturePresetHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.capturePreset).configuration }
     var delayCaptureHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.delayCapture).configuration }
     var multiWindowHotKeyConfiguration: HotKeyConfiguration { hotKeyState(.multiWindow).configuration }

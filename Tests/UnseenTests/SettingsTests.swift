@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Testing
 @testable import Unseen
@@ -11,21 +12,66 @@ struct SettingsTests {
         try body(AppSettings(defaults: defaults), defaults, suite)
     }
 
-    @Test func factoryProfileAddsOnlyLightShadowStyleToExistingRelease() throws {
+    @Test func factoryProfilePreservesExistingReleaseDefaults() throws {
         let url = try #require(Bundle.module.url(forResource: "Defaults-1.6.4", withExtension: "plist",
                                                  subdirectory: "Fixtures"))
         var profile = try #require(try PropertyListSerialization.propertyList(
             from: Data(contentsOf: url), format: nil
         ) as? [String: Any])
         profile["captureShadowStyle"] = "light"
-        let expected = profile as NSDictionary
+        profile["privacyWallpaper"] = "automatic"
+        profile["privacyRequiresAuthentication"] = false
+        profile["privacyHidesCursor"] = true
+        profile["privacyPreventsSleep"] = true
+        profile["privacyKeepsDisplayAwake"] = true
+        profile["privacyScreenHotKeyKeyCode"] = kVK_ANSI_P
+        profile["privacyScreenHotKeyModifiers"] = optionKey | shiftKey
+        let savedOrder = try #require(profile["menuBarItemOrder"] as? [String])
+        var upgradedOrder = savedOrder
+        upgradedOrder.insert("privacyScreen", at: try #require(savedOrder.firstIndex(of: "about")))
         try withSettings { settings, _, _ in
             #expect(settings.captureShadowStyle == .light)
-            #expect(expected.isEqual(to: settings.exportPreferences()))
+            profile["menuBarItemOrder"] = upgradedOrder
+            #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
             settings.recordHotKeyModifiers = 0
             settings.recordingSystemAudio = true
             try settings.readPreferences(from: url)
-            #expect(expected.isEqual(to: settings.exportPreferences()))
+            #expect(settings.menuBarOrderValue.map(\.rawValue) == upgradedOrder)
+            profile["menuBarItemOrder"] = savedOrder
+            #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
+        }
+    }
+
+    @Test func privacyScreenPreferencesSurviveRestartBackupAndReset() throws {
+        try withSettings { settings, defaults, _ in
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appendingPathComponent("privacy.plist")
+            #expect(settings.privacyScreenHotKeyConfiguration == .privacyScreen)
+            #expect(MenuBarEntry.privacyScreen.hotKeyID == .privacyScreen)
+            #expect(HotKeyGroup.tools.members.contains(.privacyScreen))
+            settings.privacyWallpaper = .custom
+            #expect(settings.exportPreferences()["privacyWallpaper"] as? String == "automatic")
+            settings.privacyWallpaper = .wide
+            settings.privacyRequiresAuthentication = true
+            settings.privacyHidesCursor = false
+            settings.privacyPreventsSleep = false
+            settings.privacyKeepsDisplayAwake = false
+            let reopened = AppSettings(defaults: defaults)
+            #expect(reopened.privacyWallpaper == .wide && reopened.privacyRequiresAuthentication)
+            try reopened.writePreferences(to: url)
+            reopened.resetAll()
+            #expect(reopened.privacyWallpaper == .automatic && !reopened.privacyRequiresAuthentication)
+            #expect(reopened.privacyHidesCursor && reopened.privacyPreventsSleep && reopened.privacyKeepsDisplayAwake)
+            try reopened.readPreferences(from: url)
+            #expect(reopened.privacyWallpaper == .wide && reopened.privacyRequiresAuthentication)
+            #expect(!reopened.privacyHidesCursor && !reopened.privacyPreventsSleep && !reopened.privacyKeepsDisplayAwake)
+
+            for invalid in [["privacyRequiresAuthentication": "no"], ["privacyWallpaper": "unknown"], ["privacyWallpaper": "custom"]] {
+                try PropertyListSerialization.data(fromPropertyList: invalid, format: .xml, options: 0).write(to: url)
+                #expect(throws: (any Error).self) { try reopened.readPreferences(from: url) }
+                #expect(reopened.privacyRequiresAuthentication && reopened.privacyWallpaper == .wide)
+            }
         }
     }
 
@@ -46,7 +92,7 @@ struct SettingsTests {
         try withSettings { settings, defaults, suite in
             #expect((defaults.persistentDomain(forName: suite) ?? [:]).isEmpty)
             let ids = HotKeyBindingID.allCases.filter(\.isGlobal)
-            #expect(ids.count == 23)
+            #expect(ids.count == 24)
             #expect(Set(AppSettings.globalShortcuts.map(\.id)) == Set(ids))
             let temporary: Set<HotKeyAction> = [
                 .scrollEscape, .scrollReturn, .scrollSpace, .scrollOCR, .scrollEnter,
@@ -127,12 +173,16 @@ struct SettingsTests {
         try withSettings { _, defaults, _ in
             defaults.set(-1, forKey: AppSettings.Key.maxItems)
             defaults.set("unknown", forKey: AppSettings.Key.captureShadowStyle)
+            defaults.set("unknown", forKey: AppSettings.Key.privacyWallpaper)
+            defaults.set("no", forKey: AppSettings.Key.privacyHidesCursor)
             defaults.set(-1, forKey: AppSettings.Key.recordHotKeyKeyCode)
             defaults.set(Int.max, forKey: AppSettings.Key.pinHotKeyModifiers)
             defaults.set(["text": ["keyCode": Int.max, "modifiers": 1]], forKey: AppSettings.Key.annotationToolHotKeys)
             let reopened = AppSettings(defaults: defaults)
             #expect(reopened.maxItems == 1000)
             #expect(reopened.captureShadowStyle == .light)
+            #expect(reopened.privacyWallpaper == .automatic && reopened.privacyHidesCursor)
+            #expect(reopened.exportPreferences()[AppSettings.Key.privacyWallpaper] as? String == "automatic")
             #expect(reopened.recordHotKeyConfiguration == .unbound)
             #expect(reopened.pinHotKeyConfiguration == .unbound)
             #expect(reopened.annotationToolConfiguration(.text) == .annotationTool(.text))

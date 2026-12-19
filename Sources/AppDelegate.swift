@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusIcon: NSImage?
     private var capture: CaptureCoordinator!
     private var isRecoveringRecording = false
+    private let privacyScreen = PrivacyScreenController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Offscreen overlay verification. Gated by an environment variable;
@@ -131,6 +132,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainWindow = MainWindowController(model: model, navigation: navigation)
         capture = CaptureCoordinator(model: model)
 
+        privacyScreen.onChange = { [weak self] covered in
+            guard let self else { return }
+            if covered {
+                windowPlacement.cancel()
+                panelController.hide()
+            }
+            GlobalHotKeyCenter.shared.setPrivacyScreenActive(covered)
+            capture.setPrivacyScreenActive(covered)
+        }
+        model.onRequestPrivacyScreen = { [weak self] in self?.startPrivacyScreen() }
         model.onRequestCapture = { [weak self] mode in self?.startCapture(mode) }
         model.onRequestClose = { [weak self] in self?.panelController.hide() }
         model.onRequestMainWindow = { [weak self] in self?.mainWindow.show(section: .history) }
@@ -139,7 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onCameraSettingsChanged = { [weak self] in self?.capture.applyCameraSettings() }
         model.onRequestApplyActivationPolicy = { [weak self] in self?.applyActivationPolicy() }
         // 相册: the watcher's optional "打开面板", and the album page's "去设置".
-        model.onRequestOpenPanel = { [weak self] in self?.panelController.show() }
+        model.onRequestOpenPanel = { [weak self] in
+            guard let self, !privacyScreen.isActive else { return }
+            panelController.show()
+        }
         model.onRequestShowMessage = { message in
             let alert = NSAlert()
             alert.messageText = "无法存入「照片」"
@@ -477,6 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Clicking the Dock icon (or re-launching) brings the window back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard !privacyScreen.isActive else { return false }
         mainWindow.showFrontmost()
         return true
     }
@@ -574,6 +589,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             resultAlert.runModal()
         }
     }
+
+    @objc func startPrivacyScreen() {
+        guard !privacyScreen.isActive else { return }
+        let shortcut = model.settings.privacyScreenHotKeyConfiguration
+        if !KeyCodeFormatter.isUsableGlobalHotKey(shortcut.modifiers) || model.hotKeyRegistrationErrors[shortcut] != nil {
+            let alert = NSAlert()
+            alert.messageText = "请记住备用退出快捷键"
+            alert.informativeText = "常用快捷键未绑定或被占用。开启后，按 \(PrivacyInputPolicy.backupShortcut.displayString) 退出隐私屏保。"
+            alert.addButton(withTitle: "开启")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try privacyScreen.start(settings: model.settings)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "未开启隐私屏保"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "好")
+            if error as? PrivacyScreenController.StartError == .input {
+                alert.addButton(withTitle: "打开辅助功能设置")
+            }
+            if alert.runModal() == .alertSecondButtonReturn {
+                _ = KeyEventMonitor.requestAccessibilityPermission()
+                KeyEventMonitor.openAccessibilitySettings()
+            }
+        }
+    }
+
     @objc func resizeWindowFromMenu(_ sender: NSMenuItem?) {
         windowResizePanel.show(for: windowTargetPID(sender))
     }
@@ -697,6 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard let model else { return }
+        privacyScreen.stop()
         model.stopMonitoring()
         model.pinboard.flushPendingChanges()
         DebugLog.log("terminating with \(model.pinboard.count) pin(s)")
@@ -858,6 +903,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let mode: WindowPlacementMode = settings.windowPlacementHotKeyConfiguration.isControlOnly ? .controlHeld : .held
             windowPlacement.begin(for: windowTargetPID(nil), mode: mode)
+        }
+
+        register(.privacyScreen) { [weak self] in
+            self?.startPrivacyScreen()
         }
 
         register(.capturePreset) { [weak self] in

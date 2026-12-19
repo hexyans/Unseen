@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real release script in disposable directories without signing or mounting."""
+import filecmp
 import os
 from pathlib import Path
 import plistlib
@@ -72,9 +73,13 @@ class ReleaseTests(unittest.TestCase):
                     if [[ ${FAIL_AT:-} == create ]]; then exit 2; fi ;;
                 verify) [[ ${FAIL_AT:-} != verify ]] ;;
                 attach)
-                    if [[ ${FAIL_AT:-} == mounted-version ]]; then
+                    if [[ ${FAIL_AT:-} == mounted-version || ${FAIL_AT:-} == mounted-wallpaper ]]; then
                         cp -R "$(cat "$PWD/bin/stage")/Unseen.app" "${!#}/Unseen.app"
-                        echo stale >> "${!#}/Unseen.app/Contents/Info.plist"
+                        if [[ $FAIL_AT == mounted-version ]]; then
+                            echo stale >> "${!#}/Unseen.app/Contents/Info.plist"
+                        else
+                            echo stale >> "${!#}/Unseen.app/Contents/Resources/PrivacyWallpapers/wide.png"
+                        fi
                     else
                         ln -s "$(cat "$PWD/bin/stage")/Unseen.app" "${!#}/Unseen.app"
                     fi
@@ -127,7 +132,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertFalse(self.dmg.exists())
 
     def test_rejects_incomplete_or_wrong_mounted_contents(self):
-        for failure in ("mounted-version", "applications-link"):
+        for failure in ("mounted-version", "mounted-wallpaper", "applications-link"):
             with self.subTest(failure=failure):
                 result = self.release(FAIL_AT=failure)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -175,6 +180,9 @@ class ReleaseTests(unittest.TestCase):
         expected.update(CFBundleShortVersionString=self.next, CFBundleVersion=str(self.build + 1))
         self.assertEqual(plistlib.loads(self.plist.read_bytes()), expected)
         self.assertEqual((self.app / "Contents/Info.plist").read_bytes(), self.plist.read_bytes())
+        for name in ("portrait", "wide", "standard"):
+            wallpaper = Path("Resources/PrivacyWallpapers") / f"{name}.png"
+            self.assertTrue(filecmp.cmp(self.app / "Contents" / wallpaper, ROOT / wallpaper, shallow=False))
         self.assertEqual(list(self.dist.glob(".release*")), [])
 
 

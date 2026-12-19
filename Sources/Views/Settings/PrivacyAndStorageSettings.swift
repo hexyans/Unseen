@@ -5,7 +5,8 @@ extension SettingsView {
     // MARK: - 隐私
 
     var privacyTab: some View {
-        page("哪些内容不进入历史记录。") {
+        page(isSelected(PageGroupID.privacyScreen) ? "用壁纸遮挡所有屏幕，后台任务继续运行。" : "哪些内容不进入历史记录。") {
+            if isSelected(PageGroupID.privacyScreen) { privacyScreenGroups }
             if isSelected(PageGroupID.privacyFilter) { privacyFilterGroup }
             if isSelected(PageGroupID.privacyIgnore) { privacyIgnoreGroup }
         }

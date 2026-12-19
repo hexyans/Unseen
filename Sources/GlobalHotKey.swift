@@ -25,6 +25,7 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let windowResize = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(cmdKey))
     static let controlOnly = HotKeyConfiguration(keyCode: UInt32(kVK_Control), modifiers: UInt32(controlKey))
     static let windowPlacement = controlOnly
+    static let privacyScreen = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | shiftKey))
 
     var isControlOnly: Bool { self == .controlOnly }
 
@@ -121,6 +122,7 @@ enum HotKeyAction: UInt32, CaseIterable {
     /// Temporary, like the scroll commands. Only active while recording or paused.
     case recordingReturn = 29
     case recordingEnter = 30
+    case privacyScreen = 31
 }
 
 /// Every row that owns a configurable shortcut, in the order the
@@ -162,6 +164,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
     case keyDisplay
     case windowResize
     case windowPlacement
+    case privacyScreen
 
     // 应用
     case openPanel
@@ -224,6 +227,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .keyDisplay: "按键显示"
         case .windowResize: "调整窗口大小"
         case .windowPlacement: "快捷放置窗口"
+        case .privacyScreen: "隐私屏保"
         case .record: "录屏"
         case .openPanel: "打开面板"
         case .pin: "钉图"
@@ -264,6 +268,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .keyDisplay: "keyboard"
         case .windowResize: "arrow.up.left.and.arrow.down.right"
         case .windowPlacement: "rectangle.split.2x2"
+        case .privacyScreen: "lock.display"
         case .record: "record.circle"
         case .openPanel: "doc.on.clipboard"
         case .pin: "pin.fill"
@@ -304,6 +309,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .keyDisplay: "在屏幕上显示按下的组合键"
         case .windowResize: "输入长和宽，调整当前窗口"
         case .windowPlacement: "按住快捷键，移动指针选择位置，松开放置窗口"
+        case .privacyScreen: "用壁纸遮挡所有屏幕，再按一次退出"
         case .record: "开始 / 停止整屏录制"
         case .openPanel: "打开剪贴板历史面板"
         case .pin: "不用打开面板，直接钉住最近一张图片"
@@ -362,7 +368,7 @@ enum HotKeyGroup: String, CaseIterable, Identifiable, Sendable {
                 .region, .window, .capturePreset, .fullScreen,
                 .scroll, .instantWindow, .instantFullScreen, .beautify
             ]
-        case .tools: [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement]
+        case .tools: [.record, .ocr, .colorPicker, .keyDisplay, .windowResize, .windowPlacement, .privacyScreen]
         case .application:
             [.openPanel, .pin, .pinClipboard, .togglePins, .openPins, .delayCapture, .multiWindow, .camera, .openSettings]
         }
@@ -475,6 +481,7 @@ final class GlobalHotKeyCenter {
     private var eventHandlerRef: EventHandlerRef?
     private var controlMonitor: WindowPlacementControlMonitor?
     private var modifierRecording = false
+    private var privacyScreenActive = false
     private(set) var lastErrors: [HotKeyAction: String] = [:]
 
     private init() {}
@@ -517,7 +524,7 @@ final class GlobalHotKeyCenter {
                     : "快捷放置需要辅助功能权限。请授权后返回 Unseen。"
                 return false
             }
-            if modifierRecording { monitor.setRecording(true) }
+            if modifierRecording || privacyScreenActive { monitor.setRecording(true) }
             heldHandlers[action] = held
             controlMonitor = monitor
             lastErrors[action] = nil
@@ -553,7 +560,13 @@ final class GlobalHotKeyCenter {
 
     func setModifierRecording(_ recording: Bool) {
         modifierRecording = recording
-        controlMonitor?.setRecording(recording)
+        controlMonitor?.setRecording(recording || privacyScreenActive)
+    }
+
+    func setPrivacyScreenActive(_ active: Bool) {
+        privacyScreenActive = active
+        if active { heldHandlers.values.forEach { $0.cancel() } }
+        controlMonitor?.setRecording(active || modifierRecording)
     }
 
     func unregister(_ action: HotKeyAction) {
@@ -618,6 +631,8 @@ final class GlobalHotKeyCenter {
     }
 
     private func fire(id: UInt32, pressed: Bool) {
+        // Also discard Carbon commands queued immediately before the shield.
+        guard !privacyScreenActive else { return }
         if let action = HotKeyAction(rawValue: id) {
             if pressed { handlers[action]?() }
         } else {

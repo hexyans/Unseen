@@ -25,6 +25,7 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
     case windowResize
     case windowPlacement
     case camera
+    case privacyScreen
     case about
     case settings
     case quit
@@ -46,6 +47,7 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .windowResize: HotKeyBindingID.windowResize.title
         case .windowPlacement: HotKeyBindingID.windowPlacement.title
         case .camera: "摄像头画中画"
+        case .privacyScreen: "开启隐私屏保"
         case .about: "关于"
         case .settings: "设置"
         case .quit: "退出"
@@ -67,6 +69,7 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .windowResize: HotKeyBindingID.windowResize.symbol
         case .windowPlacement: HotKeyBindingID.windowPlacement.symbol
         case .camera: "video"
+        case .privacyScreen: HotKeyBindingID.privacyScreen.symbol
         case .about: "info.circle"
         case .settings: "gearshape"
         case .quit: "power"
@@ -89,6 +92,7 @@ enum MenuBarEntry: String, CaseIterable, Identifiable, Sendable {
         case .windowResize: HotKeyBindingID.windowResize.detail
         case .windowPlacement: HotKeyBindingID.windowPlacement.detail
         case .camera: "录屏时显示摄像头画中画"
+        case .privacyScreen: HotKeyBindingID.privacyScreen.detail
         case .about: "版本与版权信息"
         case .settings: "固定显示，不能隐藏"
         case .quit: "固定显示，不能隐藏"
@@ -136,6 +140,7 @@ extension MenuBarEntry {
         case .windowResize: .windowResize
         case .windowPlacement: .windowPlacement
         case .camera: .camera
+        case .privacyScreen: .privacyScreen
         case .about, .settings, .quit: nil
         }
     }
@@ -361,6 +366,9 @@ enum AppMenuBuilder {
             )
             item.state = settings.cameraOverlayEnabled ? .on : .off
             return item
+
+        case .privacyScreen:
+            return add(to: menu, title, #selector(AppDelegate.startPrivacyScreen), "", target: target)
 
         case .about:
             return add(to: menu, title, #selector(AppDelegate.showAbout), "", target: target)
