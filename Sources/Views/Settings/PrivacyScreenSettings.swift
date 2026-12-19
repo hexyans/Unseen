@@ -44,8 +44,8 @@ extension SettingsView {
             }
         }
 
-        group("屏保壁纸", footer: "自动适配会按每块屏幕的比例选择内置壁纸。自定义图片只保存在本机。") {
-            PrivacyWallpaperPicker(selection: binding(\.privacyWallpaper))
+        group("屏保壁纸", footer: "自动适配会按每块屏幕的比例选择内置壁纸。支持一次导入多张图片，点选缩略图即可切换。") {
+            PrivacyWallpaperPicker(settings: settings)
         }
 
         group("显示与电源", footer: "这些设置仅在隐私屏保期间生效。") {
@@ -64,103 +64,158 @@ extension SettingsView {
     }
 }
 
-private struct PrivacyWallpaperPicker: View {
-    @Binding var selection: PrivacyWallpaper
-    private let previews = PrivacyWallpaperPreviews.shared
+struct PrivacyWallpaperPicker: View {
+    let settings: AppSettings
+    var previews = PrivacyWallpaperPreviews.shared
     @State private var showingPreview = false
-    @State private var importFailed = false
-    @State private var importError = ""
+    @State private var pendingDeletion: PrivacyWallpaperID?
+    @State private var errorMessage: String?
 
-    private var hasCustomImage: Bool { previews.images[.custom] != nil }
+    private var selection: PrivacyWallpaper { settings.privacyWallpaper }
+
+    private func title(for choice: PrivacyWallpaper) -> String {
+        guard let id = choice.customID, let index = previews.customIDs.firstIndex(of: id) else { return choice.title }
+        return "自定义 \(index + 1)"
+    }
 
     var body: some View {
-        choices
-        GroupDivider()
-        GroupRow(symbol: "photo", color: .blue, title: selection.title) {
-            NeutralCapsuleButton(
-                title: "放大预览", symbol: "plus.magnifyingglass",
-                isEnabled: !previews.isImporting && (selection != .custom || hasCustomImage)
-            ) { showingPreview = true }
-            NeutralCapsuleButton(
-                title: previews.isImporting ? "正在导入…" : hasCustomImage ? "替换图片…" : "导入图片…",
-                symbol: "square.and.arrow.down", isEnabled: !previews.isImporting
-            ) { chooseImage() }
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                ForEach(PrivacyWallpaper.presets, id: \.self) { choice in
+                    tile(choice, title: choice.title)
+                }
+            }
+            .padding(14)
+            GroupDivider()
+            GroupRow(symbol: "photo", color: .blue, title: title(for: selection)) {
+                NeutralCapsuleButton(
+                    title: "放大预览", symbol: "plus.magnifyingglass", isEnabled: !previews.isBusy
+                ) { showingPreview = true }
+                NeutralCapsuleButton(
+                    title: previews.progress ?? "导入图片…", symbol: "square.and.arrow.down",
+                    isEnabled: !previews.isBusy
+                ) { chooseImages() }
+            }
+            if !previews.customIDs.isEmpty {
+                GroupDivider()
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+                    ForEach(Array(previews.customIDs.enumerated()), id: \.element) { index, id in
+                        tile(.custom(id), title: "自定义 \(index + 1)")
+                    }
+                }
+                .padding(14)
+            }
+        }
+        .task {
+            do {
+                try await previews.load()
+                if let id = selection.customID, !previews.isBusy, !previews.customIDs.contains(id) {
+                    settings.privacyWallpaper = .automatic
+                }
+            } catch {
+                errorMessage = "未能读取自定义壁纸。\(error.localizedDescription)"
+            }
         }
         .sheet(isPresented: $showingPreview) {
             PrivacyWallpaperPreview(
-                selection: selection,
+                selection: selection, title: title(for: selection), previews: previews,
                 screenSize: NSApp.keyWindow?.screen?.frame.size ?? CGSize(width: 16, height: 10)
             )
         }
-        .alert("未能导入壁纸", isPresented: $importFailed) {
-            Button("好") {}
-        } message: {
-            Text(importError)
+        .alert("删除这张壁纸？", isPresented: Binding(
+            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+        ), presenting: pendingDeletion) { id in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                Task {
+                    do { try await previews.remove(id, settings: settings) }
+                    catch { errorMessage = "未能删除壁纸。\(error.localizedDescription)" }
+                }
+            }
+        } message: { id in
+            Text("只删除 Unseen 保存的「\(title(for: .custom(id)))」副本，原图会保留。"
+                 + (selection == .custom(id) ? "屏保将恢复为自动适配。" : ""))
         }
+        .alert("壁纸操作未完成", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好") {}
+        } message: { Text(errorMessage ?? "") }
     }
 
-    private func chooseImage() {
+    private func chooseImages() {
         guard let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.prompt = hasCustomImage ? "替换" : "导入"
-        panel.message = hasCustomImage ? "选择图片替换已导入的自定义壁纸。原文件不会被修改。" : "选择一张图片作为自定义壁纸。"
+        panel.allowsMultipleSelection = true
+        panel.prompt = "导入"
+        panel.message = "可选择多张图片，导入后将使用第一张成功导入的壁纸。"
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK else { return }
+            let urls = panel.urls
             Task {
-                do {
-                    try await previews.importImage(from: url)
-                    selection = .custom
-                } catch {
-                    importError = error.localizedDescription
-                    importFailed = true
+                let failures = await previews.importImages(from: urls, settings: settings)
+                if !failures.isEmpty {
+                    errorMessage = "已导入 \(urls.count - failures.count) 张，\(failures.count) 张未导入。\n"
+                        + failures.prefix(3).joined(separator: "\n")
                 }
             }
         }
     }
 
-    private var choices: some View {
-        HStack(spacing: 10) {
-            ForEach(PrivacyWallpaper.allCases, id: \.self) { wallpaper in
-                let needsImport = wallpaper == .custom && !hasCustomImage
-                let selected = selection == wallpaper && !needsImport
-                Button {
-                    if needsImport { chooseImage() }
-                    else { selection = wallpaper }
-                } label: {
-                    VStack(spacing: 6) {
-                        thumbnail(wallpaper, selected: selected)
-                        Text(wallpaper.title)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+    private func tile(_ choice: PrivacyWallpaper, title: String) -> some View {
+        let selected = selection == choice
+        return VStack(spacing: 5) {
+            Button { settings.privacyWallpaper = choice } label: {
+                WallpaperThumbnail(choice: choice, selected: selected, previews: previews)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("选用\(title)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help("选用\(title)")
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let id = choice.customID {
+                    Spacer(minLength: 0)
+                    Button { pendingDeletion = id } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .help("删除\(title)")
+                    .accessibilityLabel("删除\(title)")
                 }
-                .buttonStyle(.plain)
-                .disabled(previews.isImporting)
-                .help(needsImport ? "导入自定义壁纸" : wallpaper.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(14)
-        .task { await previews.load() }
+        .disabled(previews.isBusy)
     }
+}
 
-    private func thumbnail(_ wallpaper: PrivacyWallpaper, selected: Bool) -> some View {
+private struct WallpaperThumbnail: View {
+    let choice: PrivacyWallpaper
+    let selected: Bool
+    let previews: PrivacyWallpaperPreviews
+    @State private var image: CGImage?
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return shape
+        shape
             .fill(Color.primary.opacity(0.08))
             .frame(height: 76)
             .overlay {
-                if let image = previews.images[wallpaper] {
+                if let image = image ?? previews.cachedThumbnail(for: choice) {
                     Image(decorative: image, scale: 2)
                         .resizable()
                         .scaledToFit()
                 } else {
-                    Image(systemName: wallpaper == .automatic ? "display.2" : wallpaper == .custom ? "plus" : "photo")
+                    Image(systemName: choice == .automatic ? "display.2" : "photo")
                         .font(.system(size: 21))
                         .foregroundStyle(.secondary)
                 }
@@ -176,12 +231,16 @@ private struct PrivacyWallpaperPicker: View {
                         .padding(5)
                 }
             }
-            .accessibilityHidden(true)
+            .task(id: choice) {
+                if choice.customID != nil { image = await previews.thumbnail(for: choice) }
+            }
     }
 }
 
 private struct PrivacyWallpaperPreview: View {
     let selection: PrivacyWallpaper
+    let title: String
+    let previews: PrivacyWallpaperPreviews
     let screenSize: CGSize
     @Environment(\.dismiss) private var dismiss
     @State private var image: CGImage?
@@ -191,7 +250,7 @@ private struct PrivacyWallpaperPreview: View {
         let choice = selection.resolved(for: screenSize)
         VStack(spacing: 0) {
             HStack {
-                Text(selection == .automatic ? "自动适配 · \(choice.title)" : choice.title)
+                Text(selection == .automatic ? "自动适配 · \(choice.title)" : title)
                     .font(.headline)
                 Spacer()
                 NeutralCapsuleButton(title: "完成", emphasis: .primary) { dismiss() }
@@ -212,47 +271,8 @@ private struct PrivacyWallpaperPreview: View {
         .frame(width: 740, height: 500)
         .onExitCommand { dismiss() }
         .task {
-            image = await PrivacyWallpaperPreviews.shared.image(for: choice, maxPixelSize: 2048)
+            image = await previews.image(for: choice, maxPixelSize: 2048)
             failed = image == nil
         }
-    }
-}
-
-/// Reopening Settings should not decode all three 11K images again.
-@MainActor @Observable
-final class PrivacyWallpaperPreviews {
-    static let shared = PrivacyWallpaperPreviews(store: OverlaySelfTest.isRequested ? nil : .local)
-    private let store: PrivacyWallpaperStore?
-    private(set) var images: [PrivacyWallpaper: CGImage] = [:]
-    private(set) var isImporting = false
-
-    init(store: PrivacyWallpaperStore?) {
-        self.store = store
-    }
-
-    func load() async {
-        // Resolve the local slot before offering to import into it.
-        for choice in [PrivacyWallpaper.custom, .portrait, .wide, .standard] where images[choice] == nil {
-            guard !Task.isCancelled else { return }
-            let thumbnail = await image(for: choice, maxPixelSize: 320)
-            // An import may already have installed a newer thumbnail.
-            if images[choice] == nil { images[choice] = thumbnail }
-        }
-    }
-
-    func image(for choice: PrivacyWallpaper, maxPixelSize: Int) async -> CGImage? {
-        await Task.detached(priority: .utility) { [store] in
-            if choice == .custom { return store?.image(maxPixelSize: maxPixelSize) }
-            return choice.image(for: CGSize(width: 320, height: 180), maxPixelSize: maxPixelSize)
-        }.value
-    }
-
-    func importImage(from url: URL) async throws {
-        guard let store, !isImporting else { throw CocoaError(.fileWriteUnknown) }
-        isImporting = true
-        defer { isImporting = false }
-        images[.custom] = try await Task.detached(priority: .userInitiated) {
-            try store.importImage(from: url)
-        }.value
     }
 }

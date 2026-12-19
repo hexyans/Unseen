@@ -2,8 +2,43 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-enum PrivacyWallpaper: String, CaseIterable, Sendable {
-    case automatic, portrait, wide, standard, custom
+enum PrivacyWallpaper: RawRepresentable, Hashable, Sendable {
+    case automatic, portrait, wide, standard
+    case custom(PrivacyWallpaperID)
+
+    static let presets: [Self] = [.automatic, .portrait, .wide, .standard]
+
+    // Preserve the old "custom" selection and its wallpaper.png in place.
+    init?(rawValue: String) {
+        switch rawValue {
+        case "automatic": self = .automatic
+        case "portrait": self = .portrait
+        case "wide": self = .wide
+        case "standard": self = .standard
+        case "custom": self = .custom(.legacy)
+        default:
+            let prefix = "custom:"
+            guard rawValue.hasPrefix(prefix),
+                  let id = UUID(uuidString: String(rawValue.dropFirst(prefix.count))) else { return nil }
+            self = .custom(.imported(id))
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .automatic: "automatic"
+        case .portrait: "portrait"
+        case .wide: "wide"
+        case .standard: "standard"
+        case .custom(.legacy): "custom"
+        case .custom(.imported(let id)): "custom:\(id.uuidString)"
+        }
+    }
+
+    var customID: PrivacyWallpaperID? {
+        if case let .custom(id) = self { return id }
+        return nil
+    }
 
     var title: String {
         switch self {
@@ -26,7 +61,10 @@ enum PrivacyWallpaper: String, CaseIterable, Sendable {
     // Only command-line builds and tests use SwiftPM's separate resource bundle.
     func image(for size: CGSize, maxPixelSize: Int) -> CGImage? {
         guard maxPixelSize > 0 else { return nil }
-        if self == .custom { return PrivacyWallpaperStore.local.image(maxPixelSize: maxPixelSize) }
+        if let customID {
+            return PrivacyWallpaperStore.local.image(customID, maxPixelSize: maxPixelSize)
+                ?? Self.automatic.image(for: size, maxPixelSize: maxPixelSize)
+        }
         let packaged = Bundle.main.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL"
         let bundle = packaged ? Bundle.main : Bundle.module
         let name = resolved(for: size).rawValue

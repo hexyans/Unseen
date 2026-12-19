@@ -42,6 +42,24 @@ struct SettingsTests {
         }
     }
 
+    @Test func privacyWallpaperKeepsItsLocalIdentityButNeverExportsIt() throws {
+        try withSettings { settings, defaults, _ in
+            let raw = "custom:\(UUID().uuidString)"
+            let choice = try #require(PrivacyWallpaper(rawValue: raw))
+            settings.privacyWallpaper = choice
+            #expect(AppSettings(defaults: defaults).privacyWallpaper.rawValue == raw)
+            #expect(settings.exportPreferences()["privacyWallpaper"] as? String == "automatic")
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appendingPathComponent("preferences.plist")
+            try PropertyListSerialization.data(fromPropertyList: ["privacyWallpaper": raw],
+                                                format: .xml, options: 0).write(to: url)
+            #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
+            #expect(settings.privacyWallpaper == choice)
+            #expect(PrivacyWallpaper(rawValue: "custom:../image.png") == nil)
+        }
+    }
+
     @Test func privacyScreenPreferencesSurviveRestartBackupAndReset() throws {
         try withSettings { settings, defaults, _ in
             let root = try makeTestDirectory()
@@ -50,7 +68,9 @@ struct SettingsTests {
             #expect(settings.privacyScreenHotKeyConfiguration == .privacyScreen)
             #expect(MenuBarEntry.privacyScreen.hotKeyID == .privacyScreen)
             #expect(HotKeyGroup.tools.members.contains(.privacyScreen))
-            settings.privacyWallpaper = .custom
+            settings.privacyWallpaper = .custom(.legacy)
+            #expect(defaults.string(forKey: "privacyWallpaper") == "custom")
+            #expect(AppSettings(defaults: defaults).privacyWallpaper == .custom(.legacy))
             #expect(settings.exportPreferences()["privacyWallpaper"] as? String == "automatic")
             settings.privacyWallpaper = .wide
             settings.privacyRequiresAuthentication = true

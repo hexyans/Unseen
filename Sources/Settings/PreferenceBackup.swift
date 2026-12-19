@@ -15,7 +15,7 @@ extension AppSettings {
         payload[Key.autoImportKeepOriginal] = autoImportKeepOriginal
         // A portable profile must not reveal a private file or select an
         // unrelated picture already stored on the destination Mac.
-        payload[Key.privacyWallpaper] = (privacyWallpaper == .custom ? .automatic : privacyWallpaper).rawValue
+        payload[Key.privacyWallpaper] = (privacyWallpaper.customID == nil ? privacyWallpaper : .automatic).rawValue
         payload[Key.privacyRequiresAuthentication] = privacyRequiresAuthentication
         payload[Key.privacyHidesCursor] = privacyHidesCursor
         payload[Key.privacyPreventsSleep] = privacyPreventsSleep
@@ -101,7 +101,8 @@ extension AppSettings {
             case Key.retentionDays:
                 guard let days = preferenceInteger(value), days >= 0 else { throw invalid }
             case Key.privacyWallpaper:
-                guard let raw = value as? String, let choice = PrivacyWallpaper(rawValue: raw), choice != .custom else { throw invalid }
+                guard let raw = value as? String, let choice = PrivacyWallpaper(rawValue: raw),
+                      choice.customID == nil else { throw invalid }
             case Key.autoImportEnabled, Key.autoImportKeepOriginal, Key.privacyRequiresAuthentication,
                  Key.privacyHidesCursor, Key.privacyPreventsSleep, Key.privacyKeepsDisplayAwake:
                 guard preferenceBoolean(value) != nil else { throw invalid }

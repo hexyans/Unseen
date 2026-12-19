@@ -14,7 +14,7 @@ struct PrivacyWallpaperTests {
         #expect(PrivacyWallpaper.automatic.resolved(for: wide) == .wide)
         #expect(PrivacyWallpaper.automatic.resolved(for: notebook) == .standard)
         #expect(PrivacyWallpaper.wide.resolved(for: portrait) == .wide)
-        #expect(PrivacyWallpaper.custom.resolved(for: wide) == .custom)
+        #expect(PrivacyWallpaper.custom(.legacy).resolved(for: wide) == .custom(.legacy))
     }
 
     @Test func bundledImagesHaveExpectedOrientationAndDecodeAtPreviewSize() throws {
@@ -25,51 +25,67 @@ struct PrivacyWallpaperTests {
         }
     }
 
-    @Test func importedPhotoIsOrientedAndSurvivesSourceRemovalAndReplacement() throws {
+    @Test func importedPhotosKeepOrientationAndSurviveSourceRemovalAndFurtherImports() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let directory = root.appendingPathComponent("wallpapers")
         let store = PrivacyWallpaperStore(directory: directory)
-        #expect(!store.hasImage)
-        #expect(store.image(maxPixelSize: 32) == nil)
+        #expect(try store.list().isEmpty)
         let photo = root.appendingPathComponent("photo.jpg")
         try writePhoto(to: photo, orientation: .right)
-        let preview = try store.importImage(from: photo)
+        let (first, preview) = try store.importImage(from: photo)
         #expect(preview.width * 2 == preview.height && preview.height <= 320)
         try FileManager.default.removeItem(at: photo)
         let reopened = PrivacyWallpaperStore(directory: directory)
-        #expect(reopened.hasImage)
-        let portrait = try #require(reopened.image(maxPixelSize: 32))
+        #expect(try reopened.list() == [first])
+        let portrait = try #require(reopened.image(first, maxPixelSize: 32))
         #expect(portrait.width == 16 && portrait.height == 32)
         try writePhoto(to: photo, orientation: .up)
-        try reopened.importImage(from: photo)
-        let landscape = try #require(store.image(maxPixelSize: 32))
+        let second = try reopened.importImage(from: photo).id
+        let landscape = try #require(store.image(second, maxPixelSize: 32))
         #expect(landscape.width == 32 && landscape.height == 16)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 1)
+        #expect(try Set(store.list()) == [first, second])
+        #expect(store.image(first, maxPixelSize: 32)?.width == 16)
     }
 
-    @Test @MainActor func customPreviewUpdatesOnlyOnSuccessfulReplacement() async throws {
+    @Test @MainActor func batchImportSelectionPreviewAndDeletion() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = PrivacyWallpaperStore(directory: root.appendingPathComponent("wallpapers"))
         let previews = PrivacyWallpaperPreviews(store: store)
-        let photo = root.appendingPathComponent("photo.jpg")
-        try writePhoto(to: photo, orientation: .right)
-        try await previews.importImage(from: photo)
-        let first = try #require(previews.images[.custom])
-        #expect(first.height > first.width && !previews.isImporting)
-        try Data("invalid".utf8).write(to: photo)
-        do {
-            try await previews.importImage(from: photo)
-            Issue.record("Invalid replacement accepted")
-        } catch PrivacyWallpaperStore.ImportError.invalidImage {}
-        #expect(previews.images[.custom] === first && !previews.isImporting)
-        try writePhoto(to: photo, orientation: .up)
-        try await previews.importImage(from: photo)
-        try FileManager.default.removeItem(at: photo)
-        let current = try #require(previews.images[.custom])
-        let expanded = await previews.image(for: .custom, maxPixelSize: 2048)
-        #expect(current.width > current.height && expanded?.width == 64 && expanded?.height == 32)
+        let suite = "UnseenTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let a = root.appendingPathComponent("first.jpg")
+        let b = root.appendingPathComponent("second.jpg")
+        let bad = root.appendingPathComponent("bad.jpg")
+        try writePhoto(to: a, orientation: .right)
+        try writePhoto(to: b, orientation: .up)
+        try Data("broken".utf8).write(to: bad)
+        let failures = await previews.importImages(from: [bad, a, b], settings: settings)
+        #expect(failures.count == 1 && !previews.isBusy)
+        #expect(previews.customIDs.count == 2)
+        let first = try #require(settings.privacyWallpaper.customID)
+        let second = try #require(previews.customIDs.first { $0 != first })
+        let portrait = await previews.image(for: .custom(first), maxPixelSize: 2048)
+        #expect(portrait?.width == 32 && portrait?.height == 64)
+        settings.privacyWallpaper = .custom(second)
+        _ = await previews.importImages(from: [bad], settings: settings)
+        #expect(settings.privacyWallpaper == .custom(second))
+        try FileManager.default.removeItem(at: b)
+        let reopened = PrivacyWallpaperPreviews(store: store)
+        try await reopened.load()
+        #expect(Set(reopened.customIDs) == [first, second])
+        let current = AppSettings(defaults: defaults)
+        let expanded = await reopened.image(for: current.privacyWallpaper, maxPixelSize: 2048)
+        #expect(expanded?.width == 64 && expanded?.height == 32)
+        try await reopened.remove(first, settings: current)
+        #expect(current.privacyWallpaper == .custom(second))
+        #expect(reopened.customIDs == [second] && FileManager.default.fileExists(atPath: a.path))
+        try await reopened.remove(second, settings: current)
+        #expect(reopened.customIDs.isEmpty && current.privacyWallpaper == .automatic)
+        #expect(AppSettings(defaults: defaults).privacyWallpaper == .automatic)
     }
 
     @Test func rejectedImportsKeepPreviousWallpaper() throws {
@@ -78,15 +94,50 @@ struct PrivacyWallpaperTests {
         let store = PrivacyWallpaperStore(directory: root.appendingPathComponent("wallpapers"))
         let photo = root.appendingPathComponent("photo.jpg")
         try writePhoto(to: photo, orientation: .up)
-        try store.importImage(from: photo)
+        let id = try store.importImage(from: photo).id
         try Data("invalid".utf8).write(to: photo)
         #expect(throws: PrivacyWallpaperStore.ImportError.invalidImage) { _ = try store.importImage(from: photo) }
         let file = try FileHandle(forWritingTo: photo)
         try file.truncate(atOffset: 101 * 1024 * 1024)
         try file.close()
         #expect(throws: PrivacyWallpaperStore.ImportError.tooLarge) { _ = try store.importImage(from: photo) }
-        let image = try #require(store.image(maxPixelSize: 32))
+        #expect(try store.list() == [id])
+        let image = try #require(store.image(id, maxPixelSize: 32))
         #expect(image.width == 32 && image.height == 16)
+    }
+
+    @Test @MainActor func deletionOnlyChangesSelectionAfterRemovingTheCopy() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("custom", forKey: "privacyWallpaper")
+        let settings = AppSettings(defaults: defaults)
+        let store = PrivacyWallpaperStore(directory: root.appendingPathComponent("wallpapers"))
+        let photo = root.appendingPathComponent("photo.jpg")
+        try writePhoto(to: photo, orientation: .up)
+        let other = try store.importImage(from: photo).id
+        let legacy = store.directory.appendingPathComponent("wallpaper.png")
+        try FileManager.default.copyItem(at: photo, to: legacy)
+        let gallery = PrivacyWallpaperPreviews(store: store)
+        try await gallery.load()
+        let thumbnail = await gallery.thumbnail(for: settings.privacyWallpaper)
+        #expect(thumbnail != nil && gallery.customIDs == [other, .legacy])
+        try FileManager.default.removeItem(at: legacy)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: false)
+        do {
+            try await gallery.remove(.legacy, settings: settings)
+            Issue.record("A directory must never be deleted as a wallpaper.")
+        } catch is POSIXError {}
+        #expect(!gallery.isBusy && gallery.customIDs == [other, .legacy])
+        #expect(settings.privacyWallpaper == .custom(.legacy))
+        try FileManager.default.removeItem(at: legacy)
+        try FileManager.default.copyItem(at: photo, to: legacy)
+        try await gallery.remove(.legacy, settings: settings)
+        #expect(settings.privacyWallpaper == .automatic && gallery.customIDs == [other])
+        #expect(gallery.cachedThumbnail(for: .custom(.legacy)) == nil)
+        #expect(try store.list() == [other])
     }
 
     private func writePhoto(to url: URL, orientation: CGImagePropertyOrientation) throws {
