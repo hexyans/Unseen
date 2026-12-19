@@ -4,6 +4,29 @@ import Testing
 @testable import Unseen
 
 struct PrivacyScreenTests {
+    @Test func authenticationPromptMustActuallyBeAboveTheShield() {
+        func row(_ id: Int, _ layer: Int, own: Bool) -> WindowCandidate {
+            WindowCandidate(windowNumber: id, bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
+                            layer: layer, ownerPID: own ? 42 : 43, ownerName: "", isOwnedBySelf: own)
+        }
+        let shield = row(1, 1002, own: true)
+        let prompt = row(2, 100, own: false)
+        let hud = row(3, 1000, own: true)
+        let other = row(4, 400, own: false)
+        func step(_ stack: [WindowCandidate]) -> PrivacyPromptStep {
+            PrivacyPromptStep.next(in: stack, shield: 1, prompt: 2)
+        }
+        #expect(step([prompt, shield]) == .visible)
+        #expect(step([shield, prompt]) == .moveShield)
+        #expect(step([shield, hud, prompt]) == .lowerOwned([3]))
+        #expect(step([shield, prompt, hud]) == .moveShield)
+        #expect(step([prompt, shield, hud]) == .visible)
+        #expect(step([shield, other, prompt]) == .wait)
+        #expect(step([shield, hud, other, prompt]) == .wait)
+        #expect(step([shield]) == .wait)
+        #expect(step([prompt]) == .wait)
+    }
+
     @Test func coversAllButtonsDragsScrollingAndKeyboard() {
         let events: [CGEventType] = [
             .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,

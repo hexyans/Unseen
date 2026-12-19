@@ -2,6 +2,24 @@ import AppKit
 import Carbon.HIToolbox
 import LocalAuthentication
 
+/// Keep recording and capture HUDs alive. Changing their level prevents an
+/// elapsed-time update from putting them in front of the system dialog again.
+@MainActor
+struct PrivacyPromptWindows {
+    private var levels: [NSWindow: NSWindow.Level] = [:]
+
+    mutating func lower(_ window: NSWindow, below layer: Int) {
+        guard !(window is PrivacyPanel), window.level.rawValue >= layer else { return }
+        if levels[window] == nil { levels[window] = window.level }
+        window.level = .init(rawValue: layer - 1)
+    }
+
+    mutating func restore() {
+        for (window, level) in levels { window.level = level }
+        levels.removeAll()
+    }
+}
+
 @MainActor
 final class PrivacyScreenController: NSObject {
     enum StartError: LocalizedError {
@@ -27,6 +45,7 @@ final class PrivacyScreenController: NSObject {
     private var shouldHideCursor = false
     private var cursorHidden = false
     private var context: LAContext?
+    private var promptWindows = PrivacyPromptWindows()
     private var timeout: Task<Void, Never>?
     var onChange: ((Bool) -> Void)?
     var isActive: Bool { session != nil }
@@ -112,9 +131,11 @@ final class PrivacyScreenController: NSObject {
             // A system prompt interrupted by a display change must not strand
             // the user in a pending state. The same chord can be retried.
             timeout = Task { [weak self] in
-                let deadline = ContinuousClock.now + .seconds(45)
-                for _ in 0..<12 {
-                    do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+                let start = ContinuousClock.now
+                let deadline = start + .seconds(45)
+                while ContinuousClock.now < deadline {
+                    let delay: Duration = ContinuousClock.now < start + .seconds(3) ? .milliseconds(150) : .milliseconds(500)
+                    do { try await Task.sleep(for: delay) } catch { return }
                     guard let self, self.session?.attempt == attempt else { return }
                     if self.accommodatePrompt() { break }
                 }
@@ -134,15 +155,25 @@ final class PrivacyScreenController: NSObject {
             $0.layer > NSWindow.Level.statusBar.rawValue && !$0.isOwnedBySelf &&
                 PrivacyInputPolicy.isAuthenticationAgent(pid: $0.ownerPID)
         }) else { return false }
+        var visible = false
         for panel in panels.values where panel.frame.intersects(prompt.bounds) {
             let stack = windows.filter { $0.bounds.intersects(panel.frame) }
-            guard let index = stack.firstIndex(where: { $0.windowNumber == panel.windowNumber }),
-                  stack.indices.contains(index + 1), stack[index + 1].windowNumber == prompt.windowNumber
-            else { continue }
-            panel.level = .init(rawValue: prompt.layer)
-            panel.order(.below, relativeTo: prompt.windowNumber)
+            switch PrivacyPromptStep.next(in: stack, shield: panel.windowNumber, prompt: prompt.windowNumber) {
+            case .wait: return false
+            case .visible: visible = true
+            case .lowerOwned(let numbers):
+                for window in NSApp.windows where numbers.contains(window.windowNumber) {
+                    promptWindows.lower(window, below: prompt.layer)
+                }
+                return false
+            case .moveShield:
+                panel.level = .init(rawValue: prompt.layer)
+                panel.order(.below, relativeTo: prompt.windowNumber)
+                // Verify the actual order with the next WindowServer snapshot.
+                return false
+            }
         }
-        return true
+        return visible
     }
 
     private func finishAuthentication(_ attempt: UUID, success: Bool) {
@@ -151,12 +182,18 @@ final class PrivacyScreenController: NSObject {
         timeout?.cancel()
         context?.invalidate()
         context = nil
+        restorePromptWindows()
         if session?.complete(attempt, success: success) == true {
             stop()
         } else if input?.suspended == false {
             refresh()
             setCursorHidden(shouldHideCursor)
         }
+    }
+
+    private func restorePromptWindows() {
+        for panel in panels.values { panel.level = PrivacyPanel.shieldLevel }
+        promptWindows.restore()
     }
 
     @objc private func cancelAuthentication() {
@@ -190,6 +227,7 @@ final class PrivacyScreenController: NSObject {
         timeout?.cancel()
         context?.invalidate()
         context = nil
+        restorePromptWindows()
         for panel in panels.values { panel.retire() }
         panels.removeAll()
         setCursorHidden(false)

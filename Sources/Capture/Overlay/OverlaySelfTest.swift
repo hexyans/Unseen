@@ -10191,6 +10191,18 @@ enum OverlaySelfTest {
     // Use detached windows and synthetic geometry only. No event taps,
     // activation, live screen reads, sleep assertions or authentication.
     private static func runPrivacyPanelTests() async {
+        let hud = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 240, height: 60),
+                          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+        hud.level = .screenSaver
+        var promptWindows = PrivacyPromptWindows()
+        promptWindows.lower(hud, below: 100)
+        promptWindows.lower(hud, below: 100)
+        check("privacy: an existing HUD can move below authentication without being shown",
+              hud.level.rawValue < 100 && !hud.isVisible)
+        promptWindows.restore()
+        promptWindows.restore()
+        check("privacy: cancelling authentication restores the original HUD level once",
+              hud.level == .screenSaver && !hud.isVisible)
         await PrivacyWallpaperPreviews.shared.load()
         check("privacy: all three wallpaper previews decode", PrivacyWallpaperPreviews.shared.images.count == 3)
         for frame in [CGRect(x: -320, y: 5, width: 320, height: 180),
