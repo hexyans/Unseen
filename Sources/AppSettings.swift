@@ -90,8 +90,12 @@ final class AppSettings {
     var ignorePasswordManagers: Bool {
         didSet { defaults.set(ignorePasswordManagers, forKey: Key.ignorePasswordManagers) }
     }
+    @ObservationIgnored var onPrivacyWallpaperChange: (() -> Void)?
     var privacyWallpaper: PrivacyWallpaper {
-        didSet { defaults.set(privacyWallpaper.rawValue, forKey: Key.privacyWallpaper) }
+        didSet {
+            defaults.set(privacyWallpaper.rawValue, forKey: Key.privacyWallpaper)
+            if oldValue != privacyWallpaper { onPrivacyWallpaperChange?() }
+        }
     }
     var privacyRequiresAuthentication: Bool {
         didSet { defaults.set(privacyRequiresAuthentication, forKey: Key.privacyRequiresAuthentication) }

@@ -132,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainWindow = MainWindowController(model: model, navigation: navigation)
         capture = CaptureCoordinator(model: model)
 
+        privacyScreen.wallpapers.start(settings: model.settings)
         privacyScreen.onChange = { [weak self] covered in
             guard let self else { return }
             if covered {

@@ -38,6 +38,7 @@ final class PrivacyScreenController: NSObject {
     private var session: PrivacySession?
     private var input: PrivacyInput?
     private var panels: [CGDirectDisplayID: PrivacyPanel] = [:]
+    let wallpapers = PrivacyWallpaperCache()
     private var selection = PrivacyWallpaper.automatic
     private var previousApp: NSRunningApplication?
     private weak var previousKey: NSWindow?
@@ -101,9 +102,9 @@ final class PrivacyScreenController: NSObject {
             let panel = panels.removeValue(forKey: screen.displayID) ?? PrivacyPanel(frame: screen.frame)
             panel.setFrame(screen.frame, display: true)
             if context == nil { panel.level = PrivacyPanel.shieldLevel }
+            panel.refresh(selection, scale: screen.backingScaleFactor, cache: wallpapers)
             if context == nil || !panel.isVisible { panel.orderFrontRegardless() }
             next[screen.displayID] = panel
-            panel.refresh(selection, scale: screen.backingScaleFactor)
         }
         for old in panels.values { old.retire() }
         panels = next
