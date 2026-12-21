@@ -1,31 +1,60 @@
 import AppKit
 
-/// Keep only the current selection's first frames. Full resolution images
-/// belong to the active panels and are released when the session ends.
+/// One final-quality image per wallpaper, shared by all matching panels.
 @MainActor
 final class PrivacyWallpaperCache: NSObject {
     private actor Decoder {
         // Serialize even across cancellations: ImageIO cannot stop mid-decode.
-        func decode(_ choice: PrivacyWallpaper) -> CGImage? {
+        func decode(_ choice: PrivacyWallpaper, limit: Int) -> CGImage? {
             guard !Task.isCancelled else { return nil }
             return autoreleasepool {
                 if let id = choice.customID {
-                    return PrivacyWallpaperStore.local.image(id, maxPixelSize: 1024)
+                    return PrivacyWallpaperStore.local.image(id, maxPixelSize: limit)
                 }
-                return choice.image(for: .zero, maxPixelSize: 1024)
+                return choice.image(for: .zero, maxPixelSize: limit)
             }
         }
     }
 
+    struct Display {
+        let size: CGSize
+        let scale: CGFloat
+
+        var limit: Int { min(6144, Int(ceil(max(size.width, size.height) * scale))) }
+    }
+
+    private struct Entry {
+        let image: CGImage
+        // An original smaller than the requested limit is already final quality.
+        let limit: Int
+        var cost: Int { image.bytesPerRow * image.height }
+    }
+
     private let decoder = Decoder()
-    private var images: [PrivacyWallpaper: CGImage] = [:]
+    private var images: [PrivacyWallpaper: Entry] = [:]
     private var pending: Task<Void, Never>?
     private weak var settings: AppSettings?
     private(set) var byteCount = 0
-    static let budget = 12 * 1024 * 1024
+    private let budget: Int
+
+    init(budget: Int = 96 * 1024 * 1024) {
+        self.budget = budget
+    }
+
+    private lazy var pressure = DispatchSource.makeMemoryPressureSource(
+        eventMask: [.warning, .critical, .normal], queue: .main)
+    private var paused = false
 
     func start(settings: AppSettings) {
         self.settings = settings
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.paused = !self.pressure.data.intersection([.warning, .critical]).isEmpty
+                self.refresh()
+            }
+        }
+        pressure.activate()
         settings.onPrivacyWallpaperChange = { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -34,26 +63,37 @@ final class PrivacyWallpaperCache: NSObject {
 
     @objc private func refresh() {
         guard let settings else { return }
-        prepare(settings.privacyWallpaper, sizes: NSScreen.screens.map { $0.frame.size })
+        let displays = NSScreen.screens.map { Display(size: $0.frame.size, scale: $0.backingScaleFactor) }
+        prepare(settings.privacyWallpaper, displays: paused ? [] : displays)
     }
 
-    func image(for resolved: PrivacyWallpaper) -> CGImage? { images[resolved] }
+    func image(for resolved: PrivacyWallpaper, limit: Int) -> CGImage? {
+        guard let entry = images[resolved], entry.limit >= limit else { return nil }
+        return entry.image
+    }
 
     @discardableResult
-    func prepare(_ selection: PrivacyWallpaper, sizes: [CGSize]) -> Task<Void, Never> {
+    func prepare(_ selection: PrivacyWallpaper, displays: [Display]) -> Task<Void, Never> {
         pending?.cancel()
-        let choices = Set(sizes.map { selection.resolved(for: $0) })
-        images = images.filter { choices.contains($0.key) }
-        byteCount = images.values.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+        var limits: [PrivacyWallpaper: Int] = [:]
+        var choices: [PrivacyWallpaper] = []
+        for display in displays {
+            let choice = selection.resolved(for: display.size)
+            if limits[choice] == nil { choices.append(choice) }
+            limits[choice] = max(limits[choice] ?? 0, display.limit)
+        }
+        images = images.filter { limits[$0.key] == $0.value.limit }
+        byteCount = images.values.reduce(0) { $0 + $1.cost }
         let task = Task(priority: .utility) { [weak self, decoder] in
             for choice in choices {
                 guard let self, !Task.isCancelled else { return }
-                guard images[choice] == nil, let image = await decoder.decode(choice),
+                guard images[choice] == nil, let limit = limits[choice],
+                      let image = await decoder.decode(choice, limit: limit),
                       !Task.isCancelled else { continue }
-                let cost = image.bytesPerRow * image.height
-                guard cost <= Self.budget - byteCount else { continue }
-                images[choice] = image
-                byteCount += cost
+                let entry = Entry(image: image, limit: limit)
+                guard entry.cost <= budget - byteCount else { continue }
+                images[choice] = entry
+                byteCount += entry.cost
             }
         }
         pending = task
