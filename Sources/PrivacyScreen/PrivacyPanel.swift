@@ -43,14 +43,17 @@ final class PrivacyPanel: NSPanel {
     func refresh(_ selected: PrivacyWallpaper, scale: CGFloat, cache: PrivacyWallpaperCache) {
         let size = frame.size
         let choice = selected.resolved(for: size)
-        let limit = min(6144, Int(ceil(max(size.width, size.height) * scale)))
+        let limit = PrivacyWallpaperCache.Display(size: size, scale: scale).limit
         guard wallpaper != choice || pixelLimit != limit else { return }
         load?.cancel()
-        if wallpaper != choice {
-            picture.image = cache.image(for: choice).map { NSImage(cgImage: $0, size: .zero) }
-        }
         wallpaper = choice
         pixelLimit = limit
+        load = nil
+        if let image = cache.image(for: choice, limit: limit) {
+            picture.image = NSImage(cgImage: image, size: .zero)
+            return
+        }
+        picture.image = nil
         load = Task { [weak self] in
             let image = await Task.detached(priority: .userInitiated) {
                 choice.image(for: size, maxPixelSize: limit)

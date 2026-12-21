@@ -8,25 +8,35 @@ import UniformTypeIdentifiers
 struct PrivacyWallpaperTests {
     @Test @MainActor func firstFramesShareStorageAndEvictObsoleteDisplays() async throws {
         let cache = PrivacyWallpaperCache()
-        let wide = CGSize(width: 1920, height: 1080)
-        let portrait = CGSize(width: 900, height: 1600)
-        let standard = CGSize(width: 1440, height: 900)
-        await cache.prepare(.automatic, sizes: [wide, wide, portrait, standard]).value
-        let frames = try [PrivacyWallpaper.wide, .portrait, .standard].map { choice in
-            try #require(cache.image(for: choice))
-        }
-        #expect(frames.allSatisfy { max($0.width, $0.height) <= 1024 })
-        #expect(cache.byteCount == frames.reduce(0) { $0 + $1.bytesPerRow * $1.height })
-        #expect(cache.byteCount <= 12 * 1024 * 1024)
-        await cache.prepare(.wide, sizes: [portrait, wide]).value
-        #expect(cache.image(for: .wide) === frames[0])
-        #expect(cache.image(for: .portrait) == nil && cache.image(for: .standard) == nil)
-        let obsolete = cache.prepare(.standard, sizes: [wide])
-        await cache.prepare(.portrait, sizes: [wide]).value
+        typealias Display = PrivacyWallpaperCache.Display
+        let wide = Display(size: CGSize(width: 1920, height: 1080), scale: 1)
+        let retina = Display(size: wide.size, scale: 2)
+        let portrait = Display(size: CGSize(width: 900, height: 1600), scale: 1)
+        let standard = Display(size: CGSize(width: 1440, height: 900), scale: 1)
+        await cache.prepare(.automatic, displays: [wide, retina, portrait, standard]).value
+        let large = try #require(cache.image(for: .wide, limit: 3840))
+        let vertical = try #require(cache.image(for: .portrait, limit: 1600))
+        let notebook = try #require(cache.image(for: .standard, limit: 1440))
+        #expect(large.width == 3840 && large.height == 2160)
+        #expect(vertical.height == 1600 && notebook.width == 1440)
+        #expect(cache.image(for: .wide, limit: 1920) === large)
+        #expect(cache.image(for: .wide, limit: 5120) == nil)
+        #expect(cache.byteCount == [large, vertical, notebook].reduce(0) { $0 + $1.bytesPerRow * $1.height })
+        #expect(cache.byteCount <= 96 * 1024 * 1024)
+        await cache.prepare(.wide, displays: [portrait, wide]).value
+        #expect(cache.image(for: .wide, limit: 1920)?.width == 1920)
+        #expect(cache.image(for: .portrait, limit: 1600) == nil)
+        let obsolete = cache.prepare(.standard, displays: [wide])
+        await cache.prepare(.portrait, displays: [wide]).value
         await obsolete.value
-        #expect(cache.image(for: .standard) == nil && cache.image(for: .portrait) != nil)
-        await cache.prepare(.automatic, sizes: []).value
+        #expect(cache.image(for: .standard, limit: 1920) == nil)
+        #expect(cache.image(for: .portrait, limit: 1920) != nil)
+        await cache.prepare(.automatic, displays: []).value
         #expect(cache.byteCount == 0)
+        let constrained = PrivacyWallpaperCache(budget: 1024)
+        await constrained.prepare(.wide, displays: [wide]).value
+        #expect(constrained.byteCount == 0)
+        #expect(constrained.image(for: .wide, limit: 1920) == nil)
     }
 
     @Test func automaticChoosesForEachDisplayWhileManualSelectionStaysFixed() {
