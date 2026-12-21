@@ -10215,7 +10215,16 @@ enum OverlaySelfTest {
                   panel.canBecomeKey && !panel.ignoresMouseEvents && !panel.hidesOnDeactivate &&
                   panel.constrainFrameRect(frame, to: nil) == frame && panel.level.rawValue > NSWindow.Level.screenSaver.rawValue &&
                   panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]))
-            panel.refresh(.automatic, scale: 1)
+            let cache = PrivacyWallpaperCache()
+            let cold = PrivacyPanel(frame: frame)
+            cold.refresh(.automatic, scale: 1, cache: cache)
+            check("privacy: cache miss keeps the opaque shield", cold.isOpaque && cold.backgroundColor == .black &&
+                  (cold.contentView as? NSImageView)?.image == nil)
+            cold.retire()
+            await cache.prepare(.automatic, sizes: [frame.size]).value
+            panel.refresh(.automatic, scale: 1, cache: cache)
+            check("privacy: prepared wallpaper is present synchronously before presentation",
+                  (panel.contentView as? NSImageView)?.image != nil && !panel.isVisible)
             await panel.load?.value
             let size = (panel.contentView as? NSImageView)?.image?.size
             check("privacy: wallpaper loads at the expected orientation without presenting", size == frame.size && !panel.isVisible,
@@ -10260,9 +10269,13 @@ enum OverlaySelfTest {
                   gallery.customIDs.allSatisfy { gallery.cachedThumbnail(for: .custom($0)) != nil })
             guard let last = gallery.customIDs.last else { return }
             settings.privacyWallpaper = .custom(last)
+            let cache = PrivacyWallpaperCache()
             let shield = PrivacyPanel(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
             for (choice, width) in [(settings.privacyWallpaper, 100), (.custom(gallery.customIDs[0]), 160)] {
-                shield.refresh(choice, scale: 1)
+                await cache.prepare(choice, sizes: [shield.frame.size]).value
+                shield.refresh(choice, scale: 1, cache: cache)
+                check("privacy gallery: custom first frame is available before presentation",
+                      (shield.contentView as? NSImageView)?.image != nil && !shield.isVisible)
                 await shield.load?.value
                 let size = (shield.contentView as? NSImageView)?.image?.size
                 check("privacy gallery: shield switches to custom image of width \(width)",

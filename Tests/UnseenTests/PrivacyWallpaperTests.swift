@@ -6,6 +6,29 @@ import UniformTypeIdentifiers
 @testable import Unseen
 
 struct PrivacyWallpaperTests {
+    @Test @MainActor func firstFramesShareStorageAndEvictObsoleteDisplays() async throws {
+        let cache = PrivacyWallpaperCache()
+        let wide = CGSize(width: 1920, height: 1080)
+        let portrait = CGSize(width: 900, height: 1600)
+        let standard = CGSize(width: 1440, height: 900)
+        await cache.prepare(.automatic, sizes: [wide, wide, portrait, standard]).value
+        let frames = try [PrivacyWallpaper.wide, .portrait, .standard].map { choice in
+            try #require(cache.image(for: choice))
+        }
+        #expect(frames.allSatisfy { max($0.width, $0.height) <= 1024 })
+        #expect(cache.byteCount == frames.reduce(0) { $0 + $1.bytesPerRow * $1.height })
+        #expect(cache.byteCount <= 12 * 1024 * 1024)
+        await cache.prepare(.wide, sizes: [portrait, wide]).value
+        #expect(cache.image(for: .wide) === frames[0])
+        #expect(cache.image(for: .portrait) == nil && cache.image(for: .standard) == nil)
+        let obsolete = cache.prepare(.standard, sizes: [wide])
+        await cache.prepare(.portrait, sizes: [wide]).value
+        await obsolete.value
+        #expect(cache.image(for: .standard) == nil && cache.image(for: .portrait) != nil)
+        await cache.prepare(.automatic, sizes: []).value
+        #expect(cache.byteCount == 0)
+    }
+
     @Test func automaticChoosesForEachDisplayWhileManualSelectionStaysFixed() {
         let portrait = CGSize(width: 1080, height: 1920)
         let wide = CGSize(width: 1920, height: 1080)
