@@ -25,7 +25,7 @@ struct SettingsTests {
         profile["privacyPreventsSleep"] = true
         profile["privacyKeepsDisplayAwake"] = true
         profile["privacyScreenHotKeyKeyCode"] = kVK_ANSI_P
-        profile["privacyScreenHotKeyModifiers"] = optionKey | shiftKey
+        profile["privacyScreenHotKeyModifiers"] = optionKey
         let savedOrder = try #require(profile["menuBarItemOrder"] as? [String])
         var upgradedOrder = savedOrder
         upgradedOrder.insert("privacyScreen", at: try #require(savedOrder.firstIndex(of: "about")))

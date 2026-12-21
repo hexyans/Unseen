@@ -1065,7 +1065,7 @@ enum OverlaySelfTest {
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
             .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
-            .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥⇧P", .openPanel: "⌘P", .pin: "⇧⌘P"
+            .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥P", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
               !settings.captureCursor && settings.captureCornerRadiusEnabled && settings.exportCornerRadius == 12
@@ -16296,7 +16296,7 @@ enum OverlaySelfTest {
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
             (.windowPlacement, "", [], ""),
-            (.privacyScreen, "P", [.option, .shift], "⌥⇧P"),
+            (.privacyScreen, "p", [.option], "⌥P"),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),

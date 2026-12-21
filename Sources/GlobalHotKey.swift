@@ -25,7 +25,7 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let windowResize = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(cmdKey))
     static let controlOnly = HotKeyConfiguration(keyCode: UInt32(kVK_Control), modifiers: UInt32(controlKey))
     static let windowPlacement = controlOnly
-    static let privacyScreen = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey | shiftKey))
+    static let privacyScreen = option(kVK_ANSI_P)
 
     var isControlOnly: Bool { self == .controlOnly }
 
