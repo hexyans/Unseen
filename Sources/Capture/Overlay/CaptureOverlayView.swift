@@ -468,7 +468,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             self?.selectTool(tool)
         }
         if !scrollMode && !recordingMode && !windowConfirmationOnly {
-            toolbar.onPrivacyScan = { [weak self] chat in self?.scanPrivacy(chat: chat) }
+            toolbar.onPrivacyScan = { [weak self] in self?.scanPrivacy() }
         }
         toolbar.onUndo = { [weak self] in
             self?.undoAnnotation()
@@ -2427,7 +2427,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     private var privacyReview: PrivacyReviewView?
 
-    private func scanPrivacy(chat: Bool) {
+    private func scanPrivacy() {
         guard privacyReview == nil, !scrollMode, !isScrollActive, !recordingMode else { return }
         selectTool(.move)
         guard let rect = committedRect, !rect.isEmpty else { return }
@@ -2440,19 +2440,27 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         } else {
             image = nil
         }
-        let review = PrivacyReviewView(frame: bounds, selection: rect)
+        let blockSize = style(for: .mosaic).lineWidth
+        let review = PrivacyReviewView(frame: bounds, selection: rect, offscreen: rendersOffscreen)
+        toolbar.isHidden = true
+        indicator.isHidden = true
+        review.onPreview = { [weak self] regions in
+            self?.annotationCanvas.draft = regions.isEmpty ? nil : .privacyMask(regions, blockSize: blockSize)
+        }
         review.onFinish = { [weak self] regions in
             guard let self else { return }
             self.privacyReview?.removeFromSuperview()
             self.privacyReview = nil
+            self.annotationCanvas.draft = nil
+            self.layoutSelection()
             if self.committedRect == rect, !regions.isEmpty {
-                self.annotationStore.add(.privacyMask(regions))
+                self.annotationStore.add(.privacyMask(regions, blockSize: blockSize))
             }
         }
         privacyReview = review
         addSubview(review)
         window?.makeFirstResponder(self)
-        review.start(image: image, chat: chat)
+        review.start(image: image)
     }
 
     private func annotationsChanged() {

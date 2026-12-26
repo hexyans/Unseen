@@ -5,9 +5,8 @@ import SwiftUI
 final class AnnotationStyleBar: NSView {
     var onChange: ((AnnotationStyle) -> Void)?
 
-    var onPrivacyScan: ((Bool) -> Void)?
-    private let smart = NSButton(title: "智能打码", target: nil, action: nil)
-    private let chat = NSButton(title: "微信打码", target: nil, action: nil)
+    var onPrivacyScan: (() -> Void)?
+    private let smart = SmartMosaicButton(symbol: "wand.and.stars", label: "智能打码")
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
     private let sizeControl = StyleAdjustment()
@@ -39,14 +38,10 @@ final class AnnotationStyleBar: NSView {
             well.action = #selector(chooseColor(_:))
         }
 
-        for button in [smart, chat] {
-            button.target = self
-            button.action = #selector(scan(_:))
-            button.controlSize = .small
-            addSubview(button)
-        }
-        smart.toolTip = "在本机识别敏感文字、人脸和条码"
-        chat.toolTip = "同时查找聊天头像、昵称和会话标题"
+        smart.onTap = { [weak self] in self?.onPrivacyScan?() }
+        smart.toolTip = "智能打码 · 识别头像、昵称、敏感文字、人脸和条码"
+        smart.setAccessibilityIdentifier("annotation-style-privacy")
+        addSubview(smart)
         fillButton.setButtonType(.toggle)
         fillButton.isBordered = false
         fillButton.title = "填充"
@@ -101,7 +96,6 @@ final class AnnotationStyleBar: NSView {
         sizeControl.isHidden = !(tool.supportsLineWidth || tool.supportsFontSize)
         opacityControl.isHidden = !tool.supportsOpacity
         smart.isHidden = tool != .mosaic || onPrivacyScan == nil
-        chat.isHidden = smart.isHidden
         fillButton.isHidden = !tool.supportsFill
         fillButton.state = style.isFilled ? .on : .off
         let hex = AnnotationDefaults.hexString(of: style.nsColor)
@@ -114,8 +108,6 @@ final class AnnotationStyleBar: NSView {
         customWell.toolTip = "自定义颜色 · #" + hex
         needsLayout = true
     }
-
-    @objc private func scan(_ sender: NSButton) { onPrivacyScan?(sender === chat) }
 
     private func commit(_ updated: AnnotationStyle) {
         let updated = updated.clamped(for: tool)
@@ -223,8 +215,7 @@ final class AnnotationStyleBar: NSView {
         let adjustments = [
             Item(view: sizeControl, minWidth: 78, idealWidth: 132, gap: 14),
             Item(view: opacityControl, minWidth: 78, idealWidth: 132, gap: 14),
-            Item(view: smart, minWidth: 76, idealWidth: 82, gap: 10),
-            Item(view: chat, minWidth: 76, idealWidth: 82, gap: 4),
+            Item(view: smart, minWidth: 80, idealWidth: 90, gap: 14),
             Item(view: fillButton, minWidth: 48, idealWidth: 48, gap: 12)
         ].filter { !$0.view.isHidden }
         var palette = [Item]()
@@ -263,8 +254,13 @@ final class AnnotationStyleBar: NSView {
     }
 
     func fittingSize(forWidth width: CGFloat) -> CGSize {
-        let count = rows(forWidth: width).count
+        let rows = rows(forWidth: width)
+        let count = rows.count
         let height = count == 1 ? CaptureToolbarView.rowHeight : CGFloat(count) * Self.rowHeight + 8
+        if tool == .mosaic, count == 1, let row = rows.first {
+            let inset = width - contentWidth(width)
+            return CGSize(width: min(width, Self.rowWidth(row, at: \.idealWidth) + inset), height: height)
+        }
         return CGSize(width: width, height: height)
     }
 
@@ -283,7 +279,7 @@ final class AnnotationStyleBar: NSView {
             let y = top - CGFloat(index + 1) * Self.rowHeight
             for (column, item) in row.enumerated() {
                 if column > 0 {
-                    if item.view === wells.first {
+                    if item.view === wells.first || item.view === smart {
                         dividers.append(CGRect(x: floor(x + item.gap / 2), y: y + 8, width: 1, height: 18))
                     }
                     x += item.gap
@@ -562,5 +558,22 @@ private struct StyleColorEditor: View {
             onChange(rgb)
         }
         hex = AnnotationDefaults.hexString(of: color)
+    }
+}
+
+@MainActor
+private final class SmartMosaicButton: CaptureToolbarIconButton {
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovering {
+            NSColor.labelColor.withAlphaComponent(0.09).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 3), xRadius: 9, yRadius: 9).fill()
+        }
+        let text = NSAttributedString(string: label, attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor
+        ])
+        let x = floor((bounds.width - text.size().width - 21) / 2)
+        StyleTile.drawSymbol(symbol, in: CGRect(x: x, y: bounds.midY - 8, width: 16, height: 16),
+                             size: 13, weight: .medium, color: .labelColor)
+        text.draw(at: CGPoint(x: x + 21, y: floor((bounds.height - text.size().height) / 2)))
     }
 }

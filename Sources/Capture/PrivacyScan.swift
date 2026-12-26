@@ -11,7 +11,7 @@ enum PrivacyScan {
     }
 
     /// Vision uses bottom-left unit rectangles. Layout heuristics work in top-left pixels.
-    static func detect(_ image: CGImage, chat: Bool) throws -> [CGRect] {
+    static func detect(_ image: CGImage) throws -> [CGRect] {
         let width = CGFloat(image.width), height = CGFloat(image.height)
         func pixels(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX * width, y: (1 - r.maxY) * height, width: r.width * width, height: r.height * height)
@@ -38,7 +38,7 @@ enum PrivacyScan {
             // Cover the whole line even when OCR cannot locate individual characters reliably.
             if sensitive(candidate.string) { regions.append(r) }
         }
-        if chat { regions += chatRegions(image, lines: lines) }
+        regions += chatRegions(image, lines: lines)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let normalized: [CGRect] = regions.compactMap { r in
             let pad = max(2, min(r.width, r.height) * 0.10)
@@ -56,40 +56,13 @@ enum PrivacyScan {
     }
 
     static func chatRegions(_ image: CGImage, lines: [CGRect]) -> [CGRect] {
-        let width = CGFloat(image.width)
-        let squares = foregroundSquares(image)
-        var result: [CGRect] = []
-        for box in squares {
-            let side = box.width
-            let left = box.midX < width / 2
-            let nearby = lines.filter { line in
-                let gap = left ? line.minX - box.maxX : box.minX - line.maxX
-                return (0...side * 1.5).contains(gap)
-                    && (-0.2...1.5).contains((line.midY - box.minY) / side)
-            }
-            let repeated = squares.contains { other in
-                abs(other.midX - box.midX) < side * 0.15 && abs(other.width - side) < side * 0.18
-                    && abs(other.midY - box.midY) > side
-            }
-            guard repeated || !nearby.isEmpty else { continue }
-            result.append(box)
-            // Group labels sit at the avatar's top. A single-line bubble is vertically centred.
-            for line in nearby where line.height < side * 0.48 && line.midY < box.minY + side * 0.34 {
-                result.append(line)
-            }
-        }
-        if let first = result.min(by: { $0.minY < $1.minY }) {
-            for line in lines where line.maxY < first.minY && line.maxY < first.width * 1.55
-                && line.height >= first.width * 0.28 && (abs(line.midX - width / 2) < width * 0.12 || line.minX < first.width * 1.5) {
-                result.append(line)
-            }
-        }
-        return result
+        ChatLayout(width: CGFloat(image.width), components: contours(image), lines: lines).regions()
     }
 
-    /// Find avatar silhouettes on the dominant chat background, including non-face pictures.
+    /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
+    /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
-    private static func foregroundSquares(_ image: CGImage) -> [CGRect] {
+    private static func contours(_ image: CGImage) -> [CGRect] {
         let scale = min(1, 1600 / CGFloat(max(image.width, image.height)))
         let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -98,17 +71,19 @@ enum PrivacyScan {
             let data = ctx.data else { return [] }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = data.assumingMemoryBound(to: UInt8.self)
-        var counts: [Int: Int] = [:]
-        for i in stride(from: 0, to: w * h * 4, by: 28) {
-            let rgb = Int(bytes[i]) << 16 | Int(bytes[i+1]) << 8 | Int(bytes[i+2])
-            counts[rgb, default: 0] += 1
+        func different(_ i: Int, _ j: Int) -> Bool {
+            abs(Int(bytes[i]) - Int(bytes[j])) > 9
+                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 9
+                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 9
         }
-        guard let bg = counts.max(by: { $0.value < $1.value })?.key else { return [] }
         var active = [Bool](repeating: false, count: w * h)
-        for i in active.indices {
-            active[i] = abs(Int(bytes[4*i]) - (bg >> 16)) > 12
-                || abs(Int(bytes[4*i+1]) - ((bg >> 8) & 255)) > 12
-                || abs(Int(bytes[4*i+2]) - (bg & 255)) > 12
+        for y in 0..<h {
+            if Task.isCancelled { return [] }
+            for x in 0..<w {
+                let i = y * w + x
+                active[i] = (x > 0 && different(4*i, 4*i-4))
+                    || (y > 0 && different(4*i, 4*(i-w)))
+            }
         }
         var boxes: [CGRect] = []
         var stack: [Int] = []
@@ -127,12 +102,19 @@ enum PrivacyScan {
                 }
                 if x > 0 { visit(i-1) }
                 if x+1 < w { visit(i+1) }
-                if y > 0 { visit(i-w) }
-                if y+1 < h { visit(i+w) }
+                if y > 0 {
+                    visit(i-w)
+                    if x > 0 { visit(i-w-1) }
+                    if x+1 < w { visit(i-w+1) }
+                }
+                if y+1 < h {
+                    visit(i+w)
+                    if x > 0 { visit(i+w-1) }
+                    if x+1 < w { visit(i+w+1) }
+                }
             }
             let dx = x1-x0+1, dy = y1-y0+1
-            guard dx >= max(12, w / 65), dx <= w / 4, abs(dx-dy) <= dx / 6,
-                  count > dx * dy / 2 else { continue }
+            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < h * 9 / 10 else { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }

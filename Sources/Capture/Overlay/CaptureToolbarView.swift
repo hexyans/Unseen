@@ -101,7 +101,7 @@ final class CaptureToolbarView: NSView {
     private static let legacyKey = "captureToolbarAuxRowVisible"
 
     var onToolSelected: ((AnnotationTool) -> Void)?
-    var onPrivacyScan: ((Bool) -> Void)?
+    var onPrivacyScan: (() -> Void)?
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onStyle: (() -> Void)?
@@ -328,7 +328,7 @@ final class CaptureToolbarView: NSView {
         let mainY = accessory.height > 0 ? accessory.height + 5 : 0
         return ToolbarLayout(
             plate: CGRect(x: 0, y: mainY, width: main.width, height: main.height),
-            accessory: CGRect(origin: .zero, size: accessory),
+            accessory: CGRect(x: (main.width - accessory.width) / 2, y: 0, width: accessory.width, height: accessory.height),
             size: CGSize(width: main.width + helpLane, height: mainY + main.height)
         )
     }
@@ -439,12 +439,12 @@ final class CaptureToolbarView: NSView {
     override func mouseUp(with event: NSEvent) { dragStart = nil }
 
     private enum Entry {
-        case privacy(Bool)
+        case privacy
         case tool(AnnotationTool), action(CaptureToolbarAction), style, redo, editSize, step(Bool)
         case shadow(CaptureToolbarShadowLevel), shadowStyle(ScreenshotShadowStyle), crosshair, reset
         var title: String {
             switch self {
-            case .privacy(let chat): chat ? "微信打码（含头像、昵称）…" : "智能隐私打码…"
+            case .privacy: "智能打码…"
             case .tool(let tool): tool.title
             case .action(.copyKeeping): "拷贝并继续编辑"
             case .action(.scroll): "从选区开始长截图"
@@ -463,14 +463,14 @@ final class CaptureToolbarView: NSView {
 
     private var entries: [Entry] {
         let tools = AnnotationToolbarLayout.visibleTools.map(Entry.tool)
-        let privacy: [Entry] = onPrivacyScan == nil || isScrollingCapture || isRecordingMode ? [] : [.privacy(false), .privacy(true)]
+        let privacy: [Entry] = onPrivacyScan == nil || isScrollingCapture || isRecordingMode ? [] : [.privacy]
         return tools + privacy + (currentTool.supportsStyle ? [.style] : []) + [.redo, .action(.copyKeeping), .action(.pin), .action(.saveAs)]
             + (canStartScroll ? [.action(.scroll)] : []) + [.editSize, .step(true), .step(false), .crosshair, .reset]
     }
 
     private func perform(_ entry: Entry) {
         switch entry {
-        case .privacy(let chat): onPrivacyScan?(chat)
+        case .privacy: onPrivacyScan?()
         case .tool(let tool): choose(tool)
         case .action(let action): onAction?(action)
         case .style: onStyle?()

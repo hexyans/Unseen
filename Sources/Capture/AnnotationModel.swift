@@ -148,12 +148,13 @@ struct Annotation: Equatable {
     var opacity: CGFloat
     var isFilled: Bool
     var mosaicBlockSize: CGFloat
-    /// A single undoable set of opaque masks, stored as pairs of opposite corners.
+    /// A single undoable set of mosaic regions, stored as pairs of opposite corners.
     var isPrivacyMask = false
 
-    static func privacyMask(_ regions: [CGRect]) -> Annotation {
+    static func privacyMask(_ regions: [CGRect], blockSize: CGFloat = MosaicSource.blockPoints) -> Annotation {
         let corners = regions.flatMap { [CGPoint(x: $0.minX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.maxY)] }
         var mask = Annotation(tool: .mosaic, points: corners, color: .black, lineWidth: 0)
+        mask.mosaicBlockSize = blockSize
         mask.isPrivacyMask = true
         return mask
     }
