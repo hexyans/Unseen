@@ -49,12 +49,12 @@ struct ClipRowView: View {
     }
 
     private var row: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: HomeLayout.rowGap) {
             leading
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Space.unit) {
                 Text(item.preview)
-                    .font(.system(size: 13))
+                    .font(HomeFont.body.weight(isSelected ? .semibold : .regular))
                     // Selected rows keep primary text: the selection is a
                     // translucent glass wash, not an accent slab.
                     .foregroundStyle(Color.primary)
@@ -62,9 +62,9 @@ struct ClipRowView: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 5) {
+                HStack(spacing: Space.unit) {
                     if item.pinned {
-                        Image(systemName: "pin.fill").font(.system(size: 9))
+                        Image(systemName: "pin.fill").font(HomeFont.smallIcon)
                     }
                     Text(item.sourceApp ?? "未知来源")
                     Text("·")
@@ -74,34 +74,28 @@ struct ClipRowView: View {
                         Text("用过 \(item.copyCount) 次")
                     }
                 }
-                .font(.system(size: 11))
+                .font(HomeFont.metadata)
                 .foregroundStyle(Color.secondary)
                 .lineLimit(1)
             }
 
             if let shortcutNumber {
                 Text("\(shortcutNumber)")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(isSelected ? Color.primary.opacity(0.9) : Color.secondary.opacity(0.8))
-                    .frame(width: 16, height: 16)
+                    .font(HomeFont.caption.weight(.semibold).monospaced())
+                    .foregroundStyle(isSelected ? HomeInk.shortcutSelected : HomeInk.shortcutIdle)
+                    .frame(width: HomeLayout.glyph, height: HomeLayout.glyph)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(isSelected ? Color.primary.opacity(0.10) : Color.primary.opacity(0.06))
+                        HomeSurface.control.shape
+                            .fill(isSelected ? HomeInk.primaryAction : SelectionStyle.hoverFill)
                     )
-                    .padding(.top, 1)
                     .help("按 \(shortcutNumber) 复制这一条")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        // The selection chip is inset 5 pt horizontally, so the hover chip is
-        // inset by exactly the same amount and the two never disagree.
-        .background(SelectionBackground(selected: isSelected).padding(.horizontal, 5))
+        .padding(Space.xs)
+        .background(SelectionBackground(selected: isSelected, cornerRadius: HomeSurface.control.radius))
+        .hoverHighlight(isSelected: isSelected, cornerRadius: HomeSurface.control.radius)
+        .padding(.horizontal, HomeLayout.plateInset)
         .contentShape(Rectangle())
-        .hoverHighlight(
-            isSelected: isSelected,
-            inset: EdgeInsets(top: 0, leading: 5, bottom: 0, trailing: 5)
-        )
         .contextMenu { menuItems }
         .onHover { hovering in onHoverChange?(hovering) }
         .help("点击即复制\(model.settings.clipboard.autoPaste ? "并粘贴到上一个 App" : "")")
@@ -112,13 +106,13 @@ struct ClipRowView: View {
         if item.hasImage {
             ImageThumbnail(model: model, item: item)
         } else {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.secondary.opacity(0.14))
-                .frame(width: 28, height: 28)
+            HomeSurface.control.shape
+                .fill(HomeInk.symbol)
+                .frame(width: HomeLayout.thumbnail, height: HomeLayout.thumbnail)
                 .overlay(
                     Image(systemName: item.kind.symbolName)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .font(HomeFont.body)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 )
         }
     }
@@ -163,7 +157,7 @@ struct ClipRowView: View {
 struct ImageThumbnail: View {
     let model: AppModel
     let item: ClipItem
-    var side: CGFloat = 28
+    var side: CGFloat = HomeLayout.thumbnail
 
     @State private var image: NSImage?
 
@@ -174,14 +168,14 @@ struct ImageThumbnail: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
-                Color.secondary.opacity(0.1)
+                HomeInk.placeholder
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side * 0.18))
+        .clipShape(HomeSurface.control.shape)
         .overlay(
-            RoundedRectangle(cornerRadius: side * 0.18)
-                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+            HomeSurface.control.shape
+                .stroke(HomeInk.thumbnailStroke, lineWidth: HomeLayout.line)
         )
         .task(id: item.id) {
             guard image == nil else { return }
