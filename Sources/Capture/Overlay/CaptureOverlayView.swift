@@ -2476,7 +2476,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func annotationsChanged() {
-        toolbar.canStartScroll = canStartScroll
+        // Adding or undoing a privacy mask changes the number of buttons and
+        // can cross a wrapping threshold. Reposition the whole strip together.
+        if toolbar.canStartScroll != canStartScroll { layoutSelection() }
         annotationCanvas.annotations = annotationStore.annotations
         let review: ScrollPreviewPod.Review?
         if let image = reviewImage, let rect = committedRect, reviewViewportRows > 0 {

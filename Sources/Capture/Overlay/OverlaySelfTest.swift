@@ -21380,6 +21380,7 @@ enum OverlaySelfTest {
         canvas.addSubview(toolbar)
         let selection = CGRect(x: 200, y: 200, width: 500, height: 340)
         toolbar.canStartScroll = true
+        toolbar.onPrivacyScan = {}
         var actions: [CaptureToolbarAction] = []
         toolbar.onAction = { actions.append($0) }
         for width in [320, 600, 768, 1440] {
@@ -22065,6 +22066,7 @@ enum OverlaySelfTest {
 
     private static func runCaptureToolbarGlyphTests() {
         let toolbar = CaptureToolbarView(offscreen: true)
+        toolbar.onPrivacyScan = {}
         toolbar.canStartScroll = true
         let appearance = NSAppearance(named: .darkAqua)!
         toolbar.appearance = appearance
