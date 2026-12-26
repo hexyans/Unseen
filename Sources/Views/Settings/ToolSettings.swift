@@ -185,7 +185,7 @@ extension SettingsView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
                         ForEach(settings.tools.recentPickedColors, id: \.self) { hex in
                             Button {
-                                copyRecentColor(hex)
+                                Self.copyRecentColor(hex, flash: flash)
                             } label: {
                                 VStack(spacing: 4) {
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -226,11 +226,11 @@ extension SettingsView {
         }
     }
 
-    private func copyRecentColor(_ hex: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString("#\(hex)", forType: .string)
-        flash("已复制 #\(hex)")
+    static func copyRecentColor(
+        _ hex: String, to pasteboard: any CapturePasteboard = NSPasteboard.general, flash: (String) -> Void
+    ) {
+        let text = "#\(hex)"
+        flash(pasteboard.writeText(text) ? "已复制 \(text)" : "复制 \(text) 失败，请再次点击色块重试")
     }
 
     // MARK: - 按键显示
