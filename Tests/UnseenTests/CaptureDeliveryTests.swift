@@ -3,6 +3,35 @@ import Testing
 @testable import Unseen
 
 @MainActor
+final class CaptureTestPasteboard: CapturePasteboard {
+    var changeCount = 0
+    var acceptsFallback = false
+    var acceptsText = true
+    var replaced = false
+    var attempts = 0
+    var text: String?
+
+    @discardableResult
+    func clearContents() -> Int {
+        changeCount += 1
+        text = nil
+        return changeCount
+    }
+
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
+        attempts += 1
+        if replaced { changeCount += 1 }
+        return acceptsFallback && objects.first is NSImage
+    }
+
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+        guard acceptsText, type == .string else { return false }
+        text = string
+        return true
+    }
+}
+
+@MainActor
 struct CaptureDeliveryTests {
     private func fixture(
         _ body: @MainActor (AppSettings, CapturedScreenshot, URL) async throws -> Void
@@ -25,6 +54,76 @@ struct CaptureDeliveryTests {
         settings.capture.saveAlsoCopy = true
         settings.capture.instantCaptureAlsoSave = true
         try await body(settings, CapturedScreenshot(image: image, scale: 2), directory)
+    }
+
+    @Test func imageFallbackHonoursRejectionAndNewClipboardOwner() async throws {
+        try await fixture { settings, shot, _ in
+            let board = CaptureTestPasteboard()
+            let service = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: board) })
+            await #expect(throws: ScreenshotCopyFailure.self) {
+                _ = try await service.deliver(shot, as: .copy)
+            }
+            #expect(board.attempts == 2)
+            board.acceptsFallback = true
+            guard case .completed = try await service.deliver(shot, as: .copy) else {
+                Issue.record("a successful image fallback must count as a copy")
+                return
+            }
+            #expect(board.attempts == 4)
+            board.replaced = true
+            var errors = 0
+            let editor = EditorCopySession()
+            let request = EditorCopySession.Request(isCurrent: { true }, render: { shot })
+            await editor.start(request, using: service, onCopy: {
+                Issue.record("a rejected write must not confirm the copy")
+            }, onError: { error in
+                #expect(error is ScreenshotCopyFailure)
+                errors += 1
+            }).value
+            #expect(board.attempts == 5 && errors == 1)
+        }
+    }
+
+    @Test func rejectedCopyRetainsSavedFileAndReportsOnlyTheCompletedDestination() async throws {
+        try await fixture { settings, shot, directory in
+            let board = CaptureTestPasteboard()
+            let service = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: board) })
+            let chosen = directory.appendingPathComponent("chosen.png")
+            for action in [CaptureDelivery.save, .saveAs] {
+                let result = try await service.deliver(shot, as: action, chooseDestination: { _ in chosen })
+                guard case .savedWithoutCopy(let url) = result else {
+                    Issue.record("must report partial success")
+                    return
+                }
+                if action == .saveAs { #expect(url == chosen) }
+                #expect(NSImage(contentsOf: url) != nil)
+            }
+            // Exercise both reuse of the clipboard PNG and the separate JPEG encoding.
+            for format in [nil, "png", "jpg"] {
+                settings.capture.instantCaptureAlsoSave = format != nil
+                settings.capture.format = format ?? "png"
+                do {
+                    _ = try await service.deliverInstant(shot)
+                    Issue.record("instant capture must not report copy success")
+                } catch let error as ScreenshotCopyFailure {
+                    let result = InstantCaptureResult.failure(.window, error: error)
+                    #expect(!result.succeeded)
+                    #expect(result.savedURL?.pathExtension == format)
+                    if let url = result.savedURL { #expect(NSImage(contentsOf: url) != nil) }
+                }
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 4)
+
+            // A file cannot act as a directory. Do not claim either destination succeeded.
+            settings.captureDirectoryPath = chosen.path
+            do {
+                _ = try await service.deliverInstant(shot)
+                Issue.record("a failed extra save must not mask a rejected clipboard write")
+            } catch let error as ScreenshotCopyFailure {
+                #expect(error.savedURL == nil)
+                #expect(NSImage(contentsOf: chosen) != nil)
+            }
+        }
     }
 
     @Test func instantKeepsClipboardOnFailureButNormalSaveOnlyCopiesAfterSuccess() async throws {

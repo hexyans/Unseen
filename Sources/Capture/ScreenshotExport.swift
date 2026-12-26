@@ -84,7 +84,7 @@ struct ScreenshotExport: Sendable {
     }
 
     @MainActor
-    func copy(to pasteboard: NSPasteboard) {
+    func copy(to pasteboard: any ClipboardDestination) throws {
         // Leave the monitor's change count untouched so the copy enters history.
         let item = NSPasteboardItem()
         if let png {
@@ -93,11 +93,12 @@ struct ScreenshotExport: Sendable {
         if let tiff {
             item.setData(tiff, forType: .tiff)
         }
-        pasteboard.clearContents()
+        let revision = pasteboard.clearContents()
         if !item.types.isEmpty, pasteboard.writeObjects([item]) { return }
-        // AppKit can provide its own representations if either step failed.
+        // Retry with AppKit representations only while we still own the board.
+        guard pasteboard.changeCount == revision else { throw ScreenshotCopyFailure(savedURL: nil) }
         pasteboard.clearContents()
-        pasteboard.writeObjects([shot.nsImage])
+        guard pasteboard.writeObjects([shot.nsImage]) else { throw ScreenshotCopyFailure(savedURL: nil) }
     }
 
     /// Save As has an explicit destination, including any replacement the user

@@ -58,7 +58,7 @@ enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
 final class CaptureCoordinator {
     private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
-    private let capturePasteboard: NSPasteboard
+    private let capturePasteboard: any CapturePasteboard
     private let editorCopy = EditorCopySession()
     private var overlay: CaptureOverlayController? {
         didSet { if oldValue !== overlay { editorCopy.cancel() } }
@@ -105,10 +105,11 @@ final class CaptureCoordinator {
     @ObservationIgnored var saveDestinationForTesting: (() -> URL?)?
     @ObservationIgnored var errorPresenterForTesting: ((Error) -> Void)?
 
-    init(settings: AppSettings, pasteboard: NSPasteboard = .general, pin: ((NSImage, CGRect?) -> Bool)? = nil) {
+    init(settings: AppSettings, pasteboard: any CapturePasteboard = NSPasteboard.general,
+         pin: ((NSImage, CGRect?) -> Bool)? = nil) {
         self.settings = settings
         capturePasteboard = pasteboard
-        deliveryService = CaptureDeliveryService(settings: settings, copy: { $0.copy(to: pasteboard) }, pin: pin)
+        deliveryService = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: pasteboard) }, pin: pin)
     }
 
     var screenRecordingGranted: Bool {
@@ -522,8 +523,8 @@ final class CaptureCoordinator {
             restoreFocusAfterCapture()
         case .renderFailed:
             report(AnnotationRenderError())
-        case .copyCurrent(let request):
-            handleCopyKeeping(request, message: "已拷贝当前长图（可继续滚动）")
+        case .copyCurrent(let request, let view):
+            handleCopyKeeping(request, in: view, message: "已拷贝当前长图（可继续滚动）")
         case .deliver(let shot, let action, let region):
             deliverScroll(shot, action: action, region: region)
         }
@@ -911,9 +912,9 @@ final class CaptureCoordinator {
         controller.onRecordingCancel = { [weak self] in
             self?.cancelRecording()
         }
-        controller.onCopyKeeping = { [weak self, weak controller] request in
+        controller.onCopyKeeping = { [weak self, weak controller] request, view in
             guard let self, let controller, self.overlay === controller else { return }
-            self.handleCopyKeeping(request, message: "已拷贝并保留（可继续编辑）")
+            self.handleCopyKeeping(request, in: view, message: "已拷贝并保留（可继续编辑）")
         }
         controller.onWindowsConfirmed = { [weak self, weak controller] selection, snapshot in
             guard let self, let controller, self.overlay === controller else { return }
@@ -996,16 +997,24 @@ final class CaptureCoordinator {
         )
     }
 
-    private func handleCopyKeeping(_ request: EditorCopySession.Request, message: String) {
-        guard !isBusy else { return }
-        editorCopy.start(request, using: deliveryService) { [weak self] in
+    @discardableResult
+    func handleCopyKeeping(
+        _ request: EditorCopySession.Request, in view: CaptureOverlayView, message: String
+    ) -> Task<Void, Never>? {
+        guard !isBusy else { return nil }
+        return editorCopy.start(request, using: deliveryService) { [weak self, weak view] in
             guard let self else { return }
+            view?.setCopyFailureHint(nil)
             lastErrorMessage = nil
             lastMessage = message
             playCaptureSoundIfEnabled()
             DebugLog.log("capture: copy-keeping")
-        } onError: { [weak self] error in
-            self?.report(error)
+        } onError: { [weak self, weak view] error in
+            guard let self else { return }
+            guard error is ScreenshotCopyFailure else { report(error); return }
+            lastMessage = nil
+            lastErrorMessage = error.localizedDescription
+            view?.setCopyFailureHint(lastErrorMessage)
         }
     }
 
@@ -1044,7 +1053,7 @@ final class CaptureCoordinator {
             switch outcome {
             case .delivered:
                 overlay = nil
-                // The OCR result card restores focus when it closes.
+                // OCR handles focus when it knows whether a card needs it.
                 if delivery != .ocr { restoreFocusAfterCapture() }
             case .resumed:
                 startKeyDisplaySessionIfEnabled()
@@ -1104,6 +1113,9 @@ final class CaptureCoordinator {
         switch result {
         case .recognize(let raw):
             presentOCR(for: raw)
+        case .savedWithoutCopy(let url):
+            // Do not reopen the editor and invite a duplicate save.
+            report(ScreenshotCopyFailure(savedURL: url), title: "拷贝失败")
         case .completed(let message):
             lastMessage = message
             playCaptureSoundIfEnabled()
@@ -1122,15 +1134,19 @@ final class CaptureCoordinator {
         let image = shot.image
         startOCR(recognize: {
             TextRecognition.recognize(in: image, languages: languages, detectsBarcodes: barcodes)
-        }, showResult: { [weak self] items, activating in
-            self?.showOCRResult(items, activating: activating)
+        }, showResult: { [weak self] items, presentation in
+            self?.showOCRResult(items, presentation: presentation)
         })
+    }
+
+    enum OCRPresentation {
+        case active, passive, copyFailed
     }
 
     @discardableResult
     func startOCR(
         recognize: @escaping @Sendable () -> [RecognizedItem],
-        showResult: @escaping ([RecognizedItem], Bool) -> Void
+        showResult: @escaping ([RecognizedItem], OCRPresentation) -> Void
     ) -> Task<Void, Never> {
         ocrTask?.cancel()
         ocrWindow?.onClose = nil
@@ -1140,6 +1156,7 @@ final class CaptureCoordinator {
         // or a second copy of identical text supersedes this automatic write.
         let autoCopyRevision = settings.tools.ocrAutoCopy ? capturePasteboard.changeCount : nil
         let originalFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        lastErrorMessage = nil
         lastMessage = "正在识别文字…"
         let worker = Task.detached(priority: .userInitiated, operation: recognize)
         let task = Task { [weak self] in
@@ -1169,7 +1186,7 @@ final class CaptureCoordinator {
 
     private func finishOCR(
         _ items: [RecognizedItem], autoCopyRevision: Int?, activating: Bool,
-        showResult: ([RecognizedItem], Bool) -> Void
+        showResult: ([RecognizedItem], OCRPresentation) -> Void
     ) {
         guard !items.isEmpty else {
             lastMessage = "没有识别到文字或二维码"
@@ -1185,9 +1202,12 @@ final class CaptureCoordinator {
         let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
         if let autoCopyRevision, capturePasteboard.changeCount == autoCopyRevision {
-            let pasteboard = capturePasteboard
-            pasteboard.clearContents()
-            pasteboard.setString(model.text, forType: .string)
+            guard capturePasteboard.writeOCRText(model.text) else {
+                lastMessage = nil
+                lastErrorMessage = "识别结果复制失败，请重试。"
+                showResult(items, .copyFailed)
+                return
+            }
             lastMessage = "已复制 \(summary)"
             DebugLog.log("ocr: auto-copied \(items.count) item(s)")
             // No result card is going to stay on screen, so hand the keyboard
@@ -1200,21 +1220,33 @@ final class CaptureCoordinator {
         // If a newer copy won, keep the result available without taking focus.
         let superseded = autoCopyRevision != nil
         lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
-        showResult(items, activating && !superseded)
+        showResult(items, activating && !superseded ? .active : .passive)
         playCaptureSoundIfEnabled()
     }
 
-    private func showOCRResult(_ items: [RecognizedItem], activating: Bool) {
-        let controller = OCRResultWindowController(items: items)
+    /// Only an active card owns the capture's focus until it closes. A passive
+    /// card can outlive another capture and must never release its session.
+    func prepareOCRResult(
+        _ items: [RecognizedItem], presentation: OCRPresentation,
+        restoreFocus: @escaping @MainActor () -> Void
+    ) -> OCRResultWindowController {
+        let controller = OCRResultWindowController(
+            items: items, pasteboard: capturePasteboard, copyFailed: presentation == .copyFailed
+        )
         controller.onClose = { [weak self, weak controller] in
             guard let self, let controller, self.ocrWindow === controller else { return }
             self.ocrWindow = nil
             DebugLog.log("ocr: result window closed")
-            // The card kept the capture's activation session alive; closing it
-            // is the end of the capture for focus purposes.
-            self.restoreFocusAfterCapture()
+            if presentation == .active { restoreFocus() }
         }
         ocrWindow = controller
+        if presentation != .active { restoreFocus() }
+        return controller
+    }
+
+    private func showOCRResult(_ items: [RecognizedItem], presentation: OCRPresentation) {
+        let activating = presentation == .active
+        let controller = prepareOCRResult(items, presentation: presentation, restoreFocus: OverlayActivation.restoreIfNeeded)
         // Recognition can outlast an app switch. Keep another application's
         // keyboard focus if the user moved on while Vision was running.
         controller.show(activating: activating)

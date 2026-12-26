@@ -146,6 +146,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Multi-window mode only. Sits above the veil and replaces the selection
     /// border; hit testing stays on the root view.
     private let windowHighlight = WindowHighlightView()
+    private weak var copyFailureHint: WindowHighlightView?
 
     private let toolbar: CaptureToolbarView
     private let indicator = SizeIndicatorView()
@@ -3022,6 +3023,22 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         rect.origin.y = min(max(rect.origin.y + dy, bounds.minY), maxY)
         selectionBorder.setSelection(rect)
         layoutSelection()
+    }
+
+    /// The editor stays above ordinary alerts. Reuse its click-through hint
+    /// without changing the window picker, captured pixels or keyboard focus.
+    func setCopyFailureHint(_ message: String?) {
+        copyFailureHint?.removeFromSuperview()
+        guard let message else { return }
+        let hint = WindowHighlightView(frame: bounds)
+        hint.autoresizingMask = [.width, .height]
+        hint.hint = message
+        addSubview(hint, positioned: .above, relativeTo: nil)
+        copyFailureHint = hint
+        Task { @MainActor [weak hint] in
+            try? await Task.sleep(for: .seconds(3))
+            hint?.removeFromSuperview()
+        }
     }
 
     private func confirmCopy() {
