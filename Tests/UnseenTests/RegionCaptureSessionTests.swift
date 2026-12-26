@@ -128,4 +128,37 @@ struct RegionCaptureSessionTests {
         #expect(result.frame == frame.union(third) && result.shot.scale == 2)
         #expect(result.shot.image.width == 120 && result.shot.image.height == 80)
     }
+
+    @Test func mixedScaleWindowOverlapFollowsSelectionOrder() async throws {
+        func solid(_ color: CGColor, scale: Int) throws -> CapturedScreenshot {
+            let context = try #require(CGContext(
+                data: nil, width: 100 * scale, height: 60 * scale, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(color)
+            context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            return CapturedScreenshot(image: try #require(context.makeImage()), scale: CGFloat(scale))
+        }
+        let red = try solid(NSColor.red.cgColor, scale: 2)
+        let blue = try solid(NSColor.blue.cgColor, scale: 1)
+        let first = (CGWindowID(10), CGRect(x: -45, y: -10, width: 100, height: 60))
+        let second = (CGWindowID(20), CGRect(x: -10, y: 0, width: 100, height: 60))
+        for order in [[first, second], [second, first]] {
+            let frozen = FrozenWindow(id: first.0, frame: first.1, shot: red)
+            let session = DirectCaptureSession.windows(order, snapshot: frozen)
+            let result = try await session.capture(includeCursor: { false }) { id, _ in
+                #expect(id == second.0)
+                return blue
+            }
+            #expect(result.frame == first.1.union(second.1) && result.shot.scale == 2)
+            let bitmap = NSBitmapImageRep(cgImage: result.shot.image)
+            #expect(bitmap.pixelsWide == 270 && bitmap.pixelsHigh == 140)
+            let overlap = try #require(bitmap.colorAt(x: 120, y: 60)?.usingColorSpace(.sRGB))
+            if order.last?.0 == second.0 {
+                #expect(overlap.blueComponent > 0.9 && overlap.redComponent < 0.1)
+            } else {
+                #expect(overlap.redComponent > 0.9 && overlap.blueComponent < 0.1)
+            }
+        }
+    }
 }
