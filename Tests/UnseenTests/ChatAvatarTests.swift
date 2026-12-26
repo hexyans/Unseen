@@ -407,13 +407,13 @@ struct ChatAvatarTests {
         #expect(masks == [avatar])
     }
 
-    @Test(arguments: [false, true], [0.6, 0.8, 0.95])
+    @Test(arguments: [false, true], [0.12, 0.25, 0.4, 0.6, 0.8, 0.95])
     func translucentPaneRetainsOpaqueAvatars(single: Bool, alpha: Double) throws {
         let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         c.translateBy(x: 0, y: 320)
         c.scaleBy(x: 1, y: -1)
-        c.setFillColor(gray: 0.2, alpha: alpha)
+        c.setFillColor(gray: alpha < 0.5 ? 0.8 : 0.2, alpha: alpha)
         c.fill(CGRect(x: 0, y: 0, width: 800, height: 320))
         if !single {
             c.setFillColor(gray: 0.93, alpha: 1)
@@ -422,7 +422,8 @@ struct ChatAvatarTests {
         let avatars = (single ? [60] : [60, 160]).map { CGRect(x: 16, y: $0, width: 44, height: 44) }
         let names = avatars.map { CGRect(x: 74, y: $0.minY + 3, width: 84, height: 14) }
         let previews = avatars.map { CGRect(x: 74, y: $0.minY + 30, width: 110, height: 12) }
-        c.setFillColor(gray: 0.83, alpha: 1)
+        // On a translucent background, premultiplied RGB can match exactly.
+        c.setFillColor(gray: alpha < 0.5 ? 0.8 * alpha : 0.83, alpha: 1)
         c.fill(avatars)
         let regions = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: names + previews)
         #expect(regions.count == avatars.count * 2)

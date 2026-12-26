@@ -106,6 +106,22 @@ enum PrivacyScan {
         return CGRect(x: line.minX, y: line.minY, width: name.maxX - line.minX, height: line.height)
     }
 
+    // A shadow fades across many alpha levels. If a low nonzero level
+    // covers a substantial area, it can be a translucent pane itself.
+    private static func contentAlpha(_ bytes: UnsafePointer<UInt8>, width: Int, height: Int) -> UInt8 {
+        var histogram = [Int](repeating: 0, count: 128)
+        var samples = 0
+        for y in stride(from: 0, to: height, by: 8) {
+            for x in stride(from: 0, to: width, by: 8) {
+                let alpha = Int(bytes[(y * width + x) * 4 + 3])
+                if alpha > 7 && alpha < histogram.count { histogram[alpha] += 1 }
+                samples += 1
+            }
+        }
+        let common = histogram.firstIndex { $0 >= max(4, samples / 16) }
+        return UInt8(common ?? histogram.count)
+    }
+
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
     /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
@@ -126,15 +142,14 @@ enum PrivacyScan {
             abs(Int(bytes[i]) - Int(bytes[j])) > 6
                 || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 6
                 || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 6
+                || abs(Int(bytes[i+3]) - Int(bytes[j+3])) > 7
         }
         var active = [Bool](repeating: false, count: w * h)
         // Only continuous edges distinguish panes. Repeated aligned thumbnails also
         // create a lot of vertical edges, but with gaps between them.
         var runs = [Int](repeating: 0, count: w)
         var verticalSupport = [Int](repeating: 0, count: w)
-        // Keep mostly opaque material (including a translucent sidebar).
-        // Only the lower-opacity side of a shadow boundary is outside.
-        let alphaFloor = UInt8.max / 2
+        let alphaFloor = contentAlpha(bytes, width: w, height: h)
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
             guard offset > 0 else { return false }
             let a = bytes[4*i+3], b = bytes[4*(i-step)+3]
@@ -159,8 +174,8 @@ enum PrivacyScan {
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
                 // Keep the opacity edge as pane evidence, but don't join
                 // cropped portraits to the window's rounded corners or shadow.
-                let alphaEdge = shadowEdge(i, step: 1, offset: x, length: w)
-                let alphaRow = shadowEdge(i, step: w, offset: y, length: h)
+                let alphaEdge = vertical && shadowEdge(i, step: 1, offset: x, length: w)
+                let alphaRow = horizontal && shadowEdge(i, step: w, offset: y, length: h)
                 active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
                 runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
