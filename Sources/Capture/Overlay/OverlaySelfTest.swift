@@ -21339,6 +21339,7 @@ enum OverlaySelfTest {
         canvas.addSubview(toolbar)
         let selection = CGRect(x: 200, y: 200, width: 500, height: 340)
         toolbar.canStartScroll = true
+        toolbar.onPrivacyScan = {}
         var actions: [CaptureToolbarAction] = []
         toolbar.onAction = { actions.append($0) }
         for width in [320, 600, 768, 1440] {

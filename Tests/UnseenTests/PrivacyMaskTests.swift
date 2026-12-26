@@ -44,7 +44,13 @@ extension PrivacyMaskTests {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         let overlay = CaptureOverlayView(frame: frame, mode: .region, prefilledSelection: frame.insetBy(dx: 50, dy: 50),
                                          showCrosshair: false, rendersOffscreen: true)
-        #expect(overlay.performMoreMenuForTesting(title: "智能打码…"))
+        overlay.revealToolbarForTesting()
+        let toolbar = try #require(overlay.subviews.compactMap { $0 as? CaptureToolbarView }.first)
+        #expect(toolbar.currentTool == .move && toolbar.styleBar == nil)
+        let button = try #require(toolbar.subviews.compactMap { $0 as? CaptureToolbarIconButton }
+            .first { $0.accessibilityIdentifier() == "capture-toolbar-privacy" })
+        #expect(!button.isHiddenOrHasHiddenAncestor)
+        #expect(button.accessibilityPerformPress())
         let review = try #require(overlay.subviews.compactMap { $0 as? PrivacyReviewView }.first)
         review.apply()
         #expect(overlay.annotationsForTesting.isEmpty)
@@ -182,8 +188,9 @@ extension PrivacyMaskTests {
             toolbar.cacheDisplay(in: toolbar.bounds, to: rep)
             #expect(rep.cgImage != nil)
         }
-        let button = try child(CaptureToolbarIconButton.self, of: bar)
-        #expect(button.accessibilityIdentifier() == "annotation-style-privacy")
+        #expect(!bar.subviews.contains { $0 is CaptureToolbarIconButton })
+        let button = try #require(toolbar.subviews.compactMap { $0 as? CaptureToolbarIconButton }
+            .first { $0.accessibilityIdentifier() == "capture-toolbar-privacy" })
         #expect(button.accessibilityPerformPress())
         let review = try child(PrivacyReviewView.self, of: overlay)
         func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {

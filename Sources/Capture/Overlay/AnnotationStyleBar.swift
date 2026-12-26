@@ -5,8 +5,6 @@ import SwiftUI
 final class AnnotationStyleBar: NSView {
     var onChange: ((AnnotationStyle) -> Void)?
 
-    var onPrivacyScan: (() -> Void)?
-    private let smart = SmartMosaicButton(symbol: "wand.and.stars", label: "智能打码")
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
     private let sizeControl = StyleAdjustment()
@@ -38,10 +36,6 @@ final class AnnotationStyleBar: NSView {
             well.action = #selector(chooseColor(_:))
         }
 
-        smart.onTap = { [weak self] in self?.onPrivacyScan?() }
-        smart.toolTip = "智能打码 · 识别头像、昵称、敏感文字、人脸和条码"
-        smart.setAccessibilityIdentifier("annotation-style-privacy")
-        addSubview(smart)
         fillButton.setButtonType(.toggle)
         fillButton.isBordered = false
         fillButton.title = "填充"
@@ -95,7 +89,6 @@ final class AnnotationStyleBar: NSView {
                                  range: AnnotationStyle.opacityRange, display: "\(Int((style.opacity * 100).rounded()))%")
         sizeControl.isHidden = !(tool.supportsLineWidth || tool.supportsFontSize)
         opacityControl.isHidden = !tool.supportsOpacity
-        smart.isHidden = tool != .mosaic || onPrivacyScan == nil
         fillButton.isHidden = !tool.supportsFill
         fillButton.state = style.isFilled ? .on : .off
         let hex = AnnotationDefaults.hexString(of: style.nsColor)
@@ -217,7 +210,6 @@ final class AnnotationStyleBar: NSView {
         return [
             Item(view: sizeControl, minWidth: 78, idealWidth: sliderWidth, gap: 14),
             Item(view: opacityControl, minWidth: 78, idealWidth: sliderWidth, gap: 14),
-            Item(view: smart, minWidth: 80, idealWidth: 90, gap: 14),
             Item(view: fillButton, minWidth: 48, idealWidth: 48, gap: 12)
         ].filter { !$0.view.isHidden }
     }
@@ -281,7 +273,7 @@ final class AnnotationStyleBar: NSView {
             let y = top - CGFloat(index + 1) * Self.rowHeight
             for (column, item) in row.enumerated() {
                 if column > 0 {
-                    if item.view === wells.first || item.view === smart {
+                    if item.view === wells.first {
                         dividers.append(CGRect(x: floor(x + item.gap / 2), y: y + 8, width: 1, height: 18))
                     }
                     x += item.gap
@@ -560,22 +552,5 @@ private struct StyleColorEditor: View {
             onChange(rgb)
         }
         hex = AnnotationDefaults.hexString(of: color)
-    }
-}
-
-@MainActor
-private final class SmartMosaicButton: CaptureToolbarIconButton {
-    override func draw(_ dirtyRect: NSRect) {
-        if isHovering {
-            NSColor.labelColor.withAlphaComponent(0.09).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 3), xRadius: 9, yRadius: 9).fill()
-        }
-        let text = NSAttributedString(string: label, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor
-        ])
-        let x = floor((bounds.width - text.size().width - 21) / 2)
-        StyleTile.drawSymbol(symbol, in: CGRect(x: x, y: bounds.midY - 8, width: 16, height: 16),
-                             size: 13, weight: .medium, color: .labelColor)
-        text.draw(at: CGPoint(x: x + 21, y: floor((bounds.height - text.size().height) / 2)))
     }
 }
