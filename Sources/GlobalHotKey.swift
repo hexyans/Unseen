@@ -250,7 +250,7 @@ enum HotKeyBindingID: String, CaseIterable, Identifiable, Sendable {
         case .ocr: "OCR"
         case .colorPicker: "取色"
         case .keyDisplay: "按键显示"
-        case .windowResize: "调整窗口大小"
+        case .windowResize: "调整窗口"
         case .windowPlacement: "快捷放置窗口"
         case .privacyScreen: "隐私屏保"
         case .record: "录屏"
