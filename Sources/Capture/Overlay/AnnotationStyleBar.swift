@@ -211,28 +211,33 @@ final class AnnotationStyleBar: NSView {
         return max(1, width - 2 * inset)
     }
 
-    private func rows(forWidth width: CGFloat) -> [[Item]] {
-        let adjustments = [
-            Item(view: sizeControl, minWidth: 78, idealWidth: 132, gap: 14),
-            Item(view: opacityControl, minWidth: 78, idealWidth: 132, gap: 14),
+    private func adjustments(besidePalette: Bool) -> [Item] {
+        // Only shorten the sliders when they share a row with the color palette.
+        let sliderWidth: CGFloat = besidePalette ? 92 : 132
+        return [
+            Item(view: sizeControl, minWidth: 78, idealWidth: sliderWidth, gap: 14),
+            Item(view: opacityControl, minWidth: 78, idealWidth: sliderWidth, gap: 14),
             Item(view: smart, minWidth: 80, idealWidth: 90, gap: 14),
             Item(view: fillButton, minWidth: 48, idealWidth: 48, gap: 12)
         ].filter { !$0.view.isHidden }
+    }
+
+    private func rows(forWidth width: CGFloat) -> [[Item]] {
         var palette = [Item]()
         if tool.supportsColor {
             for well in wells {
-                palette.append(Item(view: well, minWidth: 19, idealWidth: 23, gap: palette.isEmpty ? 14 : 0))
+                palette.append(Item(view: well, minWidth: 19, idealWidth: 22, gap: palette.isEmpty ? 14 : 0))
             }
             palette.append(Item(view: customWell, minWidth: 24, idealWidth: 24, gap: 4))
         }
 
         let available = contentWidth(width)
-        let all = adjustments + palette
+        let all = adjustments(besidePalette: !palette.isEmpty) + palette
         if Self.rowWidth(all, at: \.minWidth) <= available { return all.isEmpty ? [] : [all] }
 
         // Give the palette a fresh row on a narrow display, keeping its colours together.
         var rows: [[Item]] = []
-        for group in [adjustments, palette] {
+        for group in [adjustments(besidePalette: false), palette] {
             var row: [Item] = []
             var used: CGFloat = 0
             for item in group {
@@ -255,13 +260,10 @@ final class AnnotationStyleBar: NSView {
 
     func fittingSize(forWidth width: CGFloat) -> CGSize {
         let rows = rows(forWidth: width)
-        let count = rows.count
-        let height = count == 1 ? CaptureToolbarView.rowHeight : CGFloat(count) * Self.rowHeight + 8
-        if tool == .mosaic, count == 1, let row = rows.first {
-            let inset = width - contentWidth(width)
-            return CGSize(width: min(width, Self.rowWidth(row, at: \.idealWidth) + inset), height: height)
-        }
-        return CGSize(width: width, height: height)
+        guard let widest = rows.map({ Self.rowWidth($0, at: \.idealWidth) }).max() else { return .zero }
+        let height = rows.count == 1 ? CaptureToolbarView.rowHeight : CGFloat(rows.count) * Self.rowHeight + 8
+        let insets = width - contentWidth(width)
+        return CGSize(width: min(width, widest + insets), height: height)
     }
 
     override func layout() {
