@@ -251,7 +251,7 @@ struct MainView: View {
             // this window is a click on a row that is already visible, so
             // scrolling it to the centre would just animate the list under the
             // pointer.
-            ScrollView {
+            SettingsScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
                         ClipRowView(
