@@ -75,21 +75,57 @@ enum RecordingRecovery {
         }
     }
 
+    private static func registeredFile(in directory: URL) -> RecordingFile? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("record.json")),
+              let file = try? JSONDecoder().decode(RecordingFile.self, from: data),
+              file.id.uuidString == directory.lastPathComponent, file.directory.isFileURL else { return nil }
+        return file
+    }
+
+    // Release the lease before awaiting media inspection so opening a menu
+    // cannot lock out a recovery started from that same menu.
+    private static func previewFile(in directory: URL) -> RecordingFile? {
+        guard let lease = try? Lease(directory: directory), !lease.discarded else { return nil }
+        return withExtendedLifetime(lease) { registeredFile(in: directory) }
+    }
+
+    static func hasPending(in root: URL? = nil) async -> Bool {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
+        for directory in entries {
+            if Task.isCancelled { return false }
+            guard let file = previewFile(in: directory) else { continue }
+            if (try? await playableDuration(of: AVURLAsset(url: file.workingURL))) != nil { return true }
+        }
+        return false
+    }
+
+    // A cancelled recording never makes the recovery menu visible. Retry
+    // interrupted discards independently when storage becomes available.
+    static func retryDiscarded(in root: URL? = nil) {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
+        for directory in entries {
+            guard let lease = try? Lease(directory: directory), lease.discarded,
+                  let file = registeredFile(in: directory) else { continue }
+            cleanDiscarded(file, lease: lease)
+        }
+    }
+
+    private static func cleanDiscarded(_ file: RecordingFile, lease: Lease) {
+        guard FileManager.default.fileExists(atPath: file.directory.path),
+              (try? removeWorkingFiles(for: file)) != nil else { return }
+        lease.clear()
+    }
+
     static func pending(in root: URL? = nil) async -> [Candidate] {
         let files = FileManager.default
         let entries = (try? files.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
         var results: [Candidate] = []
         for directory in entries {
             guard let lease = try? Lease(directory: directory),
-                  let data = try? Data(contentsOf: directory.appendingPathComponent("record.json")),
-                  let file = try? JSONDecoder().decode(RecordingFile.self, from: data),
-                  file.id.uuidString == directory.lastPathComponent, file.directory.isFileURL else { continue }
+                  let file = registeredFile(in: directory) else { continue }
             defer { withExtendedLifetime(lease) {} }
             if lease.discarded {
-                // A disconnected destination can be retried when it returns.
-                if files.fileExists(atPath: file.directory.path), (try? removeWorkingFiles(for: file)) != nil {
-                    lease.clear()
-                }
+                cleanDiscarded(file, lease: lease)
                 continue
             }
             guard files.fileExists(atPath: file.workingURL.path),
