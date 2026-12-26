@@ -101,7 +101,9 @@ final class CaptureToolbarView: NSView {
     private static let legacyKey = "captureToolbarAuxRowVisible"
 
     var onToolSelected: ((AnnotationTool) -> Void)?
-    var onPrivacyScan: (() -> Void)?
+    var onPrivacyScan: (() -> Void)? {
+        didSet { needsLayout = true }
+    }
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onStyle: (() -> Void)?
@@ -129,6 +131,7 @@ final class CaptureToolbarView: NSView {
     private var crosshairOn = true
     private var toolButtons: [AnnotationTool: CaptureToolbarToolButton] = [:]
     private var actionButtons: [CaptureToolbarAction: CaptureToolbarButton] = [:]
+    private let privacyButton = CaptureToolbarIconButton(symbol: "wand.and.stars", label: "智能打码")
     private let undo = CaptureToolbarHistoryButton(isRedo: false)
     private var helpPopover: NSPopover?
     private let help = CaptureToolbarIconButton(symbol: "questionmark", label: "长截图操作说明")
@@ -176,6 +179,10 @@ final class CaptureToolbarView: NSView {
             actionButtons[action] = button
             addSubview(button)
         }
+        privacyButton.isHidden = true
+        privacyButton.setAccessibilityIdentifier("capture-toolbar-privacy")
+        privacyButton.toolTip = "智能打码 · 识别头像、昵称、敏感文字、人脸和条码"
+        privacyButton.onTap = { [weak self] in self?.perform(.privacy) }
         undo.onTap = { [weak self] in self?.onUndo?() }
         if let pin = actionButtons[.pin] {
             pin.setAccessibilityHelp("按下可贴图，也可打开更多截图操作。")
@@ -187,7 +194,7 @@ final class CaptureToolbarView: NSView {
         }
         help.onTap = { [weak self] in self?.showHelp() }
         help.toolTip = "查看长截图操作说明"
-        for button in [undo, help] { addSubview(button) }
+        for button in [privacyButton, undo, help] { addSubview(button) }
         setToolShortcuts(settings: nil)
         setCurrentTool(.move)
         setHistoryState(canUndo: false, canRedo: false)
@@ -223,7 +230,6 @@ final class CaptureToolbarView: NSView {
                 addSubview(bar)
                 styleBar = bar
             }
-            bar.onPrivacyScan = isScrollingCapture || isRecordingMode ? nil : onPrivacyScan
             bar.configure(tool: currentTool, style: style)
             bar.isHidden = false
         } else {
@@ -289,14 +295,25 @@ final class CaptureToolbarView: NSView {
     func resetUserOffset() { userOffset = .zero }
     func clearPointerHover() { for case let button as CaptureToolbarIconButton in subviews { button.isHovering = false } }
 
+    private var canScanPrivacy: Bool {
+        onPrivacyScan != nil && !isScrollingCapture && !isRecordingMode
+    }
+
     private var strip: [CaptureToolbarIconButton] {
         if isRecordingMode {
             return [recordingSystemAudio, recordingMicrophone] + [.record, .cancel].compactMap { actionButtons[$0] }
         }
         if isScrollingCapture { return [.cancel, .ocr, .save, .copyClosing].compactMap { actionButtons[$0] } }
         let actions: [CaptureToolbarAction] = [.ocr, .cancel] + (canStartScroll ? [.scroll] : []) + [.save, .copyClosing]
-        return AnnotationToolbarLayout.visibleTools.compactMap { toolButtons[$0] }
-            + [actionButtons[.pin], undo].compactMap { $0 } + actions.compactMap { actionButtons[$0] }
+        let tools = AnnotationToolbarLayout.visibleTools
+        var buttons: [CaptureToolbarIconButton] = tools.compactMap { toolButtons[$0] }
+        // Scanning is a one-shot action. Keep it out of the numbered tools and
+        // available at the end of the group even if manual mosaic is hidden.
+        if canScanPrivacy {
+            let index = tools.firstIndex(of: .mosaic).map { $0 + 1 } ?? buttons.endIndex
+            buttons.insert(privacyButton, at: index)
+        }
+        return buttons + [actionButtons[.pin], undo].compactMap { $0 } + actions.compactMap { actionButtons[$0] }
     }
 
     private var edgePadding: CGFloat { isScrollingCapture ? 5 : 7 }
@@ -341,7 +358,11 @@ final class CaptureToolbarView: NSView {
         let size = layout.size
         let below = selection.minY - 10 - size.height
         let above = selection.maxY + 10
-        let anchorY = below >= screenBounds.minY + margin || above + size.height > screenBounds.maxY - margin ? below : above
+        let fitsBelow = below >= screenBounds.minY + margin
+        // The gap can shrink above a low selection. If even the toolbar itself
+        // won't fit there, keep it below so the size indicator can use the top.
+        let fitsAbove = selection.maxY + size.height <= screenBounds.maxY - margin
+        let anchorY = fitsBelow || !fitsAbove ? below : above
         let x = min(max(selection.midX - layout.plate.midX + userOffset.width, screenBounds.minX + margin),
                     screenBounds.maxX - margin - size.width)
         let y = min(max(anchorY + userOffset.height, screenBounds.minY + margin), screenBounds.maxY - margin - size.height)
@@ -463,14 +484,14 @@ final class CaptureToolbarView: NSView {
 
     private var entries: [Entry] {
         let tools = AnnotationToolbarLayout.visibleTools.map(Entry.tool)
-        let privacy: [Entry] = onPrivacyScan == nil || isScrollingCapture || isRecordingMode ? [] : [.privacy]
+        let privacy: [Entry] = canScanPrivacy ? [.privacy] : []
         return tools + privacy + (currentTool.supportsStyle ? [.style] : []) + [.redo, .action(.copyKeeping), .action(.pin), .action(.saveAs)]
             + (canStartScroll ? [.action(.scroll)] : []) + [.editSize, .step(true), .step(false), .crosshair, .reset]
     }
 
     private func perform(_ entry: Entry) {
         switch entry {
-        case .privacy: onPrivacyScan?()
+        case .privacy: if canScanPrivacy { onPrivacyScan?() }
         case .tool(let tool): choose(tool)
         case .action(let action): onAction?(action)
         case .style: onStyle?()
