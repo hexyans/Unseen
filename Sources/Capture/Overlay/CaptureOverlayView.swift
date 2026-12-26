@@ -762,7 +762,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
 
         layoutCommittedChrome(for: rect, revealImmediately: false)
-        layoutScrollPod(for: rect)
+        if isScrollActive { layoutScrollPod(for: rect) }
         refreshCrosshairExclusions()
         if isScrollActive, rect != lastNotifiedScrollRect {
             scheduleScrollRegionCommit(rect)
@@ -819,7 +819,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// would hide the toolbar behind the user's next move. A dragged box keeps
     /// iShot's delayed reveal.
     private func layoutCommittedChrome(for rect: CGRect, revealImmediately: Bool) {
-        toolbar.canStartScroll = canStartScroll
+        // Assigning either flag invalidates every button even when only the origin moves.
+        let scrollAvailable = canStartScroll
+        if toolbar.canStartScroll != scrollAvailable { toolbar.canStartScroll = scrollAvailable }
         if toolbarSuppressed {
             cancelToolbarReveal()
             toolbar.isHidden = true
@@ -832,9 +834,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             scheduleToolbarReveal()
         }
 
-        toolbar.isScrollingCapture = isScrollActive
+        if toolbar.isScrollingCapture != isScrollActive { toolbar.isScrollingCapture = isScrollActive }
         updateAnnotationStyleBar()
-        toolbar.frame = toolbar.placement(for: rect, screenBounds: bounds)
+        let placement = toolbar.placement(for: rect, screenBounds: bounds)
+        if toolbar.frame.size != placement.size {
+            toolbar.frame = placement
+        } else if toolbar.frame.origin != placement.origin {
+            toolbar.setFrameOrigin(placement.origin)
+        }
         toolbar.layoutSubtreeIfNeeded()
 
         indicator.text = SizeIndicatorView.text(for: rect.size)
@@ -1612,15 +1619,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // (it freezes again on release).
         unfreezeCrosshair()
         selectionBorder.beginInteraction(at: point, screenBounds: bounds)
-        if selectionBorder.isCreatingSelection {
-            if windowPickEnabled, !usesInjectedWindowCandidates, lastWindowRefresh == 0 {
-                refreshCandidateWindows()
-            }
-            let targets = candidateWindows.map { $0.bounds.intersection(bounds) }
-            selectionSnapping = SelectionSnapping(targets: targets + [bounds])
-        } else {
-            selectionSnapping = nil
-        }
+        selectionSnapping = nil
         layoutSelection()
     }
 
@@ -1665,7 +1664,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
                 updateLoupe(at: point)
                 return
             }
-            selectionPoint = creationEndpoint(from: origin, to: point)
+            selectionPoint = creationEndpoint(from: origin, to: point, modifiers: event.modifierFlags)
         }
 
         selectionBorder.continueInteraction(to: selectionPoint)
@@ -1673,8 +1672,21 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         layoutSelection()
     }
 
-    private func creationEndpoint(from origin: CGPoint, to point: CGPoint) -> CGPoint {
-        let corner = selectionSnapping?.snap(point, from: origin) ?? point
+    private func creationEndpoint(from origin: CGPoint, to point: CGPoint, modifiers: NSEvent.ModifierFlags) -> CGPoint {
+        var corner = point
+        if modifiers.contains(.option) {
+            if selectionSnapping == nil {
+                if windowPickEnabled, !usesInjectedWindowCandidates, lastWindowRefresh == 0 {
+                    refreshCandidateWindows()
+                }
+                let targets = candidateWindows.map { $0.bounds.intersection(bounds) }
+                selectionSnapping = SelectionSnapping(targets: targets + [bounds])
+            }
+            corner = selectionSnapping?.snap(point, from: origin) ?? point
+        } else {
+            // Re-pressing Option must acquire an edge anew.
+            selectionSnapping = nil
+        }
         guard let lockedAspect else { return corner }
         return AspectLock.adjust(anchor: origin, point: corner, ratio: lockedAspect)
     }
@@ -1728,7 +1740,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         var interactionPoint = point
         let tapped = !draggedSelection && origin.map { Self.isWindowPickTap(from: $0, to: point) } == true
         if wasCreating, let origin {
-            interactionPoint = tapped ? origin : creationEndpoint(from: origin, to: point)
+            interactionPoint = tapped ? origin : creationEndpoint(from: origin, to: point, modifiers: event.modifierFlags)
         }
         selectionSnapping = nil
         selectionBorder.endInteraction(at: interactionPoint)
