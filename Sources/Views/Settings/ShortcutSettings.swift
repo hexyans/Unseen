@@ -70,6 +70,7 @@ extension SettingsView {
             keyCode: slot.keyCode, modifiers: slot.modifiers,
             defaultConfiguration: slot.defaultConfiguration,
             conflictLabel: conflictLabel(for: id),
+            layoutRevision: shortcutLayoutRevision,
             isAnnotationTool: id.annotationTool != nil
         ) { model.hotKeySettingsDidChange() }
     }
@@ -196,6 +197,7 @@ extension SettingsView {
                     modifiers: slot.modifiers,
                     defaultConfiguration: slot.defaultConfiguration,
                     conflictLabel: conflictLabel(for: slot.id, among: bindings),
+                    layoutRevision: shortcutLayoutRevision,
                     isEnabled: slot.isEnabled,
                     showsDefaultButton: false,
                     isAnnotationTool: slot.id.annotationTool != nil,

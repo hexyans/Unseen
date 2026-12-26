@@ -49,6 +49,9 @@ struct HotKeyRecorderView: View {
     var defaultConfiguration: HotKeyConfiguration = .default
     /// e.g. "与「钉图」重复"; non-nil paints the slot as a conflict.
     var conflictLabel: String? = nil
+    /// Invalidate the displayed character even when the binding and warning
+    /// are unchanged. Keep the existing recorder and its monitor alive.
+    var layoutRevision = 0
     /// The owning feature switch. Off dims the slot but keeps it editable.
     var isEnabled: Bool = true
     /// The 快捷键 page keeps 默认 in a cell of its own, so its rows carry only
@@ -108,6 +111,7 @@ struct HotKeyRecorderView: View {
         // the slot would keep saying 按下快捷键… with a fresh binding behind it.
         .onChange(of: keyCode) { stopRecording() }
         .onChange(of: modifiers) { stopRecording() }
+        .onChange(of: layoutRevision) { reservedAction = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             stopRecording()
         }
@@ -241,17 +245,25 @@ struct HotKeyRecorderView: View {
                 return event
             }
 
-            if !handleKeyDown(event, finish: stopRecording) {
-                reservedAction = isAnnotationTool ? AnnotationHistoryShortcut(event: event) : nil
-                NSSound.beep()
+            switch handleKeyDown(event, finish: stopRecording) {
+            case .finished: return nil
+            case .invalid: reservedAction = nil
+            case .reserved(let action): reservedAction = action
             }
+            NSSound.beep()
             return nil
         }
     }
 
-    /// Return false for an invalid key and keep the recorder armed. The monitor
-    /// supplies its teardown so detached fixtures can exercise the same bindings.
-    func handleKeyDown(_ event: NSEvent, finish: () -> Void) -> Bool {
+    enum KeyOutcome: Equatable {
+        case finished
+        case invalid
+        case reserved(AnnotationHistoryShortcut)
+    }
+
+    /// Rejections leave recording armed. The monitor supplies its teardown so
+    /// detached fixtures exercise the same bindings and rejection reasons.
+    func handleKeyDown(_ event: NSEvent, finish: () -> Void) -> KeyOutcome {
         switch Int(event.keyCode) {
         case kVK_Escape:
             finish()
@@ -261,13 +273,14 @@ struct HotKeyRecorderView: View {
             let mask = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
             let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: mask)
             if isAnnotationTool {
-                guard pressed.isAnnotationShortcut, AnnotationHistoryShortcut(event: event) == nil else { return false }
+                guard pressed.isAnnotationShortcut else { return .invalid }
+                if let action = AnnotationHistoryShortcut(event: event) { return .reserved(action) }
             } else if !KeyCodeFormatter.isUsableGlobalHotKey(mask) {
-                return false
+                return .invalid
             }
             record(pressed, finish: finish)
         }
-        return true
+        return .finished
     }
 
     private func record(_ configuration: HotKeyConfiguration, finish: () -> Void) {
