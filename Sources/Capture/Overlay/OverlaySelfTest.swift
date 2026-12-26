@@ -10680,7 +10680,7 @@ enum OverlaySelfTest {
                     == ["标注工具", "截图", "工具", "应用"],
             "groups=\(SettingsSection.hotkeys.pageGroups.map(\.id))"
         )
-        // The narrower sidebar returns 14 pt to the detail pane on every page.
+        // The fixed sidebar and middle column leave the remaining width for detail.
         let paneWidthAt1020: (CGFloat) -> CGFloat = { middle in
             1020 - 2 * MainColumnMetrics.outerPadding
                 - MainColumnMetrics.navigation
