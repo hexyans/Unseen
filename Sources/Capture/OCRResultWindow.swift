@@ -52,6 +52,20 @@ private final class OCRCopyFeedback {
     var failed = false
 }
 
+/// The Edit menu and the selection's context menu both send copy(_:) here.
+/// A selection copies just its text. The card buttons still copy the full result.
+private final class OCRResultTextView: NSTextView {
+    var onCopySelection: ((String) -> Void)?
+
+    override func copy(_ sender: Any?) {
+        let source = string as NSString
+        let fragments = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+            .map { source.substring(with: $0) }
+        guard !fragments.isEmpty else { return }
+        onCopySelection?(fragments.joined(separator: "\n"))
+    }
+}
+
 /// Owns one OCR result window: the model, the selectable text view, the panel
 /// geometry and the three footer actions.
 ///
@@ -81,8 +95,10 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         self.pasteboard = pasteboard
         let model = OCRResultModel(items: items)
         self.model = model
-        self.textView = Self.makeTextView(text: model.text)
+        let textView = Self.makeTextView(text: model.text)
+        self.textView = textView
         super.init()
+        textView.onCopySelection = { [weak self] text in self?.copy(text) }
         copyFeedback.failed = copyFailed
         self.window = makeWindow()
     }
@@ -122,7 +138,12 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
 
     @discardableResult
     func copy() -> Bool {
-        copyFeedback.failed = !pasteboard.writeOCRText(model.text)
+        copy(model.text)
+    }
+
+    @discardableResult
+    private func copy(_ text: String) -> Bool {
+        copyFeedback.failed = !pasteboard.writeOCRText(text)
         return !copyFeedback.failed
     }
 
@@ -236,8 +257,8 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    private static func makeTextView(text: String) -> NSTextView {
-        let textView = NSTextView()
+    private static func makeTextView(text: String) -> OCRResultTextView {
+        let textView = OCRResultTextView()
         textView.string = text
         textView.isEditable = false
         textView.isSelectable = true
@@ -354,7 +375,8 @@ private struct OCRTextArea: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: OCRTextContainerView, context: Context) {
-        nsView.textView.string = textView.string
+        // The controller owns the same read-only text view. Reassigning its
+        // string when the warning changes can discard the user's selection.
         nsView.needsLayout = true
     }
 }

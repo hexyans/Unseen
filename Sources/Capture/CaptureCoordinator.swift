@@ -523,8 +523,8 @@ final class CaptureCoordinator {
             restoreFocusAfterCapture()
         case .renderFailed:
             report(AnnotationRenderError())
-        case .copyCurrent(let request):
-            handleCopyKeeping(request, message: "已拷贝当前长图（可继续滚动）")
+        case .copyCurrent(let request, let view):
+            handleCopyKeeping(request, in: view, message: "已拷贝当前长图（可继续滚动）")
         case .deliver(let shot, let action, let region):
             deliverScroll(shot, action: action, region: region)
         }
@@ -912,9 +912,9 @@ final class CaptureCoordinator {
         controller.onRecordingCancel = { [weak self] in
             self?.cancelRecording()
         }
-        controller.onCopyKeeping = { [weak self, weak controller] request in
+        controller.onCopyKeeping = { [weak self, weak controller] request, view in
             guard let self, let controller, self.overlay === controller else { return }
-            self.handleCopyKeeping(request, message: "已拷贝并保留（可继续编辑）")
+            self.handleCopyKeeping(request, in: view, message: "已拷贝并保留（可继续编辑）")
         }
         controller.onWindowsConfirmed = { [weak self, weak controller] selection, snapshot in
             guard let self, let controller, self.overlay === controller else { return }
@@ -997,16 +997,24 @@ final class CaptureCoordinator {
         )
     }
 
-    private func handleCopyKeeping(_ request: EditorCopySession.Request, message: String) {
-        guard !isBusy else { return }
-        editorCopy.start(request, using: deliveryService) { [weak self] in
+    @discardableResult
+    func handleCopyKeeping(
+        _ request: EditorCopySession.Request, in view: CaptureOverlayView, message: String
+    ) -> Task<Void, Never>? {
+        guard !isBusy else { return nil }
+        return editorCopy.start(request, using: deliveryService) { [weak self, weak view] in
             guard let self else { return }
+            view?.setCopyFailureHint(nil)
             lastErrorMessage = nil
             lastMessage = message
             playCaptureSoundIfEnabled()
             DebugLog.log("capture: copy-keeping")
-        } onError: { [weak self] error in
-            self?.report(error)
+        } onError: { [weak self, weak view] error in
+            guard let self else { return }
+            guard error is ScreenshotCopyFailure else { report(error); return }
+            lastMessage = nil
+            lastErrorMessage = error.localizedDescription
+            view?.setCopyFailureHint(lastErrorMessage)
         }
     }
 

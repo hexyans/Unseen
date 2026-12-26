@@ -2853,13 +2853,14 @@ enum OverlaySelfTest {
     private final class CopyTestBoard: CapturePasteboard {
         var changeCount = 0
         var acceptsText = false
+        var acceptsImage = false
         var text: String?
         func clearContents() -> Int {
             changeCount += 1
             text = nil
             return changeCount
         }
-        func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool { false }
+        func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool { acceptsImage && !objects.isEmpty }
         func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
             guard acceptsText, type == .string else { return false }
             text = string
@@ -2877,8 +2878,27 @@ enum OverlaySelfTest {
               saved.flatMap { NSImage(contentsOf: $0) } != nil && coordinator.lastMessage == nil
                   && coordinator.lastErrorMessage?.contains("已保存") == true)
 
+        var alerts = 0
+        coordinator.errorPresenterForTesting = { _ in alerts += 1 }
+        let editor = makeOverlay(settings: settings)
+        let rect = CGRect(x: 20, y: 20, width: 120, height: 80)
+        editor.applySelectionForTesting(rect)
+        let request = EditorCopySession.Request(isCurrent: { editor.committedRect == rect }, render: { shot })
+        await coordinator.handleCopyKeeping(request, in: editor, message: "copied")?.value
+        let hint = editor.subviews.last as? WindowHighlightView
+        check("copy and keep: failure is above the editor, click-through and nonmodal",
+              alerts == 0 && editor.window == nil && editor.committedRect == rect && coordinator.lastMessage == nil
+                  && hint?.hint == coordinator.lastErrorMessage && hint?.hint.isEmpty == false
+                  && hint?.hitTest(.zero) == nil)
+        board.acceptsImage = true
+        await coordinator.handleCopyKeeping(request, in: editor, message: "copied")?.value
+        check("copy and keep: retry removes the warning and keeps the selection",
+              hint?.superview == nil && alerts == 0 && editor.committedRect == rect
+                  && coordinator.lastErrorMessage == nil && coordinator.lastMessage == "copied")
+
         settings.tools.ocrAutoCopy = true
-        let items = [RecognizedItem(kind: .text, text: "retry", confidence: 1)]
+        let fullText = "🔎重试复制"
+        let items = [RecognizedItem(kind: .text, text: fullText, confidence: 1)]
         var card: OCRResultWindowController?
         await coordinator.startOCR(recognize: { items }) { result, presentation in
             check("ocr copy: rejection is distinct from a newer clipboard revision", presentation == .copyFailed)
@@ -2887,20 +2907,44 @@ enum OverlaySelfTest {
         guard let card else { check("ocr copy: failed automatic write presents the result", false); return }
         card.prepareContentForTesting()
         check("ocr copy: failed automatic write retains the text and reports failure",
-              card.text == "retry" && card.copyFailed && coordinator.lastMessage == nil && coordinator.lastErrorMessage != nil)
+              card.text == fullText && card.copyFailed && coordinator.lastMessage == nil && coordinator.lastErrorMessage != nil)
         var closes = 0
         card.onClose = { closes += 1 }
         check("ocr copy: rejected manual writes leave the card open",
               !card.copy() && !card.copyAndClose() && closes == 0)
         board.acceptsText = true
         check("ocr copy: retry clears the failure without closing",
-              card.copy() && board.text == "retry" && !card.copyFailed && closes == 0)
+              card.copy() && board.text == fullText && !card.copyFailed && closes == 0)
         board.acceptsText = false
         check("ocr copy: a later manual failure restores the warning",
               !card.copyAndClose() && card.copyFailed && closes == 0)
+        // Never invoke an unmodified AppKit copy action in an offscreen test.
+        let command = #selector(NSText.copy(_:))
+        guard type(of: card.textView).instanceMethod(for: command) != NSTextView.instanceMethod(for: command) else {
+            check("ocr copy: selection uses the isolated destination", false)
+            return
+        }
+        let selection = (fullText as NSString).range(of: "重试")
+        card.textView.setSelectedRange(selection)
         board.acceptsText = true
+        card.textView.copy(nil)
+        check("ocr copy: selecting text and retrying copies only that selection",
+              board.text == "重试" && !card.copyFailed && closes == 0)
+        board.acceptsText = false
+        card.textView.copy(nil)
+        card.prepareContentForTesting()
+        check("ocr copy: a rejected selection copy keeps the selection and warns",
+              card.copyFailed && card.textView.selectedRange() == selection && closes == 0)
+        board.acceptsText = true
+        card.textView.copy(nil)
+        check("ocr copy: selection retry clears the warning", board.text == "重试" && !card.copyFailed)
+        let revision = board.changeCount
+        card.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        card.textView.copy(nil)
+        check("ocr copy: empty selection leaves the pasteboard intact",
+              board.changeCount == revision && board.text == "重试")
         check("ocr copy: copy and close only closes on success",
-              card.copyAndClose() && board.text == "retry" && closes == 1)
+              card.copyAndClose() && board.text == fullText && closes == 1)
     }
 
     /// Use the real editor validity check and synthetic pixels only. The
@@ -2913,7 +2957,10 @@ enum OverlaySelfTest {
         view.applySelectionForTesting(rect)
         let overlay = CaptureOverlayController(mode: .region, prefilledSelection: nil, showCrosshair: false)
         var pending: EditorCopySession.Request?
-        overlay.onCopyKeeping = { pending = $0 }
+        overlay.onCopyKeeping = { request, source in
+            check("region copy: feedback targets the requesting editor", source === view)
+            pending = request
+        }
         overlay.copyKeeping(rect, annotations: [], in: view, on: screen, snapshot: nil)
         guard let request = pending else {
             check("region copy: requested an offscreen copy", false)
@@ -2972,7 +3019,9 @@ enum OverlaySelfTest {
             region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
         ) { _, event in
             switch event {
-            case .copyCurrent(let request): pending = request
+            case .copyCurrent(let request, let source):
+                check("scroll export: feedback targets the requesting editor", source === view)
+                pending = request
             case .deliver(let shot, _, _): output = shot
             default: break
             }
