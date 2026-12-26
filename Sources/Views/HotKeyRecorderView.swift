@@ -229,7 +229,7 @@ struct HotKeyRecorderView: View {
             switch event.type {
             case .flagsChanged:
                 if allowsControlOnly, controlRecording.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) {
-                    record(.controlOnly)
+                    record(.controlOnly, finish: stopRecording)
                 }
                 return nil
             case .keyDown:
@@ -239,36 +239,34 @@ struct HotKeyRecorderView: View {
                 return event
             }
 
-            if Int(event.keyCode) == kVK_Escape {
-                MainActor.assumeIsolated { stopRecording() }
-                return nil
-            }
-
-            // Delete / Backspace clears the slot: the only placeholder is the
-            // grey 「快捷键」, and this is the keyboard path the 快捷键 page's
-            // closing line points at now that the slot has no `×` (the
-            // context-menu item is the pointer path).
-            if Int(event.keyCode) == kVK_Delete || Int(event.keyCode) == kVK_ForwardDelete {
-                MainActor.assumeIsolated { clearBinding() }
-                return nil
-            }
-
-            let mask = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
-            let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: mask)
-            guard allowsBareDigits ? pressed.isAnnotationShortcut : KeyCodeFormatter.isUsableGlobalHotKey(mask) else {
-                NSSound.beep()
-                return nil
-            }
-
-            record(pressed)
+            if !handleKeyDown(event, finish: stopRecording) { NSSound.beep() }
             return nil
         }
     }
 
-    private func record(_ configuration: HotKeyConfiguration) {
+    /// Return false for an invalid key and keep the recorder armed. The monitor
+    /// supplies its teardown so detached fixtures can exercise the same bindings.
+    func handleKeyDown(_ event: NSEvent, finish: () -> Void) -> Bool {
+        switch Int(event.keyCode) {
+        case kVK_Escape:
+            finish()
+        case kVK_Delete, kVK_ForwardDelete:
+            record(.unbound, finish: finish)
+        default:
+            let mask = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
+            let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: mask)
+            guard allowsBareDigits ? pressed.isAnnotationShortcut : KeyCodeFormatter.isUsableGlobalHotKey(mask) else {
+                return false
+            }
+            record(pressed, finish: finish)
+        }
+        return true
+    }
+
+    private func record(_ configuration: HotKeyConfiguration, finish: () -> Void) {
         keyCode = Int(configuration.keyCode)
         modifiers = Int(configuration.modifiers)
-        stopRecording()
+        finish()
         onChange()
     }
 
@@ -283,16 +281,10 @@ struct HotKeyRecorderView: View {
     }
 
     private func applyDefault() {
-        keyCode = Int(defaultConfiguration.keyCode)
-        modifiers = Int(defaultConfiguration.modifiers)
-        stopRecording()
-        onChange()
+        record(defaultConfiguration, finish: stopRecording)
     }
 
     private func clearBinding() {
-        keyCode = Int(HotKeyConfiguration.unbound.keyCode)
-        modifiers = Int(HotKeyConfiguration.unbound.modifiers)
-        stopRecording()
-        onChange()
+        record(.unbound, finish: stopRecording)
     }
 }
