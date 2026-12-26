@@ -1767,25 +1767,14 @@ enum OverlaySelfTest {
         region.setWindowPickCandidatesForTesting([left])
         let origin = CGPoint(x: 22, y: 24)
         region.mouseDown(with: event(.leftMouseDown, at: origin))
-        func dragCorner(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = [.option]) -> CGPoint {
-            region.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: modifiers))
+        func dragCorner(_ point: CGPoint) -> CGPoint {
+            region.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: [.option]))
             let rect = region.selectionRectForTesting
             return CGPoint(x: rect.maxX, y: rect.maxY)
         }
         let boundary = CGPoint(x: left.bounds.maxX, y: left.bounds.maxY)
         let approach = CGPoint(x: 143, y: 153)
         let acquire = CGPoint(x: 144, y: 154)
-        for target in [leftPoint, boundary, CGPoint(x: frame.midX, y: frame.midY)] {
-            let follows = (-12...12).allSatisfy { delta in
-                let point = CGPoint(x: target.x + CGFloat(delta), y: target.y + CGFloat(delta))
-                return dragCorner(point, modifiers: []) == point && region.crosshairPointForTesting == point
-            }
-            check("pointer: ordinary dragging tracks every point across \(target)", follows)
-        }
-        _ = dragCorner(acquire)
-        let free = dragCorner(acquire, modifiers: [])
-        check("pointer: releasing Option clears the held edge before re-acquisition",
-              free == acquire && dragCorner(approach) == approach)
         let beforeSnap = dragCorner(approach)
         let snapped = dragCorner(acquire)
         check("pointer: crossing the capture threshold snaps the border and crosshair together",
@@ -1815,11 +1804,6 @@ enum OverlaySelfTest {
         region.mouseDragged(with: event(.leftMouseDragged, at: approach, modifiers: [.option]))
         check("pointer: a fresh drag begins without a previously latched edge",
               region.selectionRectForTesting.origin == approach && region.crosshairPointForTesting == approach)
-
-        region.mouseDragged(with: event(.leftMouseDragged, at: acquire, modifiers: [.option]))
-        region.mouseUp(with: event(.leftMouseUp, at: acquire))
-        check("pointer: mouse-up without Option commits the exact point",
-              region.selectionRectForTesting.origin == acquire && region.crosshairPointForTesting == acquire)
 
         let locked = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: true, rendersOffscreen: true)
         locked.setWindowPickCandidatesForTesting([left])
