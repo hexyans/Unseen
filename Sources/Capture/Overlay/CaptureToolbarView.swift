@@ -359,9 +359,10 @@ final class CaptureToolbarView: NSView {
         let below = selection.minY - 10 - size.height
         let above = selection.maxY + 10
         let fitsBelow = below >= screenBounds.minY + margin
-        let fitsAbove = above + size.height <= screenBounds.maxY - margin
-        // If wrapping leaves no room for the full gap, clamp on the roomier side.
-        let anchorY = fitsBelow || (!fitsAbove && selection.midY >= screenBounds.midY) ? below : above
+        // The gap can shrink above a low selection. If even the toolbar itself
+        // won't fit there, keep it below so the size indicator can use the top.
+        let fitsAbove = selection.maxY + size.height <= screenBounds.maxY - margin
+        let anchorY = fitsBelow || !fitsAbove ? below : above
         let x = min(max(selection.midX - layout.plate.midX + userOffset.width, screenBounds.minX + margin),
                     screenBounds.maxX - margin - size.width)
         let y = min(max(anchorY + userOffset.height, screenBounds.minY + margin), screenBounds.maxY - margin - size.height)

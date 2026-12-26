@@ -22025,6 +22025,7 @@ enum OverlaySelfTest {
 
     private static func runCaptureToolbarGlyphTests() {
         let toolbar = CaptureToolbarView(offscreen: true)
+        toolbar.onPrivacyScan = {}
         toolbar.canStartScroll = true
         let appearance = NSAppearance(named: .darkAqua)!
         toolbar.appearance = appearance

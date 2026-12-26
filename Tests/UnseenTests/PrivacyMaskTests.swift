@@ -40,6 +40,51 @@ struct PrivacyMaskTests {
 }
 
 extension PrivacyMaskTests {
+    @MainActor @Test func nearFullHeightSelectionKeepsSmartMaskClickable() throws {
+        let screen = CGRect(x: 0, y: 0, width: 768, height: 600)
+        let crop = CGRect(x: 130, y: 4, width: 300, height: 563)
+        let overlay = CaptureOverlayView(frame: screen, mode: .region, prefilledSelection: crop,
+                                         showCrosshair: false, rendersOffscreen: true)
+        overlay.onStartScroll = { _ in }
+        overlay.revealToolbarForTesting()
+        overlay.layoutSubtreeIfNeeded()
+        let toolbar = try #require(overlay.subviews.compactMap { $0 as? CaptureToolbarView }.first)
+        let button = try #require(toolbar.subviews.compactMap { $0 as? CaptureToolbarIconButton }
+            .first { $0.accessibilityIdentifier() == "capture-toolbar-privacy" })
+        #expect(overlay.isIndicatorVisibleForTesting && !button.isHiddenOrHasHiddenAncestor)
+        #expect(!toolbar.frame.intersects(overlay.indicatorFrameForTesting))
+        let center = overlay.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
+        #expect(overlay.hitTest(center) === button)
+    }
+
+    @MainActor @Test func undoingPrivacyMaskRestoresTheFullToolbarAfterANudge() throws {
+        // At 640 pt the extra scroll action also changes the number of rows.
+        for width: CGFloat in [640, 768] {
+            let screen = CGRect(x: 0, y: 0, width: width, height: 600)
+            let crop = screen.insetBy(dx: 150, dy: 140)
+            let overlay = CaptureOverlayView(frame: screen, mode: .region, prefilledSelection: crop,
+                                             showCrosshair: false, rendersOffscreen: true)
+            overlay.onStartScroll = { _ in }
+            overlay.revealToolbarForTesting()
+            overlay.layoutSubtreeIfNeeded()
+            let original = overlay.toolbarFrameForTesting
+            overlay.addAnnotationForTesting(.privacyMask([CGRect(x: 0.2, y: 0.2, width: 0.2, height: 0.2)]))
+            overlay.layoutSubtreeIfNeeded()
+            let masked = overlay.toolbarFrameForTesting
+            #expect(masked.height == CaptureToolbarView.rowHeight && masked.size != original.size)
+            #expect(!overlay.toolbarButtonFramesForTesting().contains { $0.action == .scroll })
+            overlay.nudgeSelectionForTesting(dx: 1, dy: 0)
+            #expect(overlay.undoForTesting())
+            overlay.layoutSubtreeIfNeeded()
+            #expect(overlay.toolbarFrameForTesting == original.offsetBy(dx: 1, dy: 0))
+            let scroll = try #require(overlay.toolbarButtonFramesForTesting().first { $0.action == .scroll })
+            #expect(overlay.toolbarFrameForTesting.contains(scroll.frame))
+            #expect(overlay.redoForTesting())
+            overlay.layoutSubtreeIfNeeded()
+            #expect(overlay.toolbarFrameForTesting == masked.offsetBy(dx: 1, dy: 0))
+        }
+    }
+
     @MainActor @Test func reviewAndExport() throws {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         let overlay = CaptureOverlayView(frame: frame, mode: .region, prefilledSelection: frame.insetBy(dx: 50, dy: 50),
