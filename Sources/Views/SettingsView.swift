@@ -44,6 +44,7 @@ struct SettingsView: View {
     /// is drawn on the right; the middle column already lists the rest.
     var groupID: String = PageGroupID.none
     @State var newBundleID = ""
+    @State private(set) var shortcutLayoutRevision = 0
     @State private var toast: String?
     @State private(set) var screenRecordingGranted = ScreenCapture.hasScreenRecordingPermission
     @State private(set) var keyDisplayTrusted = KeyDisplayPermission.current.isGranted
@@ -114,6 +115,9 @@ struct SettingsView: View {
         .environment(\.usesAdaptiveSettingsRows, true)
         .overlay(alignment: .bottom) { toastView }
         .onAppear(perform: refreshPermissions)
+        .onReceive(NotificationCenter.default.publisher(for: NSTextInputContext.keyboardSelectionDidChangeNotification)) { _ in
+            shortcutLayoutRevision &+= 1
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshPermissions()
         }

@@ -106,12 +106,6 @@ enum KeyCodeFormatter {
         UInt32(kVK_F12): "\u{F70F}"
     ]
 
-    /// e.g. `⌥⌘V`
-    static func display(keyCode: UInt32, modifiers mask: UInt32) -> String {
-        if HotKeyConfiguration(keyCode: keyCode, modifiers: mask).isControlOnly { return "⌃ Control" }
-        return modifierSymbols(mask) + keySymbol(keyCode)
-    }
-
     static func modifierSymbols(_ mask: UInt32) -> String {
         var result = ""
         if mask & UInt32(controlKey) != 0 { result += "⌃" }
