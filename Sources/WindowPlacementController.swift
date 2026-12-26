@@ -44,6 +44,7 @@ struct WindowPlacementChoice: Equatable {
 
 @MainActor
 protocol WindowPlacementSurface: AnyObject {
+    var keyWindow: NSWindow? { get }
     func sample() -> WindowPlacementPointer?
     func start(mode: WindowPlacementMode, _ event: @escaping (WindowPlacementInputEvent) -> Void)
     func preview(_ choice: WindowPlacementChoice)
@@ -54,6 +55,8 @@ protocol WindowPlacementSurface: AnyObject {
 private final class DesktopPlacementSurface: WindowPlacementSurface {
     private let overlay = WindowPlacementOverlay()
     private let input = WindowPlacementInput()
+
+    var keyWindow: NSWindow? { NSApp.keyWindow }
 
     func sample() -> WindowPlacementPointer? {
         let location = NSEvent.mouseLocation
@@ -108,8 +111,16 @@ final class WindowPlacementController {
         self.report = report
     }
 
+    // The passive Control monitor also sees the capture toolbar shortcut.
+    // Do not let target lookup fall through the panel to the window behind it.
+    // Live recording and scroll passthrough leave the desktop interactive.
+    private func captureOwnsControl(_ mode: WindowPlacementMode) -> Bool {
+        guard mode == .controlHeld, let panel = surface.keyWindow as? CaptureOverlayPanel else { return false }
+        return !panel.ignoresMouseEvents
+    }
+
     func begin(for pid: pid_t?, mode: WindowPlacementMode) {
-        guard session == nil, !applying else { return }
+        guard session == nil, !applying, !captureOwnsControl(mode) else { return }
         do {
             guard let pid else { throw WindowResizeError.noWindow }
             let target = try service.resolve(pid: pid)
@@ -179,8 +190,9 @@ final class WindowPlacementController {
     private func updateSelection(cycling: Bool = false, feedback: Bool = true) -> Bool {
         guard let active = session else { return false }
         let previous = active.choice
-        guard var current = WindowPlacementChoice(surface.sample(), windowSize: active.target.currentSize,
-                                                 previous: previous) else {
+        guard !captureOwnsControl(active.mode),
+              var current = WindowPlacementChoice(surface.sample(), windowSize: active.target.currentSize,
+                                                  previous: previous) else {
             cancel()
             return false
         }
