@@ -17479,6 +17479,48 @@ enum OverlaySelfTest {
         check("annotation menu: bare digits still fall through to keyDown",
               !panel.performKeyEquivalent(with: digitEvent(1)) && overlay.currentToolForTesting == .line)
 
+        overlay.revealToolbarForTesting()
+        let tools = findSubview(CaptureToolbarView.self, in: overlay)
+        tools?.onStyle?()
+        target.visits.removeAll()
+        check("annotation menu: an unbound command stays with the menu while adjusting style",
+              panel.firstResponder is NSSlider && !route(commandDigit(2)) && target.visits == ["2"])
+        target.visits.removeAll()
+        check("annotation menu: undo with a focused style slider removes only one stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+                  && overlay.annotationCountForTesting == 1)
+        check("annotation menu: redo with a focused style slider restores that stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+                  && overlay.annotationCountForTesting == 2)
+        check("annotation menu: tool shortcuts still work on the style slider",
+              route(commandDigit(3)) && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+        tools?.onStyle?()
+        check("annotation menu: hiding the style bar returns keyboard focus to the canvas",
+              panel.firstResponder is NSSlider && route(commandDigit(1)) && overlay.currentToolForTesting == .move
+                  && panel.firstResponder === overlay && target.visits.isEmpty)
+        check("annotation menu: the next shortcut still works after hiding the slider",
+              route(commandDigit(4)) && overlay.currentToolForTesting == .ellipse && target.visits.isEmpty)
+
+        tools?.onStyle?()
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: hiding the focused slider with Control returns focus to the canvas",
+              overlay.isToolbarSuppressedForTesting && panel.firstResponder === overlay)
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: Control shows the tools again and the next shortcut works",
+              overlay.isToolbarVisibleForTesting && route(commandDigit(3))
+                  && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+
+        let otherSlider = NSSlider(frame: .zero)
+        overlay.addSubview(otherSlider)
+        overlay.selectToolForTesting(.line)
+        check("annotation menu: an unrelated slider keeps its focus",
+              panel.makeFirstResponder(otherSlider) && !panel.performKeyEquivalent(with: commandDigit(3))
+                  && panel.firstResponder === otherSlider && overlay.currentToolForTesting == .line)
+        panel.makeFirstResponder(overlay)
+        otherSlider.removeFromSuperview()
+
         let editor = NSTextView(frame: .zero)
         overlay.addSubview(editor)
         let editing = panel.makeFirstResponder(editor)

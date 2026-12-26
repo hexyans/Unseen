@@ -823,6 +823,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // Assigning either flag invalidates every button even when only the origin moves.
         let scrollAvailable = canStartScroll
         if toolbar.canStartScroll != scrollAvailable { toolbar.canStartScroll = scrollAvailable }
+        let hadSliderFocus = styleSliderHasFocus
         if toolbarSuppressed {
             cancelToolbarReveal()
             toolbar.isHidden = true
@@ -837,6 +838,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         if toolbar.isScrollingCapture != isScrollActive { toolbar.isScrollingCapture = isScrollActive }
         updateAnnotationStyleBar()
+        // AppKit leaves the panel itself as first responder when a focused
+        // slider disappears. Keep subsequent shortcuts on this canvas.
+        if hadSliderFocus, let window, window.firstResponder === window {
+            window.makeFirstResponder(self)
+        }
         let placement = toolbar.placement(for: rect, screenBounds: bounds)
         if toolbar.frame.size != placement.size {
             toolbar.frame = placement
@@ -2373,6 +2379,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    // Control-clicking a tool transfers keyboard focus to its style slider.
+    private var styleSliderHasFocus: Bool {
+        guard let slider = window?.firstResponder as? NSSlider, let bar = toolbar.styleBar else { return false }
+        return slider.isDescendant(of: bar)
+    }
+
     private func updateAnnotationStyleBar() {
         let canEdit = !recordingMode && !windowConfirmationOnly && (!isScrollActive || isEditingLongImage)
         toolbar.setAnnotationStyle(canEdit && currentTool.supportsStyle ? style(for: currentTool) : nil)
@@ -2784,7 +2796,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     // first refusal before the menu consumes a tool or history shortcut.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.contains(.command),
-           window?.firstResponder === self, selectionBorder.hasSelection,
+           window?.firstResponder === self || styleSliderHasFocus, selectionBorder.hasSelection,
            !selectionBorder.isCreatingSelection, handleAnnotationShortcut(event) {
             return true
         }
