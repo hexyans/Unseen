@@ -13,6 +13,31 @@ struct PrivacyScanTests {
         return context
     }
 
+    @Test(arguments: [false, true])
+    func detectsSeparateFieldsInRenderedMessage(dark: Bool) throws {
+        let text = "Call 13812345678 or alex@example.org today"
+        let c = try context()
+        c.setFillColor(gray: dark ? 0.12 : 1, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 24, nil),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: dark ? 1 : 0, alpha: 1)
+        ]))
+        c.textPosition = CGPoint(x: 20, y: 30)
+        CTLineDraw(line, c)
+        let image = try #require(c.makeImage())
+        let boxes = try PrivacyScan.detect(image)
+        func x(_ index: String.Index) -> CGFloat {
+            (20 + CTLineGetOffsetForStringIndex(line, index.utf16Offset(in: text), nil)) / CGFloat(c.width)
+        }
+        for token in ["13812345678", "alex@example.org", "Call", "or", "today"] {
+            let indices = try #require(text.range(of: token))
+            let center = CGPoint(x: (x(indices.lowerBound) + x(indices.upperBound)) / 2, y: 0.5)
+            let sensitive = token == "13812345678" || token == "alex@example.org"
+            #expect(boxes.contains { $0.contains(center) } == sensitive, "Unexpected mask for \(token)")
+        }
+    }
+
     @Test func missingOrWholeWordGeometryKeepsTheMessage() throws {
         let text = "📬 发到alex@example.org或打13812345678就好"
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
@@ -42,6 +67,16 @@ struct PrivacyScanTests {
         #expect(abs(result.maxX - field.maxX) <= 2)
     }
 
+    @Test func portraitPaddingCannotConsumeTheStartOfACode() throws {
+        let image = try #require(try context().makeImage())
+        let line = CGRect(x: 20, y: 20, width: 186, height: 36)
+        let field = CGRect(x: 86, y: 20, width: 81, height: 36)
+        let boxes = SensitiveTextBounds.boxes(in: "验证码：563872●", line: line, image: image) { _ in field }
+        let mask = try #require(boxes.first)
+        #expect(mask.contains(field))
+        #expect(mask.minX >= field.minX - 4)
+    }
+
     @Test func joinsOnlyAlignedFragmentsOfTheSameField() throws {
         func fragment(_ text: String, _ x: CGFloat, _ w: CGFloat, y: CGFloat = 20) -> SensitiveTextBounds.Fragment {
             .init(text: text, frame: CGRect(x: x, y: y, width: w, height: 20)) { _ in nil }
@@ -63,7 +98,7 @@ struct PrivacyScanTests {
         }
     }
 
-    @Test func secondReadingOnlyRepairsSuspectFieldsOnTheSameRow() {
+    @Test func secondReadingOnlyRepairsSuspectFieldsOnTheSameRow() throws {
         let face = CGRect(x: 280, y: 15, width: 38, height: 38)
         let wide = CGRect(x: 84, y: 15, width: 230, height: 38)
         let line = CGRect(x: 84, y: 23, width: 169, height: 22)
@@ -80,8 +115,28 @@ struct PrivacyScanTests {
         #expect(!sample("明天下午见", line).needsRetry(identities: [face]))
         #expect(!sample("10:25", line).needsRetry(identities: []))
         #expect(!sample("ok", wide).needsRetry(identities: [face]))
-        #expect(original.replacement(in: [unrelated, clear])?.text == clear.text)
-        #expect(original.replacement(in: [unrelated, sample("明天见", line)]) == nil)
+        let image = try #require(try context().makeImage())
+        func repaired(_ row: SensitiveTextBounds.Fragment, _ alternatives: [SensitiveTextBounds.Fragment]) -> [CGRect] {
+            let fields = SensitiveTextBounds.boxes(in: [row], image: image)
+            return SensitiveTextBounds.repairing(fields, retrying: [row], with: alternatives, image: image)
+        }
+        #expect(repaired(original, [unrelated, clear]) == SensitiveTextBounds.boxes(in: [clear], image: image))
+        #expect(repaired(original, [unrelated, sample("明天见", line)]).isEmpty)
+        let partial = sample("13812345678 139123456780•", wide)
+        let right = sample("13912345678", CGRect(x: 180, y: 23, width: 115, height: 22))
+        #expect(partial.needsRetry(identities: [face]))
+        let pair = repaired(partial, [unrelated, right])
+        #expect(pair.count == 2)
+        #expect(pair.contains { $0.contains(CGPoint(x: 110, y: 33)) })
+        #expect(pair.contains { $0.contains(CGPoint(x: 266, y: 33)) })
+        let merged = sample("Talegram @sample.dem●", wide)
+        let corrected = sample("Telegram @sample_demo", line)
+        #expect(repaired(merged, [corrected]) == SensitiveTextBounds.boxes(in: [corrected], image: image))
+        // The OCR text can be right while its line box extends into the
+        // portrait. The second pass corrects the width without changing font size.
+        let padded = sample("打我电话13912345678就好了", CGRect(x: 84, y: 23, width: 211, height: 22))
+        let tighter = sample(padded.text, line)
+        #expect(repaired(padded, [tighter]) == SensitiveTextBounds.boxes(in: [tighter], image: image))
     }
 
     @Test func wordBoxIncludingSpacesLeavesRoomAroundConjunction() throws {
@@ -101,7 +156,8 @@ struct PrivacyScanTests {
         #expect((268...272).contains(boxes[1].minX))
     }
 
-    @Test @MainActor func tightFieldMasksPreserveNeighborPixelsOnExport() throws {
+    @Test(arguments: [false, true]) @MainActor
+    func tightFieldMasksPreserveNeighborPixelsOnExport(includesAdjacentCharacter: Bool) throws {
         let c = try context()
         // A phone and an email on one line, with ink from adjoining words two pixels away.
         let first = CGRect(x: 84, y: 30, width: 132, height: 20)
@@ -118,8 +174,10 @@ struct PrivacyScanTests {
         let line = CGRect(x: 44, y: 30, width: 444, height: 20)
         let boxes = SensitiveTextBounds.boxes(in: text, line: line, image: base) { range in
             switch text[range] {
-            case "13812345678": first.insetBy(dx: 3, dy: 0)
-            case "alex@example.org": second.insetBy(dx: -3, dy: 0)
+            case "13812345678": includesAdjacentCharacter
+                ? first.union(CGRect(x: 64, y: 30, width: 20, height: 20)) : first.insetBy(dx: 3, dy: 0)
+            case "alex@example.org": includesAdjacentCharacter
+                ? second.union(CGRect(x: 448, y: 30, width: 20, height: 20)) : second.insetBy(dx: -3, dy: 0)
             default: nil
             }
         }

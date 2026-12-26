@@ -65,7 +65,13 @@ enum SensitiveText {
             """#
 
         let local = #"[a-z0-9_%+-]++(?:\.[a-z0-9_%+-]++)*"#
-        let domain = #"(?:[a-z0-9-]++\.)+[a-z]{2,63}|[a-z0-9-]++\h*\.\h*[a-z]{2,63}"#
+        // After the first dot, ". " can also end the sentence. Continue
+        // through it only for another label chain or a familiar suffix.
+        let dot = #"""
+            (?: \h*\.(?=[a-z0-9-]) | \h+\.\h+
+              | \.\h+(?=[a-z0-9-]++\.[a-z0-9-]|(?:com|org|net|edu|gov|io|cn|uk|jp|hk|tw|au)(?![a-z0-9-])) )
+            """#
+        let domain = #"[a-z0-9-]++\h*\.\h*(?:[a-z0-9-]++\#(dot))*[a-z]{2,63}"#
         // OCR may detach the @. With a gap, require a handle-like identifier
         // to avoid treating ordinary phrases such as "meet @ noon" as names.
         let telegram = #"@(?:\h+(?=[a-z]*[0-9_]))?[a-z](?:[a-z0-9]|\h*_){3,31}|(?:https?://)?t\.me(?:/[a-z0-9_+-]+)+"#
@@ -87,7 +93,8 @@ enum SensitiveText {
             #"(?<![0-9]) ([1-9][0-9]{5}[\h-]?\#(birth)[\h-]?[0-9]{3}[0-9x]) (?![0-9])"#,
             #"(?:银行卡号?|卡号|card\h+number)\#(label) (\#(card)) (?![0-9])"#,
             #"\#(credential)\h*["“] ([^"”\r\n]+) ["”]"#,
-            #"\#(credential)\h*(?:bearer\h+)? ([a-z0-9_!\x23$%&*+./=@^~?()-]+) (?<![.!?])"#,
+            #"\#(credential)\h*['‘] ([^'’\r\n]+) ['’]"#,
+            #"\#(credential)\h*(?:bearer\h+)? ([a-z0-9_!\x23$%&*+./:=@^~?()-]+) (?<![.!?])"#,
             #"bearer\h+ ([a-z0-9._-]{8,}) (?<!\.)"#,
             #"(?<![a-z0-9]) ((?:sk-|gh[pousr]_|github_pat_)[a-z0-9._-]{8,}) (?<!\.)"#
         ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive, .allowCommentsAndWhitespace]) }

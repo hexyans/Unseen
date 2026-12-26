@@ -197,6 +197,9 @@ struct ChatLayout {
             isSquare(avatar) && nearPaneEdge(avatar, rightward: reply.midX > avatar.midX)
                 && reply.width >= avatar.height * 0.75
                 && isShortMessage(reply, beside: avatar, requireClock: true)
+                // Two glyphs fully inside one text observation are still text,
+                // even when a small timestamp follows them.
+                && !lines.contains { $0.contains(avatar) && $0.contains(reply) }
         }
         return components.contains { matches(box, $0) || matches($0, box) }
     }
@@ -206,13 +209,14 @@ struct ChatLayout {
     private func mergedReply(beside box: CGRect) -> Bool {
         let side = box.height
         let center = CGPoint(x: box.midX, y: box.midY)
-        guard nearPaneEdge(box, rightward: false),
-              let line = lines.first(where: { $0.contains(center) && $0.height >= side * 0.72 }),
+        guard let line = lines.first(where: { $0.contains(center) && $0.height >= side * 0.72 }),
               !components.contains(where: { $0 != box && $0.contains(box) }) else { return false }
         return components.contains {
-            $0.width > side * 1.22 && (0.78...1.25).contains($0.height / side)
+            let rightward = $0.midX > box.midX
+            return $0.width > side * 1.22 && (0.78...1.25).contains($0.height / side)
                 && abs($0.midY - box.midY) < side * 0.25
-                && (0...side * 0.8).contains(gap(from: box, to: $0, rightward: false))
+                && nearPaneEdge(box, rightward: rightward)
+                && (0...side * 0.8).contains(gap(from: box, to: $0, rightward: rightward))
                 && line.contains(CGPoint(x: $0.midX, y: $0.midY))
         }
     }
@@ -254,9 +258,17 @@ struct ChatLayout {
         guard !name.isNull else { return nil }
         if let body = text.filter({ $0.midY > limit }).min(by: { $0.midY < $1.midY }) {
             let spacing = body.midY - name.midY
-            guard (spacing > side * 0.56 && bubble.maxX - name.maxX > side * 0.6)
-                || (name.height < body.height * 0.9 && spacing > body.height)
-            else { return nil }
+            // OCR pads small glyphs unevenly. A short first line alone is
+            // ambiguous, so check the separation relative to the printed rows.
+            func inkHeight(_ line: CGRect) -> CGFloat {
+                let ink = components.filter {
+                    $0.height <= side * 0.6 && line.contains(CGPoint(x: $0.midX, y: $0.midY))
+                }.reduce(CGRect.null) { $0.union($1) }
+                return ink.isNull ? line.height : ink.height
+            }
+            let smaller = name.height < body.height * 0.9 && spacing > body.height
+            guard smaller || (spacing > side * 0.56 && bubble.maxX - name.maxX > side * 0.6
+                && spacing > (inkHeight(name) + inkHeight(body)) * 0.77) else { return nil }
         } else {
             // An unreadable short reply can still leave a distinct second row.
             guard components.contains(where: {

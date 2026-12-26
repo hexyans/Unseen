@@ -22,14 +22,10 @@ enum SensitiveTextBounds {
             return (address || mixed) && SensitiveText.ranges(in: text).isEmpty
         }
 
-        func replacement(in alternatives: [Fragment]) -> Fragment? {
-            let minimum = max(1, SensitiveText.ranges(in: text).count)
-            return alternatives.first {
-                let overlap = frame.intersection($0.frame)
-                return abs(frame.midY - $0.frame.midY) < frame.height * 0.45
-                    && overlap.width >= frame.width * 0.45 && overlap.width >= $0.frame.width * 0.8
-                    && SensitiveText.ranges(in: $0.text).count >= minimum
-            }
+        func covers(_ alternative: Fragment) -> Bool {
+            let other = alternative.frame
+            return abs(frame.midY - other.midY) < frame.height * 0.45
+                && frame.intersection(other).width >= other.width * 0.8
         }
 
         func precedes(_ next: Fragment) -> Bool {
@@ -38,6 +34,34 @@ enum SensitiveTextBounds {
                 && max(frame.height, next.frame.height) < h * 1.6
                 && (-0.25 ... 0.85).contains((next.frame.minX - frame.maxX) / h)
         }
+    }
+
+    // A second reading may split a row into several observations, or recover
+    // just one of two numbers. Reconcile individual fields, never whole lines.
+    static func repairing(_ fields: [CGRect], retrying rows: [Fragment],
+                          with alternatives: [Fragment], image: CGImage) -> [CGRect] {
+        let candidates = alternatives.filter { part in rows.contains { $0.covers(part) } }
+        let tighterLines = candidates.filter { part in
+            rows.contains { $0.covers(part) && $0.text == part.text && $0.frame.width > part.frame.width }
+        }
+        var result = fields
+        for patch in boxes(in: candidates, image: image) {
+            let matches = result.indices.filter { i in
+                let box = result[i]
+                return abs(box.midY - patch.midY) < max(box.height, patch.height) * 0.45
+                    && box.intersection(patch).width > min(box.width, patch.width) * 0.6
+            }
+            if matches.isEmpty {
+                result.append(patch)
+            } else if matches.count == 1, let i = matches.first,
+                      patch.height < result[i].height * 0.8
+                        || tighterLines.contains(where: { $0.frame.contains(CGPoint(x: patch.midX, y: patch.midY)) }) {
+                // A portrait can stretch either dimension of the first line.
+                // Prefer a shorter row or a tighter box for identical text.
+                result[i] = patch
+            }
+        }
+        return result
     }
 
     static func boxes(in fragments: [Fragment], image: CGImage) -> [CGRect] {
@@ -107,7 +131,10 @@ enum SensitiveTextBounds {
             func edge(_ index: String.Index, _ measured: CGFloat?, left: Bool) -> CGFloat {
                 let estimate = offset(index)
                 let x: CGFloat
-                if let measured, abs(estimate - measured) < line.height * 1.25 {
+                // A word box can include one adjacent character at either
+                // end. Be stricter when it expands into the surrounding text.
+                let expands = measured.map { left ? $0 < estimate : $0 > estimate } ?? false
+                if let measured, abs(estimate - measured) < line.height * (expands ? 0.95 : 1.25) {
                     x = measured
                 } else {
                     x = estimate

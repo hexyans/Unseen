@@ -86,8 +86,9 @@ enum PrivacyScan {
         try Task.checkCancellation()
         // A grayscale pass can recover garbled digits. Its layout can be less
         // accurate, so keep the original names, timestamps and clean observations.
-        let retries = fragments.indices.filter {
-            !times.contains(fragments[$0].frame) && fragments[$0].needsRetry(identities: identities)
+        var fields = SensitiveTextBounds.boxes(in: fragments, image: image)
+        let retries = fragments.filter {
+            !times.contains($0.frame) && $0.needsRetry(identities: identities)
         }
         if !retries.isEmpty, let gray = textCopy(image, invert: dark, gray: true) {
             let retry = textRequest()
@@ -95,12 +96,9 @@ enum PrivacyScan {
             let alternatives = (retry.results ?? []).compactMap { observation in
                 observation.topCandidates(1).first.map { fragment($0, pixels(observation.boundingBox)) }
             }
-            for i in retries {
-                if let replacement = fragments[i].replacement(in: alternatives) { fragments[i] = replacement }
-            }
+            fields = SensitiveTextBounds.repairing(fields, retrying: retries, with: alternatives, image: image)
         }
         try Task.checkCancellation()
-        let fields = SensitiveTextBounds.boxes(in: fragments, image: image)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         // Text fields already stop at the gap between glyphs. Extra padding here
         // would pixelate the next word when there's no space before or after a field.

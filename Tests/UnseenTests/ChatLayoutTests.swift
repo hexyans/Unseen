@@ -59,6 +59,11 @@ struct ChatLayoutTests {
         let wide = ChatLayout(width: 1200, components: [sender, bubble], lines: [fullLine, body],
                               dividers: [350]).regions()
         #expect(wide == [sender])
+        // A manual line break can leave a short first line without a sender label.
+        let firstLine = CGRect(x: 458, y: 96, width: 150, height: 27)
+        let manual = ChatLayout(width: 1200, components: [sender, bubble],
+                                lines: [firstLine, body, clock], dividers: [350], times: [clock]).regions()
+        #expect(manual == [sender])
     }
 
     @Test func bodyGlyphsInFaintBubblesAreNotNames() {
@@ -100,15 +105,17 @@ struct ChatLayoutTests {
         #expect(masks([avatar, bubble], times: []).isEmpty)
     }
 
-    @Test func twoPrintedGlyphsBesideAClockAreNotAPortraitAndReply() {
+    @Test(arguments: [12, 24])
+    func twoPrintedGlyphsBesideAClockAreNotAPortraitAndReply(clockHeight: Int) {
         let glyphs = [16, 50].map { CGRect(x: $0, y: 76, width: 28, height: 28) }
         let text = CGRect(x: 14, y: 74, width: 66, height: 32)
-        let clock = CGRect(x: 88, y: 79, width: 55, height: 24)
+        let clock = CGRect(x: 88, y: 91 - clockHeight / 2, width: 55, height: clockHeight)
         let masks = ChatLayout(width: 600, components: glyphs, lines: [text, clock], times: [clock]).regions()
         #expect(masks.isEmpty)
     }
 
-    @Test func compactRepliesMergedWithTheirPortraits() {
+    @Test(arguments: [false, true])
+    func compactRepliesMergedWithTheirPortraits(incoming: Bool) {
         let avatars = [75, 243, 411, 579].map { CGRect(x: 942, y: $0, width: 39, height: 39) }
         let bubbles = zip(avatars, [748, 769, 796, 715]).map { avatar, x in
             CGRect(x: CGFloat(x), y: avatar.minY, width: CGFloat(932 - x), height: 42)
@@ -121,10 +128,14 @@ struct ChatLayoutTests {
                      CGRect(x: 721, y: 574, width: 261, height: 48)]
         let glyph = CGRect(x: 942, y: 663, width: 39, height: 39)
         let footer = CGRect(x: 805, y: 661, width: 180, height: 44)
-        let masks = ChatLayout(width: 1000, components: avatars + bubbles + [glyph],
-                               lines: lines + [footer], dividers: [282, 283]).regions()
-        #expect(masks.count == avatars.count && avatars.allSatisfy { masks.contains($0) })
-        #expect(!masks.contains { mask in bubbles.contains { mask.intersects($0) } || mask.intersects(footer) })
+        func placed(_ rect: CGRect) -> CGRect {
+            guard incoming else { return rect }
+            return CGRect(x: 1000 - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+        }
+        let masks = ChatLayout(width: 1000, components: (avatars + bubbles + [glyph]).map(placed),
+                               lines: (lines + [footer]).map(placed), dividers: incoming ? [717, 718] : [282, 283]).regions()
+        #expect(masks.count == avatars.count && avatars.allSatisfy { masks.contains(placed($0)) })
+        #expect(!masks.contains { mask in (bubbles + [footer]).contains { mask.intersects(placed($0)) } })
     }
 
     @Test func croppedLastLineDoesNotBecomeATitle() {
