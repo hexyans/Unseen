@@ -58,6 +58,26 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test(arguments: [100, 52], [true, false])
+    func singleShortRowKeepsBothAvatarEdges(height: Int, incoming: Bool) throws {
+        let c = try #require(CGContext(data: nil, width: 800, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let y = height == 100 ? 24 : 4
+        let avatar = CGRect(x: incoming ? 16 : 740, y: y, width: 44, height: 44)
+        let message = CGRect(x: incoming ? 74 : 606, y: y, width: 120, height: 44)
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setFillColor(gray: 0.1, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 800, height: height))
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill([avatar, message])
+        let image = try #require(c.makeImage())
+        let regions = PrivacyScan.chatRegions(image, lines: [])
+        #expect(regions.count == 1)
+        #expect(regions.first?.contains(avatar) == true)
+    }
+
     @Test func faintOutlineOnDarkChatBackground() throws {
         let c = try #require(CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

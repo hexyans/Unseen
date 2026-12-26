@@ -95,12 +95,16 @@ enum PrivacyScan {
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
             }
         }
-        // Detach window edges before flood fill to keep cropped avatars separate from
-        // the frame. Keep interior dividers connected to highlighted rows, otherwise a
-        // row's outline can look like a photo enclosing the contact thumbnail.
         let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
+        // Detach a clipped avatar from the window frame, preserving interior dividers
+        // connected to highlighted rows. In a short crop the avatar itself can span a
+        // third of the image. Only split near-full-height edges or a shadow boundary.
         for x in dividers where x < w / 10 || x > 9 * w / 10 {
-            for y in 0..<h { active[y * w + x] = false }
+            let column = stride(from: x, to: active.count, by: w)
+            let spansFrame = column.lazy.filter { active[$0] }.count >= h * 9 / 10
+            for i in column where spansFrame || abs(Int(bytes[4*i+3]) - Int(bytes[4*i-1])) > 7 {
+                active[i] = false
+            }
         }
         var boxes: [CGRect] = []
         var stack: [Int] = []
