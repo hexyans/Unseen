@@ -192,19 +192,38 @@ struct PreviewActionBar: View {
     let item: ClipItem
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            buttons(compact: false)
+            buttons(compact: true)
+        }
+    }
+
+    // Preserve every label and hit target. Drop secondary symbols first
+    // when the detail pane is too narrow for the full toolbar.
+    func buttons(compact: Bool) -> some View {
         HStack(spacing: Space.unit) {
-            PreviewActionButton(title: "复制") { model.copy(item, paste: false) }
-            PreviewActionButton(title: "粘贴") { model.copy(item, paste: true) }
+            PreviewActionButton(title: "复制", symbol: "doc.on.doc", compact: compact, emphasized: true) {
+                model.copy(item, paste: false)
+            }
+            PreviewActionButton(title: "粘贴", symbol: compact ? nil : "doc.on.clipboard", compact: compact) {
+                model.copy(item, paste: true)
+            }
             if item.hasImage {
-                PreviewActionButton(title: "钉在屏幕上") { model.pinToScreen(item) }
+                Divider().frame(height: HomeLayout.glyph)
+                PreviewActionButton(title: "钉在屏幕上", symbol: compact ? nil : "macwindow.on.rectangle", compact: compact) {
+                    model.pinToScreen(item)
+                }
                 if !model.album.isSavedToPhotos(item) {
-                    PreviewActionButton(title: "存入照片") { model.album.saveToPhotos(item) }
+                    PreviewActionButton(title: "存入照片", symbol: compact ? nil : "photo", compact: compact) {
+                        model.album.saveToPhotos(item)
+                    }
                 }
             }
-            Spacer(minLength: Space.xs)
+            Spacer(minLength: Space.unit)
             PreviewActionButton(
                 title: item.pinned ? "取消固定" : "固定",
-                isPrimary: true
+                symbol: item.pinned ? "pin.fill" : "pin",
+                compact: compact, emphasized: item.pinned
             ) { model.history.togglePin(item) }
         }
         .padding(HomeLayout.plateInset)
@@ -213,31 +232,37 @@ struct PreviewActionBar: View {
     }
 }
 
-/// One text button in the preview action bar.
-///
-/// Resting fill is `SelectionStyle.hoverFill` (0.06); hover lifts to
-/// `SelectionStyle.fill` (0.12), the same wash every other control in the app
-/// uses. `固定` is the bar's main action, so it keeps one extra step of fill
-/// (0.10) and semibold text — never a solid block.
 private struct PreviewActionButton: View {
     let title: String
-    var isPrimary: Bool = false
+    let symbol: String?
+    let compact: Bool
+    var emphasized = false
     let action: () -> Void
 
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(HomeFont.metadata.weight(isPrimary ? .semibold : .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .padding(.horizontal, Space.xs)
-                .frame(height: HomeLayout.actionHeight)
-                .homePlate(surface: .control, stroke: SelectionStyle.stroke) {
-                    isHovering ? SelectionStyle.fill : (isPrimary ? HomeInk.primaryAction : SelectionStyle.hoverFill)
+            HStack(spacing: Space.unit) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(HomeFont.metadata)
+                        .accessibilityHidden(true)
                 }
-                .contentShape(HomeSurface.control.shape)
+                Text(title)
+                    .font(HomeFont.metadata.weight(emphasized ? .semibold : .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, compact && !emphasized ? Space.unit : Space.xs)
+            .frame(height: HomeLayout.actionHeight)
+            .background {
+                HomeSurface.control.shape.fill(
+                    isHovering ? SelectionStyle.fill : (emphasized ? SelectionStyle.hoverFill : Color.clear)
+                )
+            }
+            .contentShape(HomeSurface.control.shape)
         }
         .buttonStyle(.plain)
         .onHover { hovering in

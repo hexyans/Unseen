@@ -39,6 +39,31 @@ struct HomeDesignTests {
         }
     }
 
+    @Test func compactNavigationAndSelection() throws {
+        let row = HomeNavigationRow(
+            symbol: "doc", title: "历史记录", selected: true, compact: true, action: {}
+        ) {}
+        let host = NSHostingView(rootView: row.frame(width: 166).fixedSize())
+        #expect(host.fittingSize.height == 28)
+
+        for scheme in [ColorScheme.light, .dark] {
+            func center(selected: Bool, hovered: Bool) throws -> CGFloat {
+                let view = SelectionBackground(selected: selected, hovered: hovered)
+                    .frame(width: 100, height: 28)
+                    .background(Color(white: scheme == .light ? 0.91 : 0.12))
+                    .environment(\.colorScheme, scheme)
+                let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: view).cgImage))
+                let color = try #require(bitmap.colorAt(x: 50, y: 14)?.usingColorSpace(.sRGB))
+                return color.redComponent
+            }
+            let selected = try center(selected: true, hovered: false)
+            let hovered = try center(selected: false, hovered: true)
+            let both = try center(selected: true, hovered: true)
+            #expect(selected > hovered)
+            #expect(selected == both)
+        }
+    }
+
     @Test func historyFitsMinimumAndSavedWidths() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -60,7 +85,22 @@ struct HomeDesignTests {
         model.history.reload()
         let item = try #require(model.selection.selectedItem)
         try #require(item.hasImage && item.pinned)
-        let actions = NSHostingView(rootView: PreviewActionBar(model: model, item: item).fixedSize())
+        let bar = PreviewActionBar(model: model, item: item)
+        let actions = NSHostingView(rootView: bar.buttons(compact: true).fixedSize())
+        let regular = NSHostingView(rootView: bar.buttons(compact: false).fixedSize())
+        #expect(regular.fittingSize.width <= 538)
+        for width: CGFloat in [338, 538] {
+            for dark in [true, false] {
+                let view = bar.frame(width: width)
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let cg = try #require(renderer.cgImage)
+                #expect(cg.width == Int(width * 2))
+                let height = HomeLayout.actionHeight + 2 * (HomeLayout.plateInset + HomeLayout.columnInset)
+                #expect(cg.height == Int(height * 2))
+            }
+        }
         #expect(actions.fittingSize.width <= 338)
 
         let host = NSHostingView(rootView: MainView(model: model, navigation: navigation))

@@ -30,6 +30,7 @@ struct HomeNavigationRow<Trailing: View>: View {
     let symbol: String
     let title: String
     let selected: Bool
+    var compact = false
     var tint: Color?
     let action: () -> Void
     @ViewBuilder var trailing: () -> Trailing
@@ -49,7 +50,9 @@ struct HomeNavigationRow<Trailing: View>: View {
                 Spacer(minLength: Space.unit)
                 trailing()
             }
-            .padding(Space.xs)
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, compact ? Space.unit : Space.xs)
+            .frame(minHeight: HomeLayout.navigationHeight)
             .foregroundStyle(Color.primary)
             .background(SelectionBackground(selected: selected, cornerRadius: HomeSurface.plate.radius))
             .contentShape(Rectangle())

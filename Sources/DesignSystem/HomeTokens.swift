@@ -40,7 +40,8 @@ enum HomeLayout {
     static let pinThumbnail: CGFloat = 34
     static let glyph: CGFloat = 16
     static let fileIcon: CGFloat = 24
-    static let actionHeight: CGFloat = 22
+    static let navigationHeight = Space.xl + Space.unit
+    static let actionHeight = Space.xl + Space.unit
     static let searchHeight = Space.xxl
     static let rowGap = Space.xs
     static let historyTextStart = plateInset + Space.xs + thumbnail + rowGap

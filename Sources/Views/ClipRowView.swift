@@ -54,7 +54,7 @@ struct ClipRowView: View {
 
             VStack(alignment: .leading, spacing: Space.unit) {
                 Text(item.preview)
-                    .font(HomeFont.body)
+                    .font(HomeFont.body.weight(isSelected ? .semibold : .regular))
                     // Selected rows keep primary text: the selection is a
                     // translucent glass wash, not an accent slab.
                     .foregroundStyle(Color.primary)

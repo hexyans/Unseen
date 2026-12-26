@@ -732,6 +732,9 @@ enum SelectionStyle {
     static let hoverOpacity: Double = 0.06
     static let hoverDuration: Double = 0.12
 
+    static let lightFill = Color.white.opacity(0.88)
+    static let shadow = Color.black.opacity(0.14)
+    static let edge = Color.primary.opacity(0.09)
     static let fill = Color.primary.opacity(fillOpacity)
     static let hoverFill = Color.primary.opacity(hoverOpacity)
     static let stroke = Color.primary.opacity(0.06)
@@ -763,19 +766,27 @@ struct SelectionBackground: View {
     var hovered: Bool = false
     var cornerRadius: CGFloat = SelectionStyle.cornerRadius
 
-    private var fill: Color {
-        if selected { return SelectionStyle.fill }
-        if hovered { return SelectionStyle.hoverFill }
-        return .clear
+    var body: some View {
+        let shape = HomeSurface(radius: cornerRadius).shape
+        if selected {
+            SelectedSurface(shape: shape)
+        } else if hovered {
+            shape.fill(SelectionStyle.hoverFill)
+        }
     }
+}
+
+/// A single raised neutral surface for rows and sliding segments. Only the
+/// background casts a shadow, so the text and SF Symbols stay crisp.
+struct SelectedSurface<Surface: InsettableShape>: View {
+    let shape: Surface
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(fill)
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(selected ? SelectionStyle.stroke : .clear, lineWidth: 1)
-            }
+        shape.fill(scheme == .dark ? SelectionStyle.fill : SelectionStyle.lightFill)
+            .shadow(color: SelectionStyle.shadow, radius: Space.unit / 2, y: HomeLayout.line)
+            .overlay(shape.strokeBorder(SelectionStyle.edge, lineWidth: HomeLayout.line))
+            .allowsHitTesting(false)
     }
 }
 

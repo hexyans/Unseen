@@ -583,12 +583,7 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                         .background {
                             if isSelected {
-                                Capsule(style: .continuous)
-                                    .fill(SelectionStyle.fill)
-                                    .overlay(
-                                        Capsule(style: .continuous)
-                                            .strokeBorder(SelectionStyle.stroke, lineWidth: HomeLayout.line)
-                                    )
+                                SelectedSurface(shape: Capsule(style: .continuous))
                                     .matchedGeometryEffect(id: "segment-pill", in: pill)
                             } else if hovered == item {
                                 Capsule(style: .continuous).fill(SelectionStyle.hoverFill)

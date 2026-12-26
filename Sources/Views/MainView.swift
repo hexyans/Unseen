@@ -60,21 +60,22 @@ struct MainView: View {
                 SettingsScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(NavItem.groups, id: \.0) { header, items in
-                            Text(header)
-                                .font(HomeFont.caption.weight(.semibold))
-                                // Section labels are structure, not decoration: at
-                                // `.tertiary` they measured ~2.2:1 on the dark wash
-                                // and the four groups stopped reading as headings.
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, Space.xs)
-                                .padding(.top, Space.sm)
-                                .padding(.bottom, Space.unit)
-                            ForEach(items) { item in
-                                navRow(item).id(item)
+                            if header != NavItem.groups.first?.0 {
+                                Divider()
+                                    .padding(.horizontal, Space.xs)
+                                    .padding(.vertical, Space.unit)
                             }
+                            VStack(spacing: 0) {
+                                ForEach(items) { item in
+                                    navRow(item).id(item)
+                                }
+                            }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel(Text(header))
                         }
                     }
-                    .padding(.horizontal, HomeLayout.columnInset)
+                    // End the scroll content at the last row so scrollTo reaches the bottom.
+                    .padding([.horizontal, .top], HomeLayout.columnInset)
                 }
                 .onChange(of: navigation.sidebarRevealRequest, initial: true) {
                     proxy.scrollTo(navigation.item)
@@ -100,6 +101,7 @@ struct MainView: View {
         let selected = navigation.item == item
         return HomeNavigationRow(
             symbol: item.symbol, title: item.title, selected: selected,
+            compact: true,
             tint: AppearanceRuntime.monochromeIcons ? nil : item.color,
             action: { navigation.item = item }
         ) {
