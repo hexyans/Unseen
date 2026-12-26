@@ -61,9 +61,21 @@ struct ChatLayoutTests {
         #expect(wide == [sender])
         // A manual line break can leave a short first line without a sender label.
         let firstLine = CGRect(x: 458, y: 96, width: 150, height: 27)
-        let manual = ChatLayout(width: 1200, components: [sender, bubble],
-                                lines: [firstLine, body, clock], dividers: [350], times: [clock]).regions()
-        #expect(manual == [sender])
+        let bothRows = glyphs + glyphs.map { $0.offsetBy(dx: 0, dy: 34) }
+        for ink in [[], bothRows] {
+            let manual = ChatLayout(width: 1200, components: [sender, bubble] + ink,
+                                    lines: [firstLine, body, clock], dividers: [350], times: [clock]).regions()
+            #expect(manual == [sender])
+        }
+        // The same heading on a second, clearly labelled bubble supplies
+        // evidence that a first row with ambiguous font metrics is a name.
+        let equalSize = CGRect(x: name.minX, y: firstLine.minY, width: name.width, height: firstLine.height)
+        let more = [sender, bubble].map { $0.offsetBy(dx: 0, dy: 110) }
+        let peer = [name, body].map { $0.offsetBy(dx: 0, dy: 110) }
+        let repeated = ChatLayout(width: 1200, components: [sender, bubble] + bothRows + more,
+                                  lines: [equalSize, body] + peer, dividers: [350]).regions()
+        #expect(repeated.contains { $0.contains(equalSize) })
+        #expect(!repeated.contains { $0.intersects(body) || $0.intersects(peer[1]) })
     }
 
     @Test func bodyGlyphsInFaintBubblesAreNotNames() {
@@ -108,10 +120,11 @@ struct ChatLayoutTests {
     @Test(arguments: [12, 24])
     func twoPrintedGlyphsBesideAClockAreNotAPortraitAndReply(clockHeight: Int) {
         let glyphs = [16, 50].map { CGRect(x: $0, y: 76, width: 28, height: 28) }
-        let text = CGRect(x: 14, y: 74, width: 66, height: 32)
         let clock = CGRect(x: 88, y: 91 - clockHeight / 2, width: 55, height: clockHeight)
-        let masks = ChatLayout(width: 600, components: glyphs, lines: [text, clock], times: [clock]).regions()
-        #expect(masks.isEmpty)
+        for text in [CGRect(x: 14, y: 74, width: 66, height: 32), CGRect(x: 17, y: 76, width: 61, height: 28)] {
+            let masks = ChatLayout(width: 600, components: glyphs, lines: [text, clock], times: [clock]).regions()
+            #expect(masks.isEmpty)
+        }
     }
 
     @Test(arguments: [false, true])

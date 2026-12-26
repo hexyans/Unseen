@@ -117,8 +117,7 @@ struct PrivacyScanTests {
         #expect(!sample("ok", wide).needsRetry(identities: [face]))
         let image = try #require(try context().makeImage())
         func repaired(_ row: SensitiveTextBounds.Fragment, _ alternatives: [SensitiveTextBounds.Fragment]) -> [CGRect] {
-            let fields = SensitiveTextBounds.boxes(in: [row], image: image)
-            return SensitiveTextBounds.repairing(fields, retrying: [row], with: alternatives, image: image)
+            SensitiveTextBounds.boxes(in: [row], image: image, retrying: [row], with: alternatives)
         }
         #expect(repaired(original, [unrelated, clear]) == SensitiveTextBounds.boxes(in: [clear], image: image))
         #expect(repaired(original, [unrelated, sample("明天见", line)]).isEmpty)
@@ -137,6 +136,13 @@ struct PrivacyScanTests {
         let padded = sample("打我电话13912345678就好了", CGRect(x: 84, y: 23, width: 211, height: 22))
         let tighter = sample(padded.text, line)
         #expect(repaired(padded, [tighter]) == SensitiveTextBounds.boxes(in: [tighter], image: image))
+        for (email, part, x) in [("13812345678@qq.com", "13812345678", 84), ("alex@example.org", "@example", 133)] {
+            let full = sample(email, wide)
+            let fragment = sample(part, CGRect(x: x, y: 23, width: 140, height: 22))
+            #expect(repaired(full, [fragment]) == SensitiveTextBounds.boxes(in: [full], image: image))
+            let missedDomain = sample(part, wide)
+            #expect(repaired(missedDomain, [full]) == SensitiveTextBounds.boxes(in: [full], image: image))
+        }
     }
 
     @Test func wordBoxIncludingSpacesLeavesRoomAroundConjunction() throws {

@@ -36,35 +36,52 @@ enum SensitiveTextBounds {
         }
     }
 
+    private struct Field {
+        let value: Substring
+        let line: CGRect
+        let box: CGRect
+
+        func shouldReplace(with other: Field) -> Bool {
+            func comparable(_ s: Substring) -> String {
+                s.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).filter { !$0.isWhitespace }
+            }
+            let first = comparable(value), second = comparable(other.value)
+            if first != second {
+                // An email can contain a valid phone number or handle. Keep
+                // the complete field regardless of which pass found it.
+                if first.contains(second) { return false }
+                if second.contains(first) { return true }
+            } else if other.line.width < line.width {
+                return true
+            }
+            // A portrait joined to text can make an observation abnormally tall.
+            return other.box.height < box.height * 0.8
+        }
+    }
+
     // A second reading may split a row into several observations, or recover
     // just one of two numbers. Reconcile individual fields, never whole lines.
-    static func repairing(_ fields: [CGRect], retrying rows: [Fragment],
-                          with alternatives: [Fragment], image: CGImage) -> [CGRect] {
+    static func boxes(in fragments: [Fragment], image: CGImage, retrying rows: [Fragment] = [],
+                      with alternatives: [Fragment] = []) -> [CGRect] {
+        var result = fields(in: fragments, image: image)
         let candidates = alternatives.filter { part in rows.contains { $0.covers(part) } }
-        let tighterLines = candidates.filter { part in
-            rows.contains { $0.covers(part) && $0.text == part.text && $0.frame.width > part.frame.width }
-        }
-        var result = fields
-        for patch in boxes(in: candidates, image: image) {
+        for field in fields(in: candidates, image: image) {
+            let patch = field.box
             let matches = result.indices.filter { i in
-                let box = result[i]
+                let box = result[i].box
                 return abs(box.midY - patch.midY) < max(box.height, patch.height) * 0.45
                     && box.intersection(patch).width > min(box.width, patch.width) * 0.6
             }
             if matches.isEmpty {
-                result.append(patch)
-            } else if matches.count == 1, let i = matches.first,
-                      patch.height < result[i].height * 0.8
-                        || tighterLines.contains(where: { $0.frame.contains(CGPoint(x: patch.midX, y: patch.midY)) }) {
-                // A portrait can stretch either dimension of the first line.
-                // Prefer a shorter row or a tighter box for identical text.
-                result[i] = patch
+                result.append(field)
+            } else if matches.count == 1, let i = matches.first, result[i].shouldReplace(with: field) {
+                result[i] = field
             }
         }
-        return result
+        return result.map(\.box)
     }
 
-    static func boxes(in fragments: [Fragment], image: CGImage) -> [CGRect] {
+    private static func fields(in fragments: [Fragment], image: CGImage) -> [Field] {
         // A spaced phone number can arrive as three separate observations.
         // Join only close neighbors on the same baseline, leaving layout OCR intact.
         var rows: [[Fragment]] = []
@@ -78,11 +95,11 @@ enum SensitiveTextBounds {
         return rows.flatMap { row in
             if row.count == 1 {
                 let part = row[0]
-                return boxes(in: part.text, line: part.frame, image: image, locate: part.locate)
+                return fields(in: part.text, line: part.frame, image: image, locate: part.locate)
             }
             let text = row.map(\.text).joined(separator: " ")
             let line = row.reduce(CGRect.null) { $0.union($1.frame) }
-            return boxes(in: text, line: line, image: image) { range in
+            return fields(in: text, line: line, image: image) { range in
                 // Vision needs indices in each *original* string, including after emoji.
                 let field = NSRange(range, in: text)
                 var offset = 0, union = CGRect.null
@@ -102,11 +119,16 @@ enum SensitiveTextBounds {
 
     static func boxes(in text: String, line: CGRect, image: CGImage,
                       locate: (Range<String.Index>) -> CGRect?) -> [CGRect] {
+        fields(in: text, line: line, image: image, locate: locate).map(\.box)
+    }
+
+    private static func fields(in text: String, line: CGRect, image: CGImage,
+                               locate: (Range<String.Index>) -> CGRect?) -> [Field] {
         let fields = SensitiveText.ranges(in: text)
         guard !fields.isEmpty, !line.isEmpty else { return [] }
         let pad = max(2, line.height * 0.10)
         if fields.count == 1, fields[0] == text.startIndex..<text.endIndex {
-            return [line.insetBy(dx: -pad, dy: -pad).integral]
+            return [Field(value: text[...], line: line, box: line.insetBy(dx: -pad, dy: -pad).integral)]
         }
 
         let columns = Ink(image: image, line: line.insetBy(dx: -pad, dy: -pad))
@@ -147,7 +169,8 @@ enum SensitiveTextBounds {
             let start = range.lowerBound == text.startIndex ? line.minX - pad : edge(range.lowerBound, word?.minX, left: true)
             let end = range.upperBound == text.endIndex ? line.maxX + pad : edge(range.upperBound, word?.maxX, left: false)
             guard end > start else { return nil }
-            return CGRect(x: start, y: line.minY - pad, width: end - start, height: line.height + pad * 2).integral
+            let box = CGRect(x: start, y: line.minY - pad, width: end - start, height: line.height + pad * 2)
+            return Field(value: text[range], line: line, box: box.integral)
         }
     }
 

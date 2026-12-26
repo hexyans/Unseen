@@ -199,7 +199,10 @@ struct ChatLayout {
                 && isShortMessage(reply, beside: avatar, requireClock: true)
                 // Two glyphs fully inside one text observation are still text,
                 // even when a small timestamp follows them.
-                && !lines.contains { $0.contains(avatar) && $0.contains(reply) }
+                && !lines.contains {
+                    let tolerance = avatar.height * 0.08
+                    return $0.insetBy(dx: -tolerance, dy: -tolerance).contains(avatar.union(reply))
+                }
         }
         return components.contains { matches(box, $0) || matches($0, box) }
     }
@@ -241,6 +244,24 @@ struct ChatLayout {
         return name
     }
 
+    // A repeated heading in another incoming bubble helps distinguish a
+    // nickname from a short first line. For names of different lengths,
+    // require the same arrangement in at least two other bubbles.
+    private func repeatedHeading(_ name: CGRect, in bubble: CGRect, side: CGFloat) -> Bool {
+        var peers = 0
+        for frame in components where abs(frame.minX - bubble.minX) < side * 0.15
+            && abs(frame.minY - bubble.minY) > side && frame.height > side * 1.2 {
+            guard let other = lines.first(where: {
+                abs(name.minX - $0.minX) < side * 0.15 && abs(name.height - $0.height) < side * 0.15
+                    && frame.contains(CGPoint(x: $0.midX, y: $0.midY))
+                    && abs(($0.midY - frame.minY) - (name.midY - bubble.minY)) < side * 0.15
+            }) else { continue }
+            peers += 1
+            if abs(name.width - other.width) < side * 0.2 || peers >= 2 { return true }
+        }
+        return false
+    }
+
     // Telegram can align a group portrait to the bottom of a tall bubble.
     // Look for a separate heading at its top. Wrapped body lines are usually
     // the same size and closer together than the header and the first line.
@@ -266,9 +287,11 @@ struct ChatLayout {
                 }.reduce(CGRect.null) { $0.union($1) }
                 return ink.isNull ? line.height : ink.height
             }
+            let headingInk = inkHeight(name), bodyInk = inkHeight(body)
             let smaller = name.height < body.height * 0.9 && spacing > body.height
             guard smaller || (spacing > side * 0.56 && bubble.maxX - name.maxX > side * 0.6
-                && spacing > (inkHeight(name) + inkHeight(body)) * 0.77) else { return nil }
+                && spacing > (headingInk + bodyInk) * 0.77
+                && (headingInk < bodyInk * 0.95 || repeatedHeading(name, in: bubble, side: side))) else { return nil }
         } else {
             // An unreadable short reply can still leave a distinct second row.
             guard components.contains(where: {
