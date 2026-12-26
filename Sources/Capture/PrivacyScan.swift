@@ -60,10 +60,10 @@ enum PrivacyScan {
             try handler.perform([text, faces, codes])
         }
         try Task.checkCancellation()
-        var regions = (codes.results ?? []).map { pixels($0.boundingBox) }
+        var facesAndCodes = (codes.results ?? []).map { pixels($0.boundingBox) }
         for face in faces.results ?? [] {
             let r = pixels(face.boundingBox)
-            regions.append(r.insetBy(dx: -0.18 * r.width, dy: -0.25 * r.height))
+            facesAndCodes.append(r.insetBy(dx: -0.18 * r.width, dy: -0.25 * r.height))
         }
         var fragments: [SensitiveTextBounds.Fragment] = []
         var times: [CGRect] = []
@@ -81,28 +81,34 @@ enum PrivacyScan {
             }
             fragments.append(fragment(candidate, r))
         }
+        return try regions(in: image, fragments: fragments, times: times, facesAndCodes: facesAndCodes) {
+            guard let gray = textCopy(image, invert: dark, gray: true) else { return [] }
+            let retry = textRequest()
+            try? VNImageRequestHandler(cgImage: gray).perform([retry])
+            return (retry.results ?? []).compactMap { observation in
+                observation.topCandidates(1).first.map { fragment($0, pixels(observation.boundingBox)) }
+            }
+        }
+    }
+
+    /// Combine observations in top-left pixels before normalizing for the annotation canvas.
+    static func regions(in image: CGImage, fragments: [SensitiveTextBounds.Fragment], times: [CGRect],
+                        facesAndCodes: [CGRect], reread: () -> [SensitiveTextBounds.Fragment]) throws -> [CGRect] {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
         let identities = chatRegions(image, lines: fragments.map(\.frame), times: times)
-        regions += identities
         try Task.checkCancellation()
         // A grayscale pass can recover garbled digits. Its layout can be less
         // accurate, so keep the original names, timestamps and clean observations.
         let retries = fragments.filter {
             !times.contains($0.frame) && $0.needsRetry(identities: identities)
         }
-        var alternatives: [SensitiveTextBounds.Fragment] = []
-        if !retries.isEmpty, let gray = textCopy(image, invert: dark, gray: true) {
-            let retry = textRequest()
-            try? VNImageRequestHandler(cgImage: gray).perform([retry])
-            alternatives = (retry.results ?? []).compactMap { observation in
-                observation.topCandidates(1).first.map { fragment($0, pixels(observation.boundingBox)) }
-            }
-        }
+        let alternatives = retries.isEmpty ? [] : reread()
         try Task.checkCancellation()
         let fields = SensitiveTextBounds.boxes(in: fragments, image: image, retrying: retries, with: alternatives)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         // Text fields already stop at the gap between glyphs. Extra padding here
         // would pixelate the next word when there's no space before or after a field.
-        let padded = regions.map { r in
+        let padded = (facesAndCodes + identities).map { r in
             let pad = max(2, min(r.width, r.height) * 0.10)
             return r.insetBy(dx: -pad, dy: -pad)
         }

@@ -26,16 +26,59 @@ struct PrivacyScanTests {
         c.textPosition = CGPoint(x: 20, y: 30)
         CTLineDraw(line, c)
         let image = try #require(c.makeImage())
-        let boxes = try PrivacyScan.detect(image)
         func x(_ index: String.Index) -> CGFloat {
             (20 + CTLineGetOffsetForStringIndex(line, index.utf16Offset(in: text), nil)) / CGFloat(c.width)
         }
-        for token in ["13812345678", "alex@example.org", "Call", "or", "today"] {
-            let indices = try #require(text.range(of: token))
-            let center = CGPoint(x: (x(indices.lowerBound) + x(indices.upperBound)) / 2, y: 0.5)
-            let sensitive = token == "13812345678" || token == "alex@example.org"
-            #expect(boxes.contains { $0.contains(center) } == sensitive, "Unexpected mask for \(token)")
+        func verify(_ boxes: [CGRect]) throws {
+            #expect(boxes.count == 2)
+            for token in ["13812345678", "alex@example.org", "Call", "or", "today"] {
+                let indices = try #require(text.range(of: token))
+                let left = x(indices.lowerBound), right = x(indices.upperBound)
+                let sensitive = token == "13812345678" || token == "alex@example.org"
+                for fraction: CGFloat in [0.1, 0.5, 0.9] {
+                    let point = CGPoint(x: left + (right - left) * fraction, y: 0.5)
+                    #expect(boxes.contains { $0.contains(point) } == sensitive, "Unexpected mask for \(token)")
+                }
+            }
         }
+        // Reproduce a full-line OCR box on every host. Exercise the actual
+        // rendered pixels and the same normalization and merging as detect().
+        let frame = CGRect(x: 20, y: 28, width: CTLineGetTypographicBounds(line, nil, nil, nil), height: 24)
+        let row = SensitiveTextBounds.Fragment(text: text, frame: frame) { _ in frame }
+        try verify(PrivacyScan.regions(in: image, fragments: [row], times: [], facesAndCodes: []) {
+            Issue.record("A clean message should not need another OCR pass")
+            return []
+        })
+        // Some headless runners return unknownError from the native requests.
+        // UNSEEN_TEST_VISION=1 adds the same assertions against live recognition.
+        if ProcessInfo.processInfo.environment["UNSEEN_TEST_VISION"] == "1" {
+            try verify(PrivacyScan.detect(image))
+        }
+    }
+
+    @Test func retryKeepsOtherFieldsAndClipsNonTextRegionsToImage() throws {
+        let image = try #require(try context().makeImage())
+        func row(_ text: String, x: Int) -> SensitiveTextBounds.Fragment {
+            .init(text: text, frame: CGRect(x: x, y: 28, width: 146, height: 24)) { _ in nil }
+        }
+        let first = row("13812345678", x: 68)
+        let garbled = row("829SD8Z188L", x: 300)
+        let portrait = CGRect(x: -4, y: 20, width: 36, height: 36)
+        let nested = portrait.insetBy(dx: 10, dy: 10)
+        let code = CGRect(x: 555, y: 28, width: 55, height: 55)
+        var calls = 0
+        let boxes = try PrivacyScan.regions(in: image, fragments: [first, garbled], times: [],
+                                           facesAndCodes: [portrait, nested, code]) {
+            calls += 1
+            return [row("普通消息", x: 68), row("13912345678", x: 300)]
+        }
+        #expect(calls == 1)
+        #expect(boxes.count == 4)
+        #expect(boxes.allSatisfy { CGRect(x: 0, y: 0, width: 1, height: 1).contains($0) })
+        for x: CGFloat in [1, 100, 415, 599] {
+            #expect(boxes.contains { $0.contains(CGPoint(x: x / 600, y: 0.5)) })
+        }
+        #expect(!boxes.contains { $0.contains(CGPoint(x: 250.0 / 600, y: 0.5)) })
     }
 
     @Test func missingOrWholeWordGeometryKeepsTheMessage() throws {
