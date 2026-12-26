@@ -477,11 +477,10 @@ enum AlbumPageGroup {
 /// A `.fullSizeContentView` window normally rounds only its bottom corners:
 /// once the content fills the titlebar (which 液态玻璃 does, because the glass
 /// is drawn behind the traffic lights) the top two corners stay square.
-/// Clipping the content layer to the same radius and curve as the system rounds
-/// all four consistently. 12 pt matches the system window corner on macOS 26/27.
+/// The content mask and inset column share the same continuous corner geometry.
 @MainActor
 enum MainWindowChrome {
-    static let cornerRadius: CGFloat = 12
+    static let cornerRadius = HomeSurface.window.radius
 
     /// Only 纯色 is a genuinely opaque window; the other two must stay
     /// transparent so the blur/glass can sample the desktop behind them.
@@ -785,16 +784,8 @@ final class MainWindowController {
         window.applyBackgroundStyle(model.settings.backgroundStyleValue)
         window.center()
 
-        // No NSToolbar. Until 2026-10-25 this window carried an empty one just
-        // for the unified look, and AppKit still reserved a full unified band
-        // for it: the content safe-area top measured 52 pt, so the cards began
-        // 62 pt down and every settings page's title sat 77 pt below the
-        // window's top edge — a large empty strip above the page. The titlebar
-        // alone insets the content by 27.5 pt here, so the cards now begin at
-        // 37.5 pt and the title at 53 pt: the gap is still deliberate (10 pt of
-        // `MainColumnMetrics.outerPadding` plus the 10 pt page header padding),
-        // it just no longer carries a toolbar band. The toolbar never had an
-        // item and nothing referenced it, so nothing else changes.
+        // The native titlebar supplies the top safe area. Keep column padding
+        // relative to that edge without reserving an additional toolbar band.
         observeWindowLayout(window)
         return window
     }

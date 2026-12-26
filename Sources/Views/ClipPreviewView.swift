@@ -29,7 +29,7 @@ struct ClipPreviewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if showsActions {
                 Divider()
-                actions
+                PreviewActionBar(model: model, item: item)
             }
         }
         .background {
@@ -47,12 +47,12 @@ struct ClipPreviewView: View {
     private var floatingGlassCard: some View {
         AppBackground(style: model.settings.backgroundStyleValue)
         .clipShape(
-            RoundedRectangle(cornerRadius: MainWindowChrome.cornerRadius, style: .continuous)
+            HomeSurface.column.shape
         )
         .overlay {
             if model.settings.backgroundStyleValue == .solid {
-                RoundedRectangle(cornerRadius: MainWindowChrome.cornerRadius, style: .continuous)
-                    .strokeBorder(SelectionStyle.stroke, lineWidth: 1)
+                HomeSurface.column.shape
+                    .strokeBorder(SelectionStyle.stroke, lineWidth: HomeLayout.line)
             }
         }
     }
@@ -60,31 +60,31 @@ struct ClipPreviewView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Space.xs) {
             Image(systemName: item.kind.symbolName)
                 .foregroundStyle(.secondary)
             Text(item.kind.displayName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(HomeFont.label.weight(.semibold))
             Text("·").foregroundStyle(.tertiary)
             Text(item.sourceApp ?? "未知来源")
-                .font(.system(size: 12))
+                .font(HomeFont.label)
                 .foregroundStyle(.secondary)
             Text("·").foregroundStyle(.tertiary)
             Text(RelativeTime.string(for: item.updatedAt))
-                .font(.system(size: 12))
+                .font(HomeFont.label)
                 .foregroundStyle(.secondary)
-            Spacer()
+            Spacer(minLength: 0)
             Text(item.byteCountText)
-                .font(.system(size: 11, design: .monospaced))
+                .font(HomeFont.metadata.monospaced())
                 .foregroundStyle(.tertiary)
             if item.pinned {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
+                    .font(HomeFont.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Space.md)
+        .padding(.vertical, Space.xs)
     }
 
     // MARK: - Content
@@ -111,10 +111,10 @@ struct ClipPreviewView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     // Define the image edge against the preview material.
-                    .clipShape(Self.imageShape)
+                    .clipShape(HomeSurface.control.shape)
                     .overlay(
-                        Self.imageShape.strokeBorder(
-                            Color.primary.opacity(0.14),
+                        HomeSurface.control.shape.strokeBorder(
+                            HomeInk.imageStroke,
                             lineWidth: 1
                         )
                     )
@@ -122,12 +122,12 @@ struct ClipPreviewView: View {
                     // is cast by the unclipped bitmap.
                     .compositingGroup()
                     .shadow(
-                        color: .black.opacity(0.45),
+                        color: HomeInk.imageShadow,
                         radius: 5,
                         x: 0,
                         y: 1
                     )
-                    .padding(10)
+                    .padding(HomeLayout.plateInset)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -135,17 +135,16 @@ struct ClipPreviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // No transparency checkerboard: transparent pixels show the plate, not
         // a grey/white grid.
-        .previewPlate()
-        .padding(12)
+        .previewSlab()
     }
 
     private func textContent(_ text: String) -> some View {
         ScrollView {
             Text(text)
-                .font(.system(size: 13))
+                .font(HomeFont.body)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
+                .padding(Space.md)
         }
         .previewSlab()
     }
@@ -154,20 +153,20 @@ struct ClipPreviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(item.fileURLs, id: \.self) { path in
-                    HStack(spacing: 10) {
+                    HStack(spacing: HomeLayout.rowGap) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                             .resizable()
-                            .frame(width: 24, height: 24)
-                        VStack(alignment: .leading, spacing: 1) {
+                            .frame(width: HomeLayout.fileIcon, height: HomeLayout.fileIcon)
+                        VStack(alignment: .leading, spacing: Space.unit) {
                             Text(URL(fileURLWithPath: path).lastPathComponent)
-                                .font(.system(size: 12))
+                                .font(HomeFont.label)
                             Text(path)
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(HomeFont.caption.monospaced())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        Spacer()
+                        Spacer(minLength: 0)
                         NeutralCapsuleButton(
                             title: "显示",
                             symbol: "folder",
@@ -177,35 +176,23 @@ struct ClipPreviewView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    Divider().padding(.leading, 48)
+                    .padding(.horizontal, Space.md)
+                    .padding(.vertical, Space.xs)
+                    Divider().padding(.leading, HomeLayout.fileTextStart)
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, Space.xs)
         }
         .previewSlab()
     }
+}
 
-    /// The image's own corner. One step tighter than the plate's 11 pt, the way
-    /// a picture sits inside a mount.
-    private static var imageShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-    }
+struct PreviewActionBar: View {
+    let model: AppModel
+    let item: ClipItem
 
-    // MARK: - Actions
-
-    /// The preview's action bar: an auxiliary glass strip, not four primary
-    /// controls.
-    ///
-    /// This used to be four system `.bordered` buttons — solid pale-grey slabs
-    /// with white labels. On the floating Space preview that bar is the
-    /// brightest thing on screen when it sits over the settings page, which is
-    /// exactly what the translucent app language is trying to avoid. The
-    /// buttons are now the same wash + hairline capsules as `SelectionStyle`,
-    /// and the row carries the shared window material.
-    private var actions: some View {
-        HStack(spacing: 6) {
+    var body: some View {
+        HStack(spacing: Space.unit) {
             PreviewActionButton(title: "复制") { model.copy(item, paste: false) }
             PreviewActionButton(title: "粘贴") { model.copy(item, paste: true) }
             if item.hasImage {
@@ -214,34 +201,15 @@ struct ClipPreviewView: View {
                     PreviewActionButton(title: "存入照片") { model.album.saveToPhotos(item) }
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Space.xs)
             PreviewActionButton(
                 title: item.pinned ? "取消固定" : "固定",
                 isPrimary: true
             ) { model.history.togglePin(item) }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        // The bar used to be the *other* bottom in this pane: a live
-        // shared `AppBackground` layer, while the picture and
-        // the text previews above it paint `previewPlate()`. Two materials 20 pt
-        // apart read as a seam, which is exactly what the owner saw
-        // (「右侧底部的颜色不和谐」). It now reuses the preview's own plate, so
-        // the pane has one bottom in 纯色 and in both glass tiers; the buttons
-        // keep their hover/press feedback because that lives on the controls,
-        // not on this surface.
-        .background { PreviewActionBarSurface() }
-        .clipShape(Self.actionBarShape)
-        // One hairline only: a second inner stroke read as a double frame.
-        .overlay(Self.actionBarShape.strokeBorder(SelectionStyle.stroke, lineWidth: 1))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-    }
-
-    /// Follows the floating window's own 12 pt corner (`MainWindowChrome`),
-    /// so the strip and the preview panel it lives in have the same radius.
-    private static var actionBarShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: MainWindowChrome.cornerRadius, style: .continuous)
+        .padding(HomeLayout.plateInset)
+        .homePlate(stroke: SelectionStyle.stroke) { PreviewActionBarSurface() }
+        .padding(HomeLayout.columnInset)
     }
 }
 
@@ -258,37 +226,18 @@ private struct PreviewActionButton: View {
 
     @State private var isHovering = false
 
-    /// `固定` is the bar's main action: one extra step of fill. Everything
-    /// else reuses the app's shared washes — resting is
-    /// `SelectionStyle.hoverFill` (0.06) and hover is `SelectionStyle.fill`
-    /// (0.12) — so this control has no private tint palette.
-    private static let primaryFill: Double = 0.10
-
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11, weight: isPrimary ? .semibold : .medium))
+                .font(HomeFont.metadata.weight(isPrimary ? .semibold : .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: SelectionStyle.cornerRadius, style: .continuous)
-                        .fill(
-                            isHovering
-                                ? SelectionStyle.fill
-                                : (isPrimary
-                                    ? Color.primary.opacity(Self.primaryFill)
-                                    : SelectionStyle.hoverFill)
-                        )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: SelectionStyle.cornerRadius, style: .continuous)
-                        .strokeBorder(SelectionStyle.stroke, lineWidth: 1)
-                )
-                .contentShape(
-                    RoundedRectangle(cornerRadius: SelectionStyle.cornerRadius, style: .continuous)
-                )
+                .padding(.horizontal, Space.xs)
+                .frame(height: HomeLayout.actionHeight)
+                .homePlate(surface: .control, stroke: SelectionStyle.stroke) {
+                    isHovering ? SelectionStyle.fill : (isPrimary ? HomeInk.primaryAction : SelectionStyle.hoverFill)
+                }
+                .contentShape(HomeSurface.control.shape)
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -301,20 +250,11 @@ extension View {
     /// The inset rounded container every preview pane sits in, so the detail
     /// side matches the grouped slabs on the list side.
     func previewSlab() -> some View {
-        previewPlate()
-            .padding(12)
+        previewPlate().padding(HomeLayout.columnInset)
     }
 
-    /// Image, text and file previews share the window tint for solid backgrounds
-    /// and the list inset wash for translucent materials.
-    func previewPlate(cornerRadius: CGFloat = 11) -> some View {
-        self
-            .background { PreviewPlate() }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-            )
+    func previewPlate(cornerRadius: CGFloat = HomeSurface.plate.radius) -> some View {
+        homePlate(surface: HomeSurface(radius: cornerRadius)) { PreviewPlate() }
     }
 }
 
