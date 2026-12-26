@@ -4,6 +4,109 @@ import Testing
 
 @MainActor
 struct OCRDeliveryTests {
+    enum Route: CaseIterable { case region, scroll }
+    enum DuringCapture: CaseIterable {
+        case unchanged, copy, repeatCopy, clear, switchApp, autoCopyInOtherApp
+        case disableAutoCopy, enableAutoCopy, copyThenDisable
+    }
+
+    private final class RecoveringRegion: RegionCaptureSurface {
+        let duringRead: () -> Void
+        init(duringRead: @escaping () -> Void) { self.duringRead = duringRead }
+
+        func pixelsForRegionDelivery(_ rect: CGRect, snapshot: CapturedScreenshot?) async throws -> CapturedScreenshot {
+            await Task.yield()
+            duringRead()
+            return try #require(snapshot)
+        }
+
+        func restoreRegionEditing() { Issue.record("Unexpected recovery failure") }
+        func close() {}
+    }
+
+    @Test(arguments: Route.allCases, DuringCapture.allCases)
+    func requestStartsAtConfirmation(_ route: Route, _ change: DuringCapture) async throws {
+        let suite = "UnseenTests.OCR.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.capture.sound = false
+        settings.tools.ocrAutoCopy = change != .switchApp && change != .enableAutoCopy
+        let board = CaptureTestPasteboard()
+        board.clearContents()
+        try #require(board.setString("original", forType: .string))
+        var pid: pid_t = -101
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: board, frontmostPID: { pid })
+        let service = CaptureDeliveryService(settings: settings, copy: { _ in Issue.record("Unexpected image copy") })
+        let bitmap = try #require(CGContext(data: nil, width: 16, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let shot = CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 1)
+        let confirmed = try #require(coordinator.makeDelivery(.ocr))
+        let update = {
+            switch change {
+            case .unchanged: break
+            case .copy, .repeatCopy, .clear:
+                board.clearContents()
+                if change != .clear {
+                    #expect(board.setString(change == .copy ? "newer" : "original", forType: .string))
+                }
+            case .switchApp, .autoCopyInOtherApp: pid = -202
+            case .copyThenDisable:
+                board.clearContents()
+                #expect(board.setString("newer", forType: .string))
+                settings.tools.ocrAutoCopy = false
+            case .disableAutoCopy: settings.tools.ocrAutoCopy = false
+            case .enableAutoCopy: settings.tools.ocrAutoCopy = true
+            }
+        }
+
+        let items = [RecognizedItem(kind: .text, text: "recognized", confidence: 1)]
+        var cards: [CaptureCoordinator.OCRPresentation] = []
+        func deliver(_ image: CapturedScreenshot, as delivery: CaptureDelivery) async throws {
+            guard case .recognize(_, let request) = try await service.deliver(image, as: delivery) else {
+                Issue.record("Expected an OCR request")
+                return
+            }
+            let revision = board.changeCount
+            await coordinator.startOCR(request, recognize: { items }) { result, presentation in
+                #expect(result == items)
+                cards.append(presentation)
+            }.value
+            if change != .unchanged && change != .autoCopyInOtherApp { #expect(board.changeCount == revision) }
+        }
+
+        switch route {
+        case .region:
+            let session = RegionCaptureSession(surface: RecoveringRegion(duringRead: update), isCurrent: { true })
+            let outcome = await session.confirm(.zero, annotations: [], snapshot: shot) {
+                try await deliver($0, as: confirmed)
+            } onError: { Issue.record($0) }
+            #expect(outcome == .delivered)
+        case .scroll:
+            var state = ScrollConfirmation.collecting(nil)
+            try #require(state.request(confirmed) == .stop)
+            update()
+            guard case .deliver(let request) = state.completed(shot) else {
+                Issue.record("Missing pending request")
+                return
+            }
+            try await deliver(shot, as: request)
+        }
+
+        switch change {
+        case .unchanged, .autoCopyInOtherApp:
+            #expect(board.text == "recognized" && cards.isEmpty)
+        case .copy, .copyThenDisable:
+            #expect(board.text == "newer" && cards == [.passive])
+        case .repeatCopy, .switchApp:
+            #expect(board.text == "original" && cards == [.passive])
+        case .clear:
+            #expect(board.text == nil && cards == [.passive])
+        case .disableAutoCopy, .enableAutoCopy:
+            #expect(board.text == "original" && cards == [.active])
+        }
+    }
+
     @Test func rejectedAutoCopyKeepsTheResultAndANewSuccessClearsTheError() async throws {
         let suite = "UnseenTests.OCR.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -17,7 +120,7 @@ struct OCRDeliveryTests {
         let items = [RecognizedItem(kind: .text, text: "recognized", confidence: 1)]
         var results: [[RecognizedItem]] = []
         func start() -> Task<Void, Never> {
-            coordinator.startOCR(recognize: { items }) { result, presentation in
+            coordinator.startOCR(coordinator.makeOCRRequest(), recognize: { items }) { result, presentation in
                 #expect(presentation == .copyFailed)
                 results.append(result)
             }
@@ -49,7 +152,7 @@ struct OCRDeliveryTests {
         var cards: [[RecognizedItem]] = []
         var presentations: [CaptureCoordinator.OCRPresentation] = []
         func start() -> Task<Void, Never> {
-            coordinator.startOCR(recognize: { items }) { result, presentation in
+            coordinator.startOCR(coordinator.makeOCRRequest(), recognize: { items }) { result, presentation in
                 cards.append(result)
                 presentations.append(presentation)
             }
@@ -95,7 +198,7 @@ struct OCRDeliveryTests {
 
         let barcode = RecognizedItem(kind: .barcode, text: "fixture", confidence: 1)
         settings.tools.ocrAutoCopy = false
-        await coordinator.startOCR(recognize: { [barcode] }) { result, _ in
+        await coordinator.startOCR(coordinator.makeOCRRequest(), recognize: { [barcode] }) { result, _ in
             cards.append(result)
         }.value
         #expect(cards.last == [barcode])

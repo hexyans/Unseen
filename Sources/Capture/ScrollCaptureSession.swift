@@ -3,25 +3,22 @@ import AppKit
 /// Stop keeps the composed image editable. A terminal action requested during
 /// composition is applied once, when that image becomes available.
 enum ScrollConfirmation {
-    case collecting(CaptureToolbarAction?)
+    case collecting(CaptureDelivery?)
     case editing(CapturedScreenshot)
     case discarded
 
     enum Decision: Equatable {
         case stop, wait, review, ignore
-        case deliver(CaptureToolbarAction)
+        case deliver(CaptureDelivery)
     }
 
-    mutating func request(_ action: CaptureToolbarAction) -> Decision {
-        switch action {
-        case .cancel, .copyKeeping, .scroll, .record: return .ignore
-        case .copyClosing, .save, .saveAs, .pin, .ocr: break
-        }
+    mutating func request(_ delivery: CaptureDelivery?) -> Decision {
+        guard let delivery else { return .ignore }
         switch self {
         case .collecting(let previous):
-            self = .collecting(action)
+            self = .collecting(delivery)
             return previous == nil ? .stop : .wait
-        case .editing: return .deliver(action)
+        case .editing: return .deliver(delivery)
         case .discarded: return .ignore
         }
     }
@@ -46,22 +43,25 @@ final class ScrollCaptureSession {
         case cancelled(String?)
         case renderFailed
         case copyCurrent(EditorCopySession.Request, CaptureOverlayView)
-        case deliver(CapturedScreenshot, CaptureToolbarAction, CGRect)
+        case deliver(CapturedScreenshot, CaptureDelivery, CGRect)
     }
 
     let controller: ScrollCaptureController
     private weak var overlay: CaptureOverlayController?
     private weak var view: CaptureOverlayView?
     private var confirmation = ScrollConfirmation.collecting(nil)
+    private let makeDelivery: (CaptureToolbarAction) -> CaptureDelivery?
     private let onEvent: (ScrollCaptureSession, Event) -> Void
 
     init(
         region: CGRect, screen: NSScreen, preferences: CapturePreferences,
         overlay: CaptureOverlayController, view: CaptureOverlayView,
+        makeDelivery: @escaping (CaptureToolbarAction) -> CaptureDelivery?,
         onEvent: @escaping (ScrollCaptureSession, Event) -> Void
     ) {
         self.overlay = overlay
         self.view = view
+        self.makeDelivery = makeDelivery
         self.onEvent = onEvent
         controller = ScrollCaptureController(
             region: region,
@@ -201,11 +201,12 @@ final class ScrollCaptureSession {
     }
 
     func request(_ action: CaptureToolbarAction) {
-        switch confirmation.request(action) {
+        // Freeze the request before finish() can yield to the final frame.
+        switch confirmation.request(makeDelivery(action)) {
         case .stop:
             // A finish already composing its final frame ignores this call.
             controller.finish()
-        case .deliver(let action): deliver(action)
+        case .deliver(let delivery): deliver(delivery)
         case .ignore, .wait, .review: break
         }
     }
@@ -219,8 +220,8 @@ final class ScrollCaptureSession {
         }
         let resumable = controller.canResume
         overlay.presentScrollResult(shot.image, resumable: resumable)
-        if case .deliver(let action) = decision {
-            deliver(action)
+        if case .deliver(let delivery) = decision {
+            deliver(delivery)
             return
         }
         let size = shot.pointSize
@@ -229,7 +230,7 @@ final class ScrollCaptureSession {
         DebugLog.log("scroll: awaiting confirmation frames=\(frames) size=\(dimensions) resumable=\(resumable)")
     }
 
-    private func deliver(_ action: CaptureToolbarAction) {
+    private func deliver(_ delivery: CaptureDelivery) {
         guard case .editing(let raw) = confirmation else { return }
         guard let view else {
             onEvent(self, .cancelled("滚动截图的选区已丢失。"))
@@ -237,7 +238,7 @@ final class ScrollCaptureSession {
         }
         // Re-flatten on every retry so edits after Save As cancellation count.
         guard let shot = flatten(raw, annotations: view.finishAnnotationEditing()) else { return }
-        onEvent(self, .deliver(shot, action, controller.region))
+        onEvent(self, .deliver(shot, delivery, controller.region))
     }
 
     private func flatten(_ raw: CapturedScreenshot, annotations: [Annotation]) -> CapturedScreenshot? {

@@ -1,20 +1,37 @@
 import AppKit
 
+/// The user may copy or switch apps while we are still fetching pixels or
+/// composing the last scroll frame. Carry only the revision and foreground PID.
+struct OCRRequest: Equatable {
+    let autoCopyRevision: Int?
+    let frontmostPID: pid_t?
+
+    func canActivate(currentPID: pid_t?) -> Bool {
+        guard let currentPID else { return false }
+        return currentPID == ProcessInfo.processInfo.processIdentifier || currentPID == frontmostPID
+    }
+}
+
 /// What to do with the pixels once they exist.
-enum CaptureDelivery {
+enum CaptureDelivery: Equatable {
     case copy
     case save
     case saveAs
     case pin
-    case ocr
+    case ocr(OCRRequest)
 
-    init?(action: CaptureToolbarAction) {
+    var defersFocusToOCR: Bool {
+        if case .ocr = self { return true }
+        return false
+    }
+
+    init?(action: CaptureToolbarAction, ocr: () -> OCRRequest) {
         switch action {
         case .copyClosing: self = .copy
         case .save: self = .save
         case .saveAs: self = .saveAs
         case .pin: self = .pin
-        case .ocr: self = .ocr
+        case .ocr: self = .ocr(ocr())
         // These actions belong to the live editor or recording overlay.
         case .record, .scroll, .copyKeeping, .cancel: return nil
         }
@@ -57,7 +74,7 @@ struct CaptureDeliveryService {
     enum Outcome {
         case completed(String)
         case savedWithoutCopy(URL)
-        case recognize(CapturedScreenshot)
+        case recognize(CapturedScreenshot, OCRRequest)
     }
 
     typealias Prepare = @MainActor (
@@ -182,9 +199,9 @@ struct CaptureDeliveryService {
             guard pin(output.shot.nsImage, frame) else { throw CaptureError.pinFailed }
             return .completed("已钉在屏幕上")
 
-        case .ocr:
+        case .ocr(let request):
             try validate(isCurrent)
-            return .recognize(shot)
+            return .recognize(shot, request)
         }
     }
 

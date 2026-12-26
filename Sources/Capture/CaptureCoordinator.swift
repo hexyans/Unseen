@@ -59,6 +59,7 @@ final class CaptureCoordinator {
     private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
     private let capturePasteboard: any CapturePasteboard
+    private let frontmostPID: () -> pid_t?
     private let editorCopy = EditorCopySession()
     private var overlay: CaptureOverlayController? {
         didSet { if oldValue !== overlay { editorCopy.cancel() } }
@@ -106,9 +107,11 @@ final class CaptureCoordinator {
     @ObservationIgnored var errorPresenterForTesting: ((Error) -> Void)?
 
     init(settings: AppSettings, pasteboard: any CapturePasteboard = NSPasteboard.general,
-         pin: ((NSImage, CGRect?) -> Bool)? = nil) {
+         pin: ((NSImage, CGRect?) -> Bool)? = nil,
+         frontmostPID: @escaping () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }) {
         self.settings = settings
         capturePasteboard = pasteboard
+        self.frontmostPID = frontmostPID
         deliveryService = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: pasteboard) }, pin: pin)
     }
 
@@ -494,7 +497,8 @@ final class CaptureCoordinator {
         editorCopy.cancel()
         scroll?.abandon()
         let session = ScrollCaptureSession(
-            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
+            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view,
+            makeDelivery: { [weak self] in self?.makeDelivery($0) }
         ) { [weak self] session, event in
             guard let self, self.scroll === session else { return }
             self.handleScrollEvent(event)
@@ -525,8 +529,8 @@ final class CaptureCoordinator {
             report(AnnotationRenderError())
         case .copyCurrent(let request, let view):
             handleCopyKeeping(request, in: view, message: "已拷贝当前长图（可继续滚动）")
-        case .deliver(let shot, let action, let region):
-            deliverScroll(shot, action: action, region: region)
+        case .deliver(let shot, let delivery, let region):
+            deliverScroll(shot, as: delivery, region: region)
         }
     }
 
@@ -543,11 +547,10 @@ final class CaptureCoordinator {
 
     private func deliverScroll(
         _ shot: CapturedScreenshot,
-        action: CaptureToolbarAction,
+        as delivery: CaptureDelivery,
         region: CGRect?
     ) {
-        guard !captureInProgress, let delivery = CaptureDelivery(action: action),
-              let surface = overlay, let session = scroll else { return }
+        guard !captureInProgress, let surface = overlay, let session = scroll else { return }
         let generation = session.controller.generation
         let isCurrent = {
             self.overlay === surface && self.scroll === session && session.controller.generation == generation
@@ -573,7 +576,7 @@ final class CaptureCoordinator {
             }
             guard isCurrent() else { return }
             closeScrollOverlay()
-            if delivery != .ocr { restoreFocusAfterCapture() }
+            if !delivery.defersFocusToOCR { restoreFocusAfterCapture() }
         }
     }
 
@@ -1025,7 +1028,7 @@ final class CaptureCoordinator {
         snapshot: CapturedScreenshot?,
         from surface: CaptureOverlayController
     ) {
-        guard let delivery = CaptureDelivery(action: action) else {
+        guard let delivery = makeDelivery(action) else {
             surface.restoreRegionEditing()
             return
         }
@@ -1054,7 +1057,7 @@ final class CaptureCoordinator {
             case .delivered:
                 overlay = nil
                 // OCR handles focus when it knows whether a card needs it.
-                if delivery != .ocr { restoreFocusAfterCapture() }
+                if !delivery.defersFocusToOCR { restoreFocusAfterCapture() }
             case .resumed:
                 startKeyDisplaySessionIfEnabled()
             case .abandoned:
@@ -1099,6 +1102,17 @@ final class CaptureCoordinator {
 
     // MARK: - Delivery
 
+    func makeDelivery(_ action: CaptureToolbarAction) -> CaptureDelivery? {
+        CaptureDelivery(action: action, ocr: makeOCRRequest)
+    }
+
+    func makeOCRRequest() -> OCRRequest {
+        OCRRequest(
+            autoCopyRevision: settings.tools.ocrAutoCopy ? capturePasteboard.changeCount : nil,
+            frontmostPID: frontmostPID()
+        )
+    }
+
     private func deliver(
         _ shot: CapturedScreenshot,
         as delivery: CaptureDelivery,
@@ -1111,8 +1125,8 @@ final class CaptureCoordinator {
         guard isCurrent() else { throw CancellationError() }
         lastErrorMessage = nil
         switch result {
-        case .recognize(let raw):
-            presentOCR(for: raw)
+        case .recognize(let raw, let request):
+            presentOCR(for: raw, request: request)
         case .savedWithoutCopy(let url):
             // Do not reopen the editor and invite a duplicate save.
             report(ScreenshotCopyFailure(savedURL: url), title: "拷贝失败")
@@ -1128,11 +1142,11 @@ final class CaptureCoordinator {
     }
 
     /// Recognition has its own lifetime, independent of the capture task.
-    private func presentOCR(for shot: CapturedScreenshot) {
+    private func presentOCR(for shot: CapturedScreenshot, request: OCRRequest) {
         let languages = TextRecognition.languages(for: settings.tools.ocrLanguage)
         let barcodes = settings.tools.ocrDetectBarcodes
         let image = shot.image
-        startOCR(recognize: {
+        startOCR(request, recognize: {
             TextRecognition.recognize(in: image, languages: languages, detectsBarcodes: barcodes)
         }, showResult: { [weak self] items, presentation in
             self?.showOCRResult(items, presentation: presentation)
@@ -1145,6 +1159,7 @@ final class CaptureCoordinator {
 
     @discardableResult
     func startOCR(
+        _ request: OCRRequest,
         recognize: @escaping @Sendable () -> [RecognizedItem],
         showResult: @escaping ([RecognizedItem], OCRPresentation) -> Void
     ) -> Task<Void, Never> {
@@ -1152,10 +1167,6 @@ final class CaptureCoordinator {
         ocrWindow?.onClose = nil
         ocrWindow?.close()
         ocrWindow = nil
-        // Snapshot only the revision, never the clipboard content. Even a clear
-        // or a second copy of identical text supersedes this automatic write.
-        let autoCopyRevision = settings.tools.ocrAutoCopy ? capturePasteboard.changeCount : nil
-        let originalFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         lastErrorMessage = nil
         lastMessage = "正在识别文字…"
         let worker = Task.detached(priority: .userInitiated, operation: recognize)
@@ -1170,22 +1181,19 @@ final class CaptureCoordinator {
             // finish after its capture was cancelled.
             guard !Task.isCancelled, let self else { return }
             self.ocrTask = nil
-            let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let shouldActivate = OverlayActivation.isFrontmost || (frontmost != nil && frontmost == originalFrontmostPID)
-            self.finishOCR(items, autoCopyRevision: autoCopyRevision,
-                           activating: shouldActivate, showResult: showResult)
+            self.finishOCR(items, request: request, showResult: showResult)
         }
         ocrTask = task
         return task
     }
 
     func recognizeForTesting(_ shot: CapturedScreenshot) -> Task<Void, Never>? {
-        presentOCR(for: shot)
+        presentOCR(for: shot, request: makeOCRRequest())
         return ocrTask
     }
 
     private func finishOCR(
-        _ items: [RecognizedItem], autoCopyRevision: Int?, activating: Bool,
+        _ items: [RecognizedItem], request: OCRRequest,
         showResult: ([RecognizedItem], OCRPresentation) -> Void
     ) {
         guard !items.isEmpty else {
@@ -1201,7 +1209,10 @@ final class CaptureCoordinator {
         let barcodes = model.barcodeCount
         let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
-        if let autoCopyRevision, capturePasteboard.changeCount == autoCopyRevision {
+        // Disabling auto-copy can veto a write, but cannot make a superseded
+        // request eligible to take focus again.
+        let superseded = request.autoCopyRevision.map { capturePasteboard.changeCount != $0 } ?? false
+        if request.autoCopyRevision != nil, !superseded, settings.tools.ocrAutoCopy {
             guard capturePasteboard.writeOCRText(model.text) else {
                 lastMessage = nil
                 lastErrorMessage = "识别结果复制失败，请重试。"
@@ -1218,9 +1229,9 @@ final class CaptureCoordinator {
         }
 
         // If a newer copy won, keep the result available without taking focus.
-        let superseded = autoCopyRevision != nil
+        let activating = !superseded && request.canActivate(currentPID: frontmostPID())
         lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
-        showResult(items, activating && !superseded ? .active : .passive)
+        showResult(items, activating ? .active : .passive)
         playCaptureSoundIfEnabled()
     }
 

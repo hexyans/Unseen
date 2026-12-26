@@ -2845,7 +2845,7 @@ enum OverlaySelfTest {
 
             settings.tools.ocrAutoCopy = true
             let sample = RecognizedItem(kind: .text, text: "isolated OCR", confidence: 1)
-            await coordinator.startOCR(recognize: { [sample] }) { _, _ in
+            await coordinator.startOCR(coordinator.makeOCRRequest(), recognize: { [sample] }) { _, _ in
                 check("ocr copy: accepted text needs no result card", false)
             }.value
             check("ocr copy: accepted text reaches the isolated AppKit pasteboard",
@@ -2916,7 +2916,7 @@ enum OverlaySelfTest {
             check("ocr focus: \(presentation) close cannot end a subsequent session", releases == 1)
         }
         var card: OCRResultWindowController?
-        await coordinator.startOCR(recognize: { items }) { result, presentation in
+        await coordinator.startOCR(coordinator.makeOCRRequest(), recognize: { items }) { result, presentation in
             check("ocr copy: rejection is distinct from a newer clipboard revision", presentation == .copyFailed)
             card = coordinator.prepareOCRResult(result, presentation: presentation, restoreFocus: {})
         }.value
@@ -3032,14 +3032,22 @@ enum OverlaySelfTest {
         view.beginScrollSession()
         var pending: EditorCopySession.Request?
         var output: CapturedScreenshot?
+        var delivery: CaptureDelivery?
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        settings.tools.ocrAutoCopy = true
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: board, frontmostPID: { -101 })
         let session = ScrollCaptureSession(
-            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
+            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view,
+            makeDelivery: coordinator.makeDelivery
         ) { _, event in
             switch event {
             case .copyCurrent(let request, let source):
                 check("scroll export: feedback targets the requesting editor", source === view)
                 pending = request
-            case .deliver(let shot, _, _): output = shot
+            case .deliver(let shot, let request, _):
+                output = shot
+                delivery = request
             default: break
             }
         }
@@ -3060,7 +3068,15 @@ enum OverlaySelfTest {
         check("scroll export: returning to the sampled box does not revive an old copy",
               view.committedRect == local && original?.isCurrent() == false)
         pending = nil
+        let revision = board.clearContents()
+        overlay.onScrollAction?(.ocr)
+        check("scroll export: OCR waits for the final frame", delivery == nil)
+        board.clearContents()
         session.controller.onFinish?(page, 1, 3)
+        check("scroll export: delivery carries the revision from before composition",
+              board.changeCount != revision && output?.image === page &&
+              delivery == .ocr(OCRRequest(autoCopyRevision: revision, frontmostPID: -101)))
+        output = nil
         overlay.onScrollAction?(.saveAs)
         guard let first = output else {
             check("scroll export: retained a document for Save As", false)
