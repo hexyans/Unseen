@@ -184,7 +184,7 @@ struct CaptureDeliveryTests {
                 pinned = target
                 return true
             })
-            let request = OCRRequest(autoCopyRevision: 12, frontmostPID: 45)
+            let request = OCRRequest(clipboardRevision: 12, autoCopy: true, frontmostPID: 45)
             guard case .recognize(let raw, request) = try await service.deliver(shot, as: .ocr(request)) else {
                 Issue.record("OCR must receive the original screenshot")
                 return
@@ -310,7 +310,7 @@ struct CaptureDeliveryTests {
                 _ = try await service.deliver(shot, as: .saveAs, chooseDestination: { _ in nil })
                 Issue.record("expected cancellation")
             } catch is SavePanelCancelled {}
-            let request = OCRRequest(autoCopyRevision: 12, frontmostPID: 45)
+            let request = OCRRequest(clipboardRevision: 12, autoCopy: true, frontmostPID: 45)
             guard case .recognize(let raw, request) = try await service.deliver(shot, as: .ocr(request)) else {
                 Issue.record("missing OCR source")
                 return

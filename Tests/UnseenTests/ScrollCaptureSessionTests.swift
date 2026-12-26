@@ -19,7 +19,7 @@ struct ScrollCaptureSessionTests {
         for action in [CaptureToolbarAction.copyKeeping, .cancel, .record, .scroll] {
             let delivery = CaptureDelivery(action: action) {
                 Issue.record("Only OCR requests may sample the clipboard")
-                return OCRRequest(autoCopyRevision: nil, frontmostPID: nil)
+                return OCRRequest(clipboardRevision: 0, autoCopy: false, frontmostPID: nil)
             }
             #expect(state.request(delivery) == .ignore)
         }
@@ -31,15 +31,15 @@ struct ScrollCaptureSessionTests {
             return
         }
         #expect(original.image === shot.image && original.scale == shot.scale)
-        let ocr = CaptureDelivery.ocr(OCRRequest(autoCopyRevision: 19, frontmostPID: 41))
+        let ocr = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 19, autoCopy: true, frontmostPID: 41))
         #expect(state.request(ocr) == .deliver(ocr))
         #expect(state.request(.pin) == .deliver(.pin))
     }
 
     @Test func latestOCRRequestOwnsTheRevisionUntilResumeOrReplacement() throws {
         var state = ScrollConfirmation.collecting(nil)
-        let first = CaptureDelivery.ocr(OCRRequest(autoCopyRevision: 7, frontmostPID: 21))
-        let next = CaptureDelivery.ocr(OCRRequest(autoCopyRevision: 9, frontmostPID: 22))
+        let first = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 7, autoCopy: true, frontmostPID: 21))
+        let next = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 9, autoCopy: true, frontmostPID: 22))
         let shot = try screenshot()
         #expect(state.request(first) == .stop)
         #expect(state.request(next) == .wait)

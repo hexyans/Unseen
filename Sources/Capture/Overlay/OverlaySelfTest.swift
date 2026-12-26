@@ -3075,7 +3075,7 @@ enum OverlaySelfTest {
         session.controller.onFinish?(page, 1, 3)
         check("scroll export: delivery carries the revision from before composition",
               board.changeCount != revision && output?.image === page &&
-              delivery == .ocr(OCRRequest(autoCopyRevision: revision, frontmostPID: -101)))
+              delivery == .ocr(OCRRequest(clipboardRevision: revision, autoCopy: true, frontmostPID: -101)))
         output = nil
         overlay.onScrollAction?(.saveAs)
         guard let first = output else {

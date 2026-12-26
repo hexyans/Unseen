@@ -1,9 +1,11 @@
 import AppKit
 
 /// The user may copy or switch apps while we are still fetching pixels or
-/// composing the last scroll frame. Carry only the revision and foreground PID.
+/// composing the last scroll frame. Track the revision even in manual mode
+/// to avoid activating a result card after a newer copy. Never read the data.
 struct OCRRequest: Equatable {
-    let autoCopyRevision: Int?
+    let clipboardRevision: Int
+    let autoCopy: Bool
     let frontmostPID: pid_t?
 
     func canActivate(currentPID: pid_t?) -> Bool {

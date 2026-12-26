@@ -1108,7 +1108,8 @@ final class CaptureCoordinator {
 
     func makeOCRRequest() -> OCRRequest {
         OCRRequest(
-            autoCopyRevision: settings.tools.ocrAutoCopy ? capturePasteboard.changeCount : nil,
+            clipboardRevision: capturePasteboard.changeCount,
+            autoCopy: settings.tools.ocrAutoCopy,
             frontmostPID: frontmostPID()
         )
     }
@@ -1209,11 +1210,11 @@ final class CaptureCoordinator {
         let barcodes = model.barcodeCount
         let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
-        // Disabling auto-copy can veto a write, but cannot make a superseded
-        // request eligible to take focus again.
-        let superseded = request.autoCopyRevision.map { capturePasteboard.changeCount != $0 } ?? false
-        if request.autoCopyRevision != nil, !superseded, settings.tools.ocrAutoCopy {
-            guard capturePasteboard.writeOCRText(model.text) else {
+        // Join potentially lengthy text before the last revision check.
+        let textToCopy = request.autoCopy && settings.tools.ocrAutoCopy ? model.text : nil
+        let superseded = capturePasteboard.changeCount != request.clipboardRevision
+        if let textToCopy, !superseded {
+            guard capturePasteboard.writeOCRText(textToCopy) else {
                 lastMessage = nil
                 lastErrorMessage = "识别结果复制失败，请重试。"
                 showResult(items, .copyFailed)
@@ -1230,7 +1231,7 @@ final class CaptureCoordinator {
 
         // If a newer copy won, keep the result available without taking focus.
         let activating = !superseded && request.canActivate(currentPID: frontmostPID())
-        lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
+        lastMessage = superseded && request.autoCopy ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
         showResult(items, activating ? .active : .passive)
         playCaptureSoundIfEnabled()
     }

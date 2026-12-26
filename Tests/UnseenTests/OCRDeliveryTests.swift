@@ -8,6 +8,14 @@ struct OCRDeliveryTests {
     enum DuringCapture: CaseIterable {
         case unchanged, copy, repeatCopy, clear, switchApp, autoCopyInOtherApp
         case disableAutoCopy, enableAutoCopy, copyThenDisable
+        case manual, manualCopy, manualRepeat, manualClear, copyThenEnable
+
+        var initiallyAutomatic: Bool {
+            switch self {
+            case .switchApp, .enableAutoCopy, .manual, .manualCopy, .manualRepeat, .manualClear, .copyThenEnable: false
+            default: true
+            }
+        }
     }
 
     private final class RecoveringRegion: RegionCaptureSurface {
@@ -31,7 +39,7 @@ struct OCRDeliveryTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         settings.capture.sound = false
-        settings.tools.ocrAutoCopy = change != .switchApp && change != .enableAutoCopy
+        settings.tools.ocrAutoCopy = change.initiallyAutomatic
         let board = CaptureTestPasteboard()
         board.clearContents()
         try #require(board.setString("original", forType: .string))
@@ -44,17 +52,15 @@ struct OCRDeliveryTests {
         let confirmed = try #require(coordinator.makeDelivery(.ocr))
         let update = {
             switch change {
-            case .unchanged: break
-            case .copy, .repeatCopy, .clear:
+            case .unchanged, .manual: break
+            case .clear, .manualClear: board.clearContents()
+            case .copy, .manualCopy, .manualRepeat, .repeatCopy, .copyThenDisable, .copyThenEnable:
                 board.clearContents()
-                if change != .clear {
-                    #expect(board.setString(change == .copy ? "newer" : "original", forType: .string))
-                }
+                let repeated = change == .repeatCopy || change == .manualRepeat
+                #expect(board.setString(repeated ? "original" : "newer", forType: .string))
+                if change == .copyThenDisable { settings.tools.ocrAutoCopy = false }
+                if change == .copyThenEnable { settings.tools.ocrAutoCopy = true }
             case .switchApp, .autoCopyInOtherApp: pid = -202
-            case .copyThenDisable:
-                board.clearContents()
-                #expect(board.setString("newer", forType: .string))
-                settings.tools.ocrAutoCopy = false
             case .disableAutoCopy: settings.tools.ocrAutoCopy = false
             case .enableAutoCopy: settings.tools.ocrAutoCopy = true
             }
@@ -96,15 +102,16 @@ struct OCRDeliveryTests {
         switch change {
         case .unchanged, .autoCopyInOtherApp:
             #expect(board.text == "recognized" && cards.isEmpty)
-        case .copy, .copyThenDisable:
+        case .copy, .manualCopy, .copyThenDisable, .copyThenEnable:
             #expect(board.text == "newer" && cards == [.passive])
-        case .repeatCopy, .switchApp:
+        case .repeatCopy, .manualRepeat, .switchApp:
             #expect(board.text == "original" && cards == [.passive])
-        case .clear:
+        case .clear, .manualClear:
             #expect(board.text == nil && cards == [.passive])
-        case .disableAutoCopy, .enableAutoCopy:
+        case .manual, .disableAutoCopy, .enableAutoCopy:
             #expect(board.text == "original" && cards == [.active])
         }
+        if !change.initiallyAutomatic { #expect(coordinator.lastMessage == "识别到 1 段文字") }
     }
 
     @Test func rejectedAutoCopyKeepsTheResultAndANewSuccessClearsTheError() async throws {
