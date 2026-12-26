@@ -18,11 +18,11 @@ struct OCRDeliveryTests {
         let coordinator = CaptureCoordinator(settings: settings, pasteboard: board)
         let items = [RecognizedItem(kind: .text, text: "recognized", confidence: 1)]
         var cards: [[RecognizedItem]] = []
-        var activations: [Bool] = []
+        var presentations: [CaptureCoordinator.OCRPresentation] = []
         func start() -> Task<Void, Never> {
-            coordinator.startOCR(recognize: { items }) { result, activating in
+            coordinator.startOCR(recognize: { items }) { result, presentation in
                 cards.append(result)
-                activations.append(activating)
+                presentations.append(presentation)
             }
         }
 
@@ -44,13 +44,15 @@ struct OCRDeliveryTests {
             #expect(!coordinator.isBusy)
         }
         #expect(cards == [items, items, items])
-        #expect(activations == [false, false, false])
+        #expect(presentations == [.passive, .passive, .passive])
+        #expect(coordinator.lastErrorMessage == nil)
 
         settings.tools.ocrAutoCopy = false
         let revision = board.changeCount
         await start().value
         #expect(board.changeCount == revision)
         #expect(cards.count == 4)
+        #expect(presentations.last != .copyFailed)
 
         settings.tools.ocrAutoCopy = true
         let replaced = start()

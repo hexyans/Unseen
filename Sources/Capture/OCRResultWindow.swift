@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// The data behind the result card: one line per recognised item, in the order
@@ -45,6 +46,12 @@ final class OCRResultPanel: NSPanel {
     }
 }
 
+/// Shared by the controller actions and the SwiftUI header, including retries.
+@MainActor @Observable
+private final class OCRCopyFeedback {
+    var failed = false
+}
+
 /// Owns one OCR result window: the model, the selectable text view, the panel
 /// geometry and the three footer actions.
 ///
@@ -67,12 +74,16 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
 
     private var hasClosed = false
+    private let pasteboard: any CapturePasteboard
+    private let copyFeedback = OCRCopyFeedback()
 
-    init(items: [RecognizedItem]) {
+    init(items: [RecognizedItem], pasteboard: any CapturePasteboard = NSPasteboard.general, copyFailed: Bool = false) {
+        self.pasteboard = pasteboard
         let model = OCRResultModel(items: items)
         self.model = model
         self.textView = Self.makeTextView(text: model.text)
         super.init()
+        copyFeedback.failed = copyFailed
         self.window = makeWindow()
     }
 
@@ -82,6 +93,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
     var text: String { model.text }
     var contentLineCountForTesting: Int { model.lines.count }
     var contentTextForTesting: String { model.text }
+    var copyFailed: Bool { copyFeedback.failed }
 
     /// Lay the hosted view out without ordering the panel on screen.
     func prepareContentForTesting() {
@@ -109,15 +121,16 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
     // MARK: - Actions
 
     @discardableResult
-    func copy(to pasteboard: NSPasteboard = .general) -> Bool {
-        guard !model.text.isEmpty else { return false }
-        pasteboard.clearContents()
-        return pasteboard.setString(model.text, forType: .string)
+    func copy() -> Bool {
+        copyFeedback.failed = !pasteboard.writeOCRText(model.text)
+        return !copyFeedback.failed
     }
 
-    func copyAndClose(to pasteboard: NSPasteboard = .general) {
-        copy(to: pasteboard)
+    @discardableResult
+    func copyAndClose() -> Bool {
+        guard copy() else { return false }
         close()
+        return true
     }
 
     func close() {
@@ -211,6 +224,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
         let root = OCRResultCard(
             model: model,
             textView: textView,
+            copyFeedback: copyFeedback,
             onCopy: { [weak self] in self?.copy() },
             onCopyAndClose: { [weak self] in self?.copyAndClose() },
             onClose: { [weak self] in self?.close() }
@@ -255,6 +269,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
 private struct OCRResultCard: View {
     let model: OCRResultModel
     let textView: NSTextView
+    let copyFeedback: OCRCopyFeedback
     var onCopy: () -> Void
     var onCopyAndClose: () -> Void
     var onClose: () -> Void
@@ -296,9 +311,9 @@ private struct OCRResultCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("识别结果")
                     .font(.system(size: 13, weight: .semibold))
-                Text(model.summary)
+                Text(copyFeedback.failed ? "复制失败，请重试" : model.summary)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(copyFeedback.failed ? Color.red : Color.secondary)
             }
 
             Spacer(minLength: 0)

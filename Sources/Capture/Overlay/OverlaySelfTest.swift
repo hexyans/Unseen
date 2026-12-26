@@ -2842,9 +2842,65 @@ enum OverlaySelfTest {
             let savedAs = try Data(contentsOf: chosen)
             check("capture save: Save As copies only after writing the chosen file",
                   pasteboard.data(forType: .png) == savedAs)
+
+            settings.captureDirectoryPath = folder.path
+            try await runRejectedCopyTests(settings: settings, shot: shot)
         } catch {
             check("capture save: exercise file and clipboard delivery", false, "\(error)")
         }
+    }
+
+    private final class CopyTestBoard: CapturePasteboard {
+        var changeCount = 0
+        var acceptsText = false
+        var text: String?
+        func clearContents() -> Int {
+            changeCount += 1
+            text = nil
+            return changeCount
+        }
+        func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool { false }
+        func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+            guard acceptsText, type == .string else { return false }
+            text = string
+            return true
+        }
+    }
+
+    private static func runRejectedCopyTests(settings: AppSettings, shot: CapturedScreenshot) async throws {
+        let board = CopyTestBoard()
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: board)
+        var saved: URL?
+        coordinator.errorPresenterForTesting = { saved = ($0 as? ScreenshotCopyFailure)?.savedURL }
+        try await coordinator.saveScreenshotForTesting(shot)
+        check("capture save: rejected extra copy reports the existing file without claiming copy success",
+              saved.flatMap { NSImage(contentsOf: $0) } != nil && coordinator.lastMessage == nil
+                  && coordinator.lastErrorMessage?.contains("已保存") == true)
+
+        settings.tools.ocrAutoCopy = true
+        let items = [RecognizedItem(kind: .text, text: "retry", confidence: 1)]
+        var card: OCRResultWindowController?
+        await coordinator.startOCR(recognize: { items }) { result, presentation in
+            check("ocr copy: rejection is distinct from a newer clipboard revision", presentation == .copyFailed)
+            card = OCRResultWindowController(items: result, pasteboard: board, copyFailed: presentation == .copyFailed)
+        }.value
+        guard let card else { check("ocr copy: failed automatic write presents the result", false); return }
+        card.prepareContentForTesting()
+        check("ocr copy: failed automatic write retains the text and reports failure",
+              card.text == "retry" && card.copyFailed && coordinator.lastMessage == nil && coordinator.lastErrorMessage != nil)
+        var closes = 0
+        card.onClose = { closes += 1 }
+        check("ocr copy: rejected manual writes leave the card open",
+              !card.copy() && !card.copyAndClose() && closes == 0)
+        board.acceptsText = true
+        check("ocr copy: retry clears the failure without closing",
+              card.copy() && board.text == "retry" && !card.copyFailed && closes == 0)
+        board.acceptsText = false
+        check("ocr copy: a later manual failure restores the warning",
+              !card.copyAndClose() && card.copyFailed && closes == 0)
+        board.acceptsText = true
+        check("ocr copy: copy and close only closes on success",
+              card.copyAndClose() && board.text == "retry" && closes == 1)
     }
 
     /// Use the real editor validity check and synthetic pixels only. The
@@ -4145,7 +4201,9 @@ enum OverlaySelfTest {
             RecognizedItem(kind: .text, text: "第一行", confidence: 0.93),
             RecognizedItem(kind: .text, text: "第二行", confidence: 0.88)
         ]
-        let controller = OCRResultWindowController(items: items)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let controller = OCRResultWindowController(items: items, pasteboard: pasteboard)
         controller.prepareContentForTesting()
         let expected = "https://example.com/p2\n第一行\n第二行"
         check(
@@ -4204,17 +4262,13 @@ enum OverlaySelfTest {
             }
         }
 
-        let pasteboard = NSPasteboard(
-            name: NSPasteboard.Name("Unseen.OCRResultSelfTest")
-        )
-        defer { pasteboard.releaseGlobally() }
-        check("ocr window: copy writes the pasteboard", controller.copy(to: pasteboard))
+        check("ocr window: copy writes the pasteboard", controller.copy())
         check(
             "ocr window: pasteboard text matches",
             pasteboard.string(forType: .string) == expected,
             "text=\"\(pasteboard.string(forType: .string) ?? "-")\""
         )
-        controller.copyAndClose(to: pasteboard)
+        controller.copyAndClose()
         check(
             "ocr window: copy and close orders the panel out",
             controller.window?.isVisible != true
