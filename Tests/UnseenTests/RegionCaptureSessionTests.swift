@@ -1,0 +1,102 @@
+import CoreGraphics
+import Testing
+@testable import Unseen
+
+@MainActor
+struct RegionCaptureSessionTests {
+    private final class Surface: RegionCaptureSurface {
+        var active = true
+        var reads = 0
+        var restores = 0
+        var closes = 0
+        var didRead: (() -> Void)?
+
+        func pixelsForRegionDelivery(_ rect: CGRect, snapshot: CapturedScreenshot?) async throws -> CapturedScreenshot {
+            reads += 1
+            await Task.yield()
+            didRead?()
+            guard let snapshot else { throw CaptureError.noDisplay }
+            return snapshot
+        }
+
+        func restoreRegionEditing() { restores += 1 }
+        func close() { closes += 1 }
+    }
+
+    private let frame = CGRect(x: -17, y: 45, width: 20, height: 40)
+    private func screenshot() throws -> CapturedScreenshot {
+        let bitmap = try #require(CGContext(
+            data: nil, width: 40, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        return CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 2, contour: .nativeWindow)
+    }
+
+    @Test func latePixelsOrDeliveryCannotFinishADifferentSelection() async throws {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let shot = try screenshot()
+        surface.didRead = { [weak surface] in surface?.active = false }
+        let first = await session.confirm(frame, annotations: [], snapshot: shot) { _ in
+            Issue.record("old pixels should never be delivered")
+        } onError: { _ in Issue.record("unexpected error") }
+        #expect(first == .abandoned)
+        surface.didRead = nil
+        surface.active = true
+        let second = await session.confirm(frame, annotations: [], snapshot: shot) { _ in
+            surface.active = false
+        } onError: { _ in Issue.record("unexpected error") }
+        #expect(second == .abandoned && surface.closes == 0 && surface.restores == 0)
+    }
+
+    @Test func readAndDeliveryFailureRestoreEditingThenSuccessClosesOnce() async throws {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let shot = try screenshot()
+        var errors = 0
+        let read = await session.confirm(frame, annotations: [], snapshot: nil) { _ in
+            Issue.record("missing pixels")
+        } onError: { _ in errors += 1 }
+        #expect(read == .resumed && surface.restores == 1)
+        let failed = await session.confirm(frame, annotations: [], snapshot: shot) { _ in
+            throw CaptureError.encodingFailed
+        } onError: { _ in errors += 1 }
+        #expect(failed == .resumed && surface.restores == 2 && errors == 2 && surface.closes == 0)
+        let success = await session.confirm(frame, annotations: [], snapshot: shot) { output in
+            #expect(output.image === shot.image && output.scale == 2 && output.contour == .nativeWindow)
+        } onError: { _ in Issue.record("unexpected error") }
+        #expect(success == .delivered && surface.closes == 1 && surface.reads == 3)
+    }
+
+    @Test func replacementWhileReportingErrorDoesNotReopenEditor() async {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let result = await session.confirm(frame, annotations: [], snapshot: nil) { _ in
+            Issue.record("missing pixels")
+        } onError: { _ in surface.active = false }
+        #expect(result == .abandoned && surface.restores == 0 && surface.closes == 0)
+    }
+
+    @Test func confirmedWindowsReuseFrozenPixelsOnlyForMatchingTargets() async throws {
+        let shot = try screenshot()
+        let single = DirectCaptureSession.window(20, snapshot: shot)
+        let copy = try await single.capture(includeCursor: { false }) { _, _ in
+            Issue.record("frozen single window must not be sampled again")
+            return shot
+        }
+        #expect(copy.shot.image === shot.image && copy.shot.contour == .nativeWindow)
+        let second = frame.offsetBy(dx: 20, dy: 0)
+        let third = frame.offsetBy(dx: 40, dy: 0)
+        let frozen = FrozenWindow(id: 20, frame: frame, shot: shot)
+        let windows = DirectCaptureSession.windows([(10, second), (20, frame), (30, third)], snapshot: frozen)
+        var reads: [CGWindowID] = []
+        let result = try await windows.capture(includeCursor: { true }) { id, cursor in
+            #expect(cursor)
+            reads.append(id)
+            return shot
+        }
+        #expect(reads == [10, 30])
+        #expect(result.frame == frame.union(third) && result.shot.scale == 2)
+        #expect(result.shot.image.width == 120 && result.shot.image.height == 80)
+    }
+}

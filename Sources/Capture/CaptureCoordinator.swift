@@ -1501,8 +1501,8 @@ final class CaptureCoordinator {
             self.stopKeyDisplaySession()
             self.handleRegion(rect, annotations: annotations, action: toolbarAction, snapshot: snapshot, from: controller)
         }
-        controller.onRecordingStarted = { [weak self] rect, screen in
-            guard let self else { return }
+        controller.onRecordingStarted = { [weak self, weak controller] rect, screen in
+            guard let self, let controller, self.overlay === controller else { return }
             // Deliberately keeps `overlay`/`recordingOverlay`: the selector is
             // the recording UI. The content filter excludes the selector and HUD.
             self.startRecording(region: rect, on: screen)
@@ -1516,21 +1516,22 @@ final class CaptureCoordinator {
         controller.onRecordingCancel = { [weak self] in
             self?.cancelRecording()
         }
-        controller.onCopyKeeping = { [weak self] rect, annotations, shot in
-            guard let self else { return }
+        controller.onCopyKeeping = { [weak self, weak controller] rect, annotations, shot in
+            guard let self, let controller, self.overlay === controller else { return }
             self.handleCopyKeeping(rect, annotations: annotations, shot: shot)
         }
-        controller.onWindowsConfirmed = { [weak self] selection, snapshot in
-            guard let self else { return }
+        controller.onWindowsConfirmed = { [weak self, weak controller] selection, snapshot in
+            guard let self, let controller, self.overlay === controller else { return }
             self.overlay = nil
             self.stopKeyDisplaySession()
-            self.captureWindowsNow(selection, snapshot: snapshot)
+            guard !selection.isEmpty else { return }
+            self.captureNow(.windows(selection, snapshot: snapshot))
         }
-        controller.onWindowPicked = { [weak self] windowID, _, snapshot in
-            guard let self else { return }
+        controller.onWindowPicked = { [weak self, weak controller] windowID, _, snapshot in
+            guard let self, let controller, self.overlay === controller else { return }
             self.overlay = nil
             self.stopKeyDisplaySession()
-            self.capturePickedWindowNow(windowID, snapshot: snapshot)
+            self.captureNow(.window(windowID, snapshot: snapshot))
         }
         controller.onScrollSessionStarted = { [weak self] rect, screen, view in
             guard let self else { return }
@@ -1560,8 +1561,8 @@ final class CaptureCoordinator {
         controller.onScrollWheel = { [weak self] event in
             self?.scrollController?.forwardWheel(event)
         }
-        controller.onBeautifyRegionConfirmed = { [weak self] rect, snapshot in
-            guard let self else { return }
+        controller.onBeautifyRegionConfirmed = { [weak self, weak controller] rect, snapshot in
+            guard let self, let controller, self.overlay === controller else { return }
             self.overlay = nil
             self.stopKeyDisplaySession()
             self.beginBeautify(rect, snapshot: snapshot)
@@ -1632,12 +1633,11 @@ final class CaptureCoordinator {
         annotations: [Annotation],
         shot: CapturedScreenshot?
     ) {
-        guard let shot else {
-            report(CaptureError.shareableContentUnavailable("无法取得选区的像素"))
-            return
-        }
-        guard let flattened = shot.flattened(annotations: annotations) else {
-            report(AnnotationRenderError())
+        let flattened: CapturedScreenshot
+        do {
+            flattened = try RegionCaptureSession.render(shot, annotations: annotations)
+        } catch {
+            report(error)
             return
         }
         ScreenshotExport(decorated(flattened)).copy(to: capturePasteboard)
@@ -1668,37 +1668,27 @@ final class CaptureCoordinator {
         captureInProgress = true
         Task { @MainActor in
             defer { captureInProgress = false }
+            let session = RegionCaptureSession(surface: surface, isCurrent: { self.overlay === surface })
+            let outcome = await session.confirm(rect, annotations: annotations, snapshot: snapshot) { shot in
+                try deliver(shot, as: delivery, pinFrame: rect)
+            } onError: { error in
+                if error is SavePanelCancelled {
+                    lastMessage = "已取消保存，可继续编辑"
+                    lastErrorMessage = nil
+                } else {
+                    report(error)
+                }
+            }
             guard overlay === surface else { return }
-            do {
-                let shot = try await surface.pixelsForRegionDelivery(rect, snapshot: snapshot)
-                guard overlay === surface else { return }
-                // P1a: annotations are baked into the pixels for copy, save and
-                // pin alike. The normalised geometry is resolved against the
-                // image's pixel size here, so Retina needs no special case.
-                guard let flattened = shot.flattened(annotations: annotations) else {
-                    throw AnnotationRenderError()
-                }
-                try deliver(flattened, as: delivery, pinFrame: rect)
-                guard overlay === surface else { return }
-                surface.close()
+            switch outcome {
+            case .delivered:
                 overlay = nil
-                // OCR is the one delivery that can keep the session alive for
-                // its result card; the card hands focus back when it closes.
-                if delivery != .ocr {
-                    restoreFocusAfterCapture()
-                }
-            } catch is SavePanelCancelled {
-                guard overlay === surface else { return }
-                lastMessage = "已取消保存，可继续编辑"
-                lastErrorMessage = nil
-                surface.restoreRegionEditing()
+                // The OCR result card restores focus when it closes.
+                if delivery != .ocr { restoreFocusAfterCapture() }
+            case .resumed:
                 startKeyDisplaySessionIfEnabled()
-            } catch {
-                guard overlay === surface else { return }
-                report(error)
-                guard overlay === surface else { return }
-                surface.restoreRegionEditing()
-                startKeyDisplaySessionIfEnabled()
+            case .abandoned:
+                break
             }
         }
     }
@@ -1718,80 +1708,21 @@ final class CaptureCoordinator {
             report(CaptureError.noDisplay)
             return
         }
-        captureInProgress = true
-        Task { @MainActor in
-            defer { captureInProgress = false }
-            do {
-                let shot = try await ScreenCapture.captureFullScreen(
-                    screen,
-                    includeCursor: settings.capture.cursor
-                )
-                try deliver(shot, as: .copy, pinFrame: screen.frame)
-                restoreFocusAfterCapture()
-            } catch {
-                report(error)
-                restoreFocusAfterCapture()
-            }
-        }
+        captureNow(.fullScreen(screen))
     }
 
-    /// A single click in the region overlay resolved to this window. Delivers
-    /// exactly like a region shot (copy + close) and never opens an editor: the
-    /// click itself was the confirmation, so there is nothing left to confirm.
-    private func capturePickedWindowNow(_ windowID: CGWindowID, snapshot: CapturedScreenshot?) {
+    private func captureNow(_ session: DirectCaptureSession) {
         captureInProgress = true
         Task { @MainActor in
-            defer { captureInProgress = false }
-            do {
-                let shot: CapturedScreenshot
-                if let snapshot {
-                    shot = snapshot
-                } else {
-                    shot = try await ScreenCapture.captureWindow(windowID, includeCursor: settings.capture.cursor)
-                }
-                DebugLog.log(
-                    "window-pick: captured window \(windowID) "
-                    + "pixels=\(shot.image.width)×\(shot.image.height)"
-                )
-                try deliver(shot, as: .copy, pinFrame: nil)
+            defer {
                 restoreFocusAfterCapture()
-            } catch {
-                report(error, title: "窗口截图失败")
-                restoreFocusAfterCapture()
+                captureInProgress = false
             }
-        }
-    }
-
-    /// Capture each selected window separately, then composite them at their
-    /// screen positions. Windows are captured one at a time because
-    /// `desktopIndependentWindow` is the only filter that reliably leaves out
-    /// whatever is stacked above them.
-    private func captureWindowsNow(_ selection: [(CGWindowID, CGRect)], snapshot: FrozenWindow?) {
-        guard !selection.isEmpty else { return }
-        captureInProgress = true
-        Task { @MainActor in
-            defer { captureInProgress = false }
             do {
-                // Let the overlay panels leave the compositor first.
-                try await Task.sleep(nanoseconds: 140_000_000)
-
-                let includeCursor = settings.capture.cursor
-                let result = try await MultiWindowComposer.capture(selection) { windowID in
-                    if let snapshot, let frame = selection.first(where: { $0.0 == windowID })?.1,
-                       let shot = snapshot.image(for: windowID, in: frame) {
-                        return shot
-                    }
-                    return try await ScreenCapture.captureWindow(windowID, includeCursor: includeCursor)
-                }
-                DebugLog.log(
-                    "multi-window: composed \(selection.count) window(s) "
-                        + "\(result.shot.image.width)×\(result.shot.image.height) px"
-                )
+                let result = try await session.capture(includeCursor: { settings.capture.cursor })
                 try deliver(result.shot, as: .copy, pinFrame: result.frame)
-                restoreFocusAfterCapture()
             } catch {
-                report(error)
-                restoreFocusAfterCapture()
+                report(error, title: session.errorTitle)
             }
         }
     }
@@ -2007,10 +1938,6 @@ final class CaptureCoordinator {
         OverlayActivation.activate()
         guard panel.runModal() == .OK else { return nil }
         return panel.url
-    }
-
-    private struct AnnotationRenderError: LocalizedError {
-        var errorDescription: String? { "无法将标注合成到图片。请释放一些内存后重试。" }
     }
 
     private struct SavePanelCancelled: LocalizedError {
