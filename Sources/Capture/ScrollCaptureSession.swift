@@ -45,7 +45,7 @@ final class ScrollCaptureSession {
         case review(String)
         case cancelled(String?)
         case renderFailed
-        case copyCurrent(EditorCopySession.Request)
+        case copyCurrent(EditorCopySession.Request, CaptureOverlayView)
         case deliver(CapturedScreenshot, CaptureToolbarAction, CGRect)
     }
 
@@ -197,7 +197,7 @@ final class ScrollCaptureSession {
             guard let shot = self.flatten(raw, annotations: annotations) else { throw CancellationError() }
             return shot
         })
-        onEvent(self, .copyCurrent(request))
+        onEvent(self, .copyCurrent(request, view))
     }
 
     func request(_ action: CaptureToolbarAction) {

@@ -50,7 +50,7 @@ struct InstantCaptureResult {
             kind: kind,
             shot: nil,
             windowNumber: nil,
-            savedURL: nil,
+            savedURL: (error as? ScreenshotCopyFailure)?.savedURL,
             error: error
         )
     }
