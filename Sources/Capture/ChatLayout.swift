@@ -6,6 +6,7 @@ struct ChatLayout {
     let components: [CGRect]
     let lines: [CGRect]
     var dividers: [CGFloat] = []
+    var times: [CGRect] = []
 
     /// Distance to the edge on the avatar side of the message, including internal panes.
     private func margin(_ box: CGRect, rightward: Bool) -> CGFloat {
@@ -22,6 +23,59 @@ struct ChatLayout {
     private func clipped(_ box: CGRect, rightward: Bool) -> Bool {
         box.width < box.height && box.width >= box.height * 0.35
             && margin(box, rightward: rightward) <= box.height * 0.08
+    }
+
+    private func sameColumn(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.midX - b.midX) < b.width * 0.12 && abs(a.width - b.width) < b.width * 0.15
+            && abs(a.height - b.height) < b.height * 0.15
+    }
+
+    // In a one-row crop the outlines of the avatar and the bubble can also
+    // span most of the image height. Only an edge in the gap separates panes.
+    private func separated(_ a: CGRect, _ b: CGRect) -> Bool {
+        let left = min(a.maxX, b.maxX), right = max(a.minX, b.minX)
+        return dividers.contains { $0 > left && $0 < right }
+    }
+
+    private func gap(from avatar: CGRect, to item: CGRect, rightward: Bool) -> CGFloat {
+        let distance = rightward ? item.minX - avatar.maxX : avatar.minX - item.maxX
+        return distance > 0 && separated(avatar, item) ? .infinity : distance
+    }
+
+    // A short reply can be as square as the avatar. Look for the outer tile
+    // first, before an adjacent timestamp or another reply can confirm a column.
+    private func isShortMessage(_ box: CGRect, beside avatar: CGRect) -> Bool {
+        let side = avatar.height
+        let rightward = box.midX > avatar.midX
+        guard (0...side * 0.8).contains(gap(from: avatar, to: box, rightward: rightward)),
+              (0.78...1.25).contains(box.height / side),
+              (-0.2...0.95).contains((box.minY - avatar.minY) / side),
+              margin(avatar, rightward: rightward) < side else { return false }
+        return lines.contains { line in
+            let beyond = rightward ? line.minX - box.maxX : box.minX - line.maxX
+            return box.contains(CGPoint(x: line.midX, y: line.midY))
+                || ((0...side * 0.5).contains(beyond) && (box.midY...box.maxY).contains(line.midY))
+        }
+    }
+
+    // Small, faint and emoji-only labels may have no OCR result. Follow adjacent
+    // glyphs in the name row, stopping before a timestamp or a separate pane.
+    private func extendName(_ label: CGRect, beside box: CGRect, rightward: Bool, bottom: CGFloat) -> CGRect {
+        let side = max(box.width, box.height)
+        func distance(_ item: CGRect) -> CGFloat { gap(from: box, to: item, rightward: rightward) }
+        let glyphs = components.filter { item in
+            // Downsampling a pale message may leave a thin rim, not text.
+            item.minY >= box.minY - side * 0.15 && item.maxY <= bottom
+                && item.height >= side * 0.09 && (item.height >= side * 0.18 || item.width <= item.height * 6)
+                && (0..<side * 7).contains(distance(item)) && !times.contains { $0.intersects(item) }
+        }.sorted { distance($0) < distance($1) }
+        var name = label
+        for glyph in glyphs {
+            let reach = name.isNull ? side * 0.65 : distance(name) + name.width + side * 0.48
+            if distance(glyph) > reach { break }
+            name = name.union(glyph)
+        }
+        return name
     }
 
     /// In the navigation rail the account picture is above a stack of smaller icons
@@ -66,7 +120,15 @@ struct ChatLayout {
             result.append(profile)
             squares.removeAll { $0.midX <= profile.maxX }
         }
+        let shortMessages = squares.filter { box in
+            isSquare(box) && squares.contains { isShortMessage(box, beside: $0) }
+        }
+        squares.removeAll { shortMessages.contains($0) }
+        // Times help locate a short bubble but alone cannot identify a sender.
+        let labels = lines.filter { !times.contains($0) }
         var avatars = [CGRect]()
+        var contacts = [CGRect]()
+        var unmatched = [CGRect]()
         for original in squares {
             // Pale edges can disappear against the chat background. Restore the full bounds
             // from a larger peer on the same vertical axis instead of masking only its artwork.
@@ -78,8 +140,7 @@ struct ChatLayout {
                              width: peer.width, height: peer.height)
             let side = max(box.width, box.height)
             let repeated = squares.contains {
-                abs($0.midX - box.midX) < side * 0.12 && abs($0.width - side) < side * 0.15
-                    && abs($0.midY - box.midY) > side
+                sameColumn($0, box) && abs($0.midY - box.midY) > side
             }
             // Search both directions. A left-hand avatar can be right of the screenshot
             // midpoint when capturing the entire app, including a wide conversation list.
@@ -92,18 +153,19 @@ struct ChatLayout {
                 // A contact next to the rail has its label on the right. OCR may
                 // otherwise supply a navigation icon as a nickname on the left.
                 if !rightward, let profile, box.minX - profile.maxX < side { continue }
-                func gap(_ r: CGRect) -> CGFloat {
-                    rightward ? r.minX - box.maxX : box.minX - r.maxX
-                }
+                func distance(_ r: CGRect) -> CGFloat { gap(from: box, to: r, rightward: rightward) }
                 let bubble = row.filter {
                     // A transparent sticker can leave space before the first visible pixels.
-                    (0...side * 0.8).contains(gap($0)) && ($0.width > side * 1.22 || $0.height > side * 1.25)
-                }.min { gap($0) < gap($1) }
-                // A truncated rectangle needs a message on its intact side. Text alone
-                // would also match sidebar controls and pieces of clipped glyphs.
-                if !isSquare(box) && (bubble == nil || !clipped(box, rightward: rightward)) { continue }
-                let nearby = lines.filter {
-                    (0...side * 1.25).contains(gap($0)) && (-0.16...1.6).contains(($0.midY - box.minY) / side)
+                    (0...side * 0.8).contains(distance($0))
+                        && ($0.width > side * 1.22 || $0.height > side * 1.25 || shortMessages.contains($0))
+                }.min { distance($0) < distance($1) }
+                // A cropped contact has a name and preview, but no bubble.
+                // Require a repeated left column before accepting text alone.
+                if !isSquare(box) {
+                    guard clipped(box, rightward: rightward), bubble != nil || (rightward && repeated) else { continue }
+                }
+                let nearby = labels.filter {
+                    (0...side * 1.25).contains(distance($0)) && (-0.16...1.6).contains(($0.midY - box.minY) / side)
                         && $0.height < side * 0.74 && $0.height > side * 0.16
                 }
                 // A pane edge alone is weak evidence for a labeled icon. Require
@@ -120,33 +182,29 @@ struct ChatLayout {
                     $0.midY < box.minY + side * 0.35 && $0.maxY <= bottom + side * 0.06
                 }.reduce(CGRect.null) { $0.union($1) }
                 if bubble != nil || repeated {
-                    // Small, faint and emoji-only labels frequently produce no OCR observation.
-                    let glyphs = components.filter {
-                        $0.minY >= box.minY - side * 0.15 && $0.maxY <= bottom
-                            && $0.height >= side * 0.09 && gap($0) >= 0 && gap($0) < side * 7
-                    }.sorted { gap($0) < gap($1) }
-                    for glyph in glyphs {
-                        let reach = name.isNull ? side * 0.65 : gap(name) + name.width + side * 0.48
-                        if gap(glyph) > reach { break }
-                        name = name.union(glyph)
-                    }
+                    name = extendName(name, beside: box, rightward: rightward, bottom: bottom)
                 }
-                if !name.isNull { result.append(name) }
+                if !name.isNull {
+                    result.append(name)
+                    if rightward && repeated && bubble == nil { contacts.append(box) }
+                }
             }
-            if matched { avatars.append(box) }
+            if matched { avatars.append(box) } else { unmatched.append(original) }
         }
         // Propagate a confirmed column to image/voice rows lacking readable text.
-        for box in squares where !avatars.contains(box) {
-            if avatars.contains(where: { abs($0.midX - box.midX) < box.width * 0.12
-                && abs($0.width - box.width) < box.width * 0.15
-                && abs($0.height - box.height) < box.height * 0.15 }) {
+        for box in unmatched {
+            if avatars.contains(where: { sameColumn($0, box) }) {
                 result.append(box)
+                if contacts.contains(where: { sameColumn($0, box) }) {
+                    let name = extendName(.null, beside: box, rightward: true, bottom: box.minY + box.height * 0.59)
+                    if !name.isNull { result.append(name) }
+                }
             }
         }
         guard !avatars.isEmpty else { return result }
         let side = avatars.map(\.width).sorted()[avatars.count / 2]
         let first = avatars.filter { $0.width > side * 0.7 }.min(by: { $0.minY < $1.minY }) ?? avatars[0]
-        for line in lines where line.maxY < first.minY && line.midY < side * 1.45
+        for line in labels where line.maxY < first.minY && line.midY < side * 1.45
             && line.height >= side * 0.28 && line.height < side * 0.85 {
             let centered = abs(line.midX - width / 2) < width * 0.12
             let aligned = abs(line.minX - first.minX) < side * 0.95

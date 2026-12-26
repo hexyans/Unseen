@@ -1,6 +1,10 @@
 import Vision
 
 enum PrivacyScan {
+    static func isChatTime(_ text: String) -> Bool {
+        text.wholeMatch(of: /(?i)\s*(?:yesterday|today|昨天|今天|上午|下午)?\s*(?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?\s*(?:am|pm)?\s*/) != nil
+    }
+
     static func sensitive(_ line: String) -> Bool {
         let compact = line.filter { !$0.isWhitespace && $0 != "-" }
         return compact.contains(/(?i)[\w.+%]+@[\w.]+\.[a-z]{2,}/)
@@ -30,15 +34,16 @@ enum PrivacyScan {
             let r = pixels(face.boundingBox)
             regions.append(r.insetBy(dx: -0.18 * r.width, dy: -0.25 * r.height))
         }
-        var lines: [CGRect] = []
+        var lines: [CGRect] = [], times: [CGRect] = []
         for observation in text.results ?? [] {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let r = pixels(observation.boundingBox)
             lines.append(r)
+            if isChatTime(candidate.string) { times.append(r) }
             // Cover the whole line even when OCR cannot locate individual characters reliably.
             if sensitive(candidate.string) { regions.append(r) }
         }
-        regions += chatRegions(image, lines: lines)
+        regions += chatRegions(image, lines: lines, times: times)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let normalized: [CGRect] = regions.compactMap { r in
             let pad = max(2, min(r.width, r.height) * 0.10)
@@ -55,10 +60,10 @@ enum PrivacyScan {
         return unique
     }
 
-    static func chatRegions(_ image: CGImage, lines: [CGRect]) -> [CGRect] {
+    static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = []) -> [CGRect] {
         let (components, dividers) = contours(image)
         return ChatLayout(width: CGFloat(image.width), components: components, lines: lines,
-                          dividers: dividers).regions()
+                          dividers: dividers, times: times).regions()
     }
 
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
@@ -71,6 +76,8 @@ enum PrivacyScan {
             bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
             let data = ctx.data else { return ([], []) }
+        // Avoid a second, opaque halo beside the translucent window edge.
+        ctx.interpolationQuality = .low
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = data.assumingMemoryBound(to: UInt8.self)
         // Allow for low-contrast avatar outlines softened by scaling.
@@ -91,7 +98,10 @@ enum PrivacyScan {
                 let vertical = x > 0 && different(4*i, 4*i-4)
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
                 active[i] = vertical || horizontal
-                runs[x] = vertical && !horizontal ? runs[x] + 1 : 0
+                // Cropped portraits interrupt the color edge on every row,
+                // but the window's opacity boundary is continuous.
+                let alphaEdge = x > 0 && abs(Int(bytes[4*i+3]) - Int(bytes[4*i-1])) > 7
+                runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
             }
         }
