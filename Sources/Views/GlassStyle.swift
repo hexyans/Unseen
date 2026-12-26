@@ -724,15 +724,15 @@ struct WindowMaterialSample: View {
     }
 }
 
-/// Neutral hover and control washes, plus a translucent tint for selection.
+/// Neutral washes keep selection independent of the system accent.
 enum SelectionStyle {
     static let cornerRadius: CGFloat = 7
     static let fillOpacity: Double = 0.12
     static let hoverOpacity: Double = 0.06
     static let hoverDuration: Double = 0.12
 
-    static func tint(_ scheme: ColorScheme) -> Color {
-        Color.accentColor.opacity(scheme == .dark ? 0.24 : 0.16)
+    static func selectionFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10)
     }
     static let fill = Color.primary.opacity(fillOpacity)
     static let hoverFill = Color.primary.opacity(hoverOpacity)
@@ -775,17 +775,13 @@ struct SelectionBackground: View {
     }
 }
 
-/// Shared by navigation, history and segmented controls. The system accent
-/// adapts to the user’s preference without replacing the primary text colour.
-struct SelectedSurface<Surface: InsettableShape>: View {
+/// Shared by navigation, history and segmented controls.
+struct SelectedSurface<Surface: Shape>: View {
     let shape: Surface
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        // Keep a neutral luminance floor over dark materials, even when the
-        // system accent is saturated. Composite the two paints in one mask.
-        shape.fill(SelectionStyle.tint(scheme))
-            .overlay(shape.fill(Color.white.opacity(SelectionStyle.fillOpacity)))
+        shape.fill(SelectionStyle.selectionFill(scheme))
             .allowsHitTesting(false)
     }
 }

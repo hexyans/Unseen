@@ -60,9 +60,15 @@ struct HomeDesignTests {
             let selected = try center(selected: true, hovered: false)
             let hovered = try center(selected: false, hovered: true)
             let both = try center(selected: true, hovered: true)
-            #expect(selected.blueComponent - selected.redComponent > 0.05)
+            // A blue system accent must not tint the selection.
+            #expect(abs(selected.blueComponent - selected.redComponent) < 0.02)
+            #expect(abs(selected.greenComponent - selected.redComponent) < 0.02)
             #expect(abs(hovered.blueComponent - hovered.redComponent) < 0.02)
-            if scheme == .dark { #expect(selected.blueComponent > hovered.blueComponent) }
+            if scheme == .dark {
+                #expect(selected.redComponent > hovered.redComponent)
+            } else {
+                #expect(selected.redComponent < hovered.redComponent)
+            }
             #expect(selected == both)
         }
     }

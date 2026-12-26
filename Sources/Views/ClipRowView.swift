@@ -112,7 +112,7 @@ struct ClipRowView: View {
                 .overlay(
                     Image(systemName: item.kind.symbolName)
                         .font(HomeFont.body)
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                 )
         }
     }

@@ -42,7 +42,7 @@ struct HomeNavigationRow<Trailing: View>: View {
             HStack(spacing: HomeLayout.rowGap) {
                 Image(systemName: symbol)
                     .font(HomeFont.icon)
-                    .foregroundStyle(tint ?? (selected ? Color.accentColor : Color.secondary))
+                    .foregroundStyle(selected ? Color.primary : (tint ?? Color.secondary))
                     .frame(width: HomeLayout.glyph)
                 Text(title)
                     .font(HomeFont.row(selected: selected))
