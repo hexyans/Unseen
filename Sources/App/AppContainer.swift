@@ -42,7 +42,7 @@ final class AppContainer {
             capture.setPrivacyScreenActive(covered)
         }
         model.onCameraSettingsChanged = { [weak self] in self?.capture.applyCameraSettings() }
-        model.onRequestShowMessage = { message in
+        model.album.onRequestShowMessage = { message in
             let alert = NSAlert()
             alert.messageText = "无法存入「照片」"
             alert.informativeText = message
@@ -122,7 +122,7 @@ final class AppContainer {
     /// Reuses the exact ⌘P path — `PanelController.pinSelected` also ends in
     /// `AppModel.pinToScreen` — so both entry points share one implementation.
     private func pinLastImage() {
-        let newest = model.items
+        let newest = model.history.items
             .filter { $0.hasImage }
             .max { $0.updatedAt < $1.updatedAt }
 

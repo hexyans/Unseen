@@ -26,8 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyHotKeys()
         AppMenuBuilder.install(appName: "Unseen", delegate: self)
         applyActivationPolicy()
-        model.refreshAccessibilityStatus()
-        DebugLog.log("accessibility trusted at launch: \(model.accessibilityTrusted)")
+        model.permissions.refreshAccessibilityStatus()
+        DebugLog.log("accessibility trusted at launch: \(model.permissions.accessibilityTrusted)")
 
         // The user leaves for System Settings to grant Accessibility access and
         // comes back through this notification; nothing else would refresh it.
@@ -57,8 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applicationBecameActive() {
-        app.model.refreshAccessibilityStatus()
-        if app.model.settings.windowPlacementHotKeyConfiguration.isControlOnly, app.model.accessibilityTrusted,
+        app.model.permissions.refreshAccessibilityStatus()
+        if app.model.settings.windowPlacementHotKeyConfiguration.isControlOnly, app.model.permissions.accessibilityTrusted,
            GlobalHotKeyCenter.shared.lastErrors[.windowPlacement] != nil {
             applyHotKeys()
         }
