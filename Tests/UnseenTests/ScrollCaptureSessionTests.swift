@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import Unseen
 
@@ -43,6 +44,25 @@ struct ScrollCaptureSessionTests {
             return
         }
         #expect(current.image === second.image && current.image !== first.image)
+    }
+
+    @Test func resumedAppendReleasesPreviousCompositeAndPreservesStrips() throws {
+        let frame = try screenshot()
+        let store = try #require(ScrollStitchStore(frame.image))
+        try #require(store.append(frame.image, droppingTop: 60) == 30)
+        var state = ScrollConfirmation.collecting(nil)
+        weak var previous: CGImage?
+        try autoreleasepool {
+            let composite = try #require(store.composed())
+            previous = composite
+            let result = state.completed(CapturedScreenshot(image: composite, scale: frame.scale))
+            #expect(result == .review && composite.height == 120)
+        }
+        #expect(previous != nil)
+        state.resume()
+        try #require(store.append(frame.image, droppingTop: 60) == 30)
+        #expect(previous == nil)
+        #expect(store.composed()?.height == 150)
     }
 
     @Test func resumingBeforeCompositionReturnsClearsThePendingExport() throws {
