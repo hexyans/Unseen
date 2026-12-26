@@ -1068,9 +1068,9 @@ enum OverlaySelfTest {
             .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥P", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
-              !settings.captureCursor && settings.captureCornerRadiusEnabled && settings.exportCornerRadius == 12
-                  && settings.captureShadowEnabled && settings.exportShadowSize == 28
-                  && settings.scrollCaptureInterval == 0.35 && settings.captureDirectoryPath == "~/Desktop")
+              !settings.capture.cursor && settings.capture.cornerRadiusEnabled && settings.capture.exportCornerRadius == 12
+                  && settings.capture.shadowEnabled && settings.capture.exportShadowSize == 28
+                  && settings.capture.scrollCaptureInterval == 0.35 && settings.captureDirectoryPath == "~/Desktop")
         func activeBindings(_ settings: AppSettings) -> [HotKeyBindingID: String] {
             var result: [HotKeyBindingID: String] = [:]
             for id in HotKeyBindingID.allCases where id.isGlobal {
@@ -1091,19 +1091,19 @@ enum OverlaySelfTest {
         settings.ocrHotKeyModifiers = Int(controlKey | cmdKey)
         settings.instantFullScreenHotKeyKeyCode = Int(HotKeyConfiguration.unbound.keyCode)
         settings.instantFullScreenHotKeyModifiers = 0
-        settings.recordHotKeyEnabled = false
+        settings.shortcuts.recordHotKeyEnabled = false
         settings.setAnnotationToolConfiguration(.unbound, for: .rectangle)
         settings.captureDirectoryPath = "/example/screenshots"
-        settings.captureShadowEnabled = false
+        settings.capture.shadowEnabled = false
         defaults.set(Float(0.35), forKey: AppSettings.Key.scrollCaptureInterval)
         let reopened = AppSettings(defaults: defaults)
         check("capture defaults: existing folder and decoration override survive a reload",
-              reopened.captureDirectoryPath == "/example/screenshots" && !reopened.captureShadowEnabled)
+              reopened.captureDirectoryPath == "/example/screenshots" && !reopened.capture.shadowEnabled)
         check("capture defaults: the previously stored Float selects the 0.35-second segment",
-              reopened.scrollCaptureInterval == 0.35)
+              reopened.capture.scrollCaptureInterval == 0.35)
         check("shortcut-profile: reopening preserves a custom binding, explicit clears and a disabled shortcut",
               reopened.ocrHotKeyConfiguration == HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_9), modifiers: UInt32(controlKey | cmdKey))
-                  && reopened.instantFullScreenHotKeyConfiguration == .unbound && !reopened.recordHotKeyEnabled
+                  && reopened.instantFullScreenHotKeyConfiguration == .unbound && !reopened.shortcuts.recordHotKeyEnabled
                   && reopened.annotationToolConfiguration(.rectangle) == .unbound)
         reopened.restoreDefaultHotKey(.instantFullScreen)
         check("shortcut-profile: restoring one shortcut preserves custom keys on unrelated actions",
@@ -2639,10 +2639,10 @@ enum OverlaySelfTest {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        settings.captureFormat = "png"
-        settings.captureSound = false
-        settings.captureCornerRadiusEnabled = false
-        settings.captureShadowEnabled = false
+        settings.capture.format = "png"
+        settings.capture.sound = false
+        settings.capture.cornerRadiusEnabled = false
+        settings.capture.shadowEnabled = false
         let folder = directory.appendingPathComponent(suite, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let blocked = folder.appendingPathComponent("regular-file")
@@ -2730,10 +2730,10 @@ enum OverlaySelfTest {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         let settings = AppSettings(defaults: defaults)
-        settings.captureSound = false
-        settings.captureCornerRadiusEnabled = false
-        settings.captureShadowEnabled = false
-        check("capture save: copying on save is enabled by default", settings.captureSaveAlsoCopy)
+        settings.capture.sound = false
+        settings.capture.cornerRadiusEnabled = false
+        settings.capture.shadowEnabled = false
+        check("capture save: copying on save is enabled by default", settings.capture.saveAlsoCopy)
 
         let folder = directory.appendingPathComponent(suite, isDirectory: true)
         settings.captureDirectoryPath = folder.path
@@ -2747,9 +2747,9 @@ enum OverlaySelfTest {
             check("capture save: saving writes the same PNG to the file and clipboard",
                   files.count == 1 && file != nil && copied == file && pasteboard.data(forType: .tiff) != nil)
 
-            settings.captureSaveAlsoCopy = false
+            settings.capture.saveAlsoCopy = false
             check("capture save: the switch persists when disabled",
-                  !AppSettings(defaults: defaults).captureSaveAlsoCopy)
+                  !AppSettings(defaults: defaults).capture.saveAlsoCopy)
             pasteboard.clearContents()
             pasteboard.setString("original", forType: .string)
             try coordinator.saveScreenshotForTesting(shot)
@@ -2757,7 +2757,7 @@ enum OverlaySelfTest {
             check("capture save: the disabled switch leaves the previous clipboard intact",
                   after.count == 2 && pasteboard.string(forType: .string) == "original")
 
-            settings.captureSaveAlsoCopy = true
+            settings.capture.saveAlsoCopy = true
             coordinator.saveDestinationForTesting = { nil }
             do {
                 try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
@@ -3722,7 +3722,7 @@ enum OverlaySelfTest {
         }
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        settings.ocrAutoCopy = false
+        settings.tools.ocrAutoCopy = false
         let coordinator = CaptureCoordinator(settings: settings)
         let shot = CapturedScreenshot(image: blank, scale: 1)
         let cancelled = coordinator.recognizeForTesting(shot)
@@ -4797,13 +4797,13 @@ enum OverlaySelfTest {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        settings.captureCursor = false
-        settings.captureSound = false
-        settings.instantCaptureSound = false
-        settings.instantCaptureVisualCue = false
-        settings.instantCaptureAlsoSave = false
-        settings.captureCornerRadiusEnabled = false
-        settings.captureShadowEnabled = false
+        settings.capture.cursor = false
+        settings.capture.sound = false
+        settings.capture.instantCaptureSound = false
+        settings.capture.instantCaptureVisualCue = false
+        settings.capture.instantCaptureAlsoSave = false
+        settings.capture.cornerRadiusEnabled = false
+        settings.capture.shadowEnabled = false
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let coordinator = CaptureCoordinator(settings: settings, pasteboard: board)
@@ -4940,10 +4940,10 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         let folder = directory.appendingPathComponent("delivery-" + UUID().uuidString, isDirectory: true)
         settings.captureDirectoryPath = folder.path
-        settings.captureFormat = "png"
-        settings.captureSound = false
-        settings.captureCornerRadiusEnabled = false
-        settings.captureShadowEnabled = false
+        settings.capture.format = "png"
+        settings.capture.sound = false
+        settings.capture.cornerRadiusEnabled = false
+        settings.capture.shadowEnabled = false
         let coordinator = CaptureCoordinator(settings: settings)
         let surface = coordinator.presentRegionOverlayForTesting(on: screen, prefill: box)
         defer { coordinator.scrollSessionForTesting?.abandon(); surface.close() }
@@ -8893,9 +8893,9 @@ enum OverlaySelfTest {
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = AppSettings(defaults: defaults)
-        settings.instantCaptureSound = false
-        settings.instantCaptureVisualCue = false
-        settings.instantCaptureAlsoSave = false
+        settings.capture.instantCaptureSound = false
+        settings.capture.instantCaptureVisualCue = false
+        settings.capture.instantCaptureAlsoSave = false
 
         check(
             "mode: CaptureMode has exactly 3 modes",
@@ -10135,8 +10135,8 @@ enum OverlaySelfTest {
         }
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
-        settings.captureShadowSize = 19
-        settings.captureSound = false
+        settings.capture.shadowSize = 19
+        settings.capture.sound = false
         let overlay = makeOverlay(settings: settings)
         let second = makeOverlay(settings: settings)
         func menu(_ view: CaptureOverlayView) -> NSMenu? {
@@ -10157,11 +10157,11 @@ enum OverlaySelfTest {
             choices.performActionForItem(at: choices.index(of: item))
             check("shadow settings: \(title) is checked on both displays and preserves the custom size",
                   [overlay, second].allSatisfy { menu($0)?.item(withTitle: title)?.state == .on }
-                    && settings.captureShadowStyle == style
-                    && settings.screenshotDecoration.shadowSize == 19)
+                    && settings.capture.shadowStyle == style
+                    && settings.capture.screenshotDecoration.shadowSize == 19)
 
             for format in ["png", "jpg"] {
-                settings.captureFormat = format
+                settings.capture.format = format
                 let url = directory.appendingPathComponent("shadow-\(style.rawValue).\(format)")
                 coordinator.saveDestinationForTesting = { url }
                 pasteboard.clearContents()
@@ -10186,7 +10186,7 @@ enum OverlaySelfTest {
         overlay.selectShadowLevelForTesting(.none)
         check("shadow settings: no shadow disables style controls on both displays",
               [overlay, second].allSatisfy { menu($0)?.item(withTitle: "深色")?.isEnabled == false }
-                && !settings.captureShadowEnabled)
+                && !settings.capture.shadowEnabled)
     }
 
     // Use detached windows and synthetic geometry only. No event taps,
@@ -10271,10 +10271,10 @@ enum OverlaySelfTest {
                   failures.isEmpty && Set(gallery.customIDs).count == 5 &&
                   gallery.customIDs.allSatisfy { gallery.cachedThumbnail(for: .custom($0)) != nil })
             guard let last = gallery.customIDs.last else { return }
-            settings.privacyWallpaper = .custom(last)
+            settings.privacy.wallpaper = .custom(last)
             let cache = PrivacyWallpaperCache()
             let shield = PrivacyPanel(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
-            for (choice, width) in [(settings.privacyWallpaper, 100), (.custom(gallery.customIDs[0]), 160)] {
+            for (choice, width) in [(settings.privacy.wallpaper, 100), (.custom(gallery.customIDs[0]), 160)] {
                 await cache.prepare(choice, displays: [.init(size: shield.frame.size, scale: 1)]).value
                 shield.refresh(choice, scale: 1, cache: cache)
                 check("privacy gallery: custom first frame is available before presentation",
@@ -13124,7 +13124,7 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        check("pin-scroll: 指针反转 is off by default", !settings.pinScrollInverted)
+        check("pin-scroll: 指针反转 is off by default", !settings.pinboard.scrollInverted)
 
         let panel = PinnedImagePanel(
             contentRect: CGRect(x: 0, y: 0, width: 200, height: 160),
@@ -13135,7 +13135,7 @@ enum OverlaySelfTest {
         var deltas: [CGFloat] = []
         Pinboard.installWheelGestures(
             on: panel,
-            settings: settings,
+            settings: settings.pinboard,
             zoom: { deltas.append($0) },
             opacity: { _ in }
         )
@@ -13156,7 +13156,7 @@ enum OverlaySelfTest {
 
         // Turning it on must reach a pin that is already on screen: the panel
         // reads the live preference, so nothing has to be rebuilt.
-        settings.pinScrollInverted = true
+        settings.pinboard.scrollInverted = true
         panel.scrollWheel(with: event)
         let inverted = deltas.last ?? 0
         check(
@@ -13167,25 +13167,25 @@ enum OverlaySelfTest {
 
         check(
             "pin-scroll: the value survives a relaunch",
-            AppSettings(defaults: defaults).pinScrollInverted
+            AppSettings(defaults: defaults).pinboard.scrollInverted
         )
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("unseen-pin-scroll-\(UUID().uuidString).plist")
         do {
             try settings.writePreferences(to: url)
-            settings.pinScrollInverted = false
+            settings.pinboard.scrollInverted = false
             try settings.readPreferences(from: url)
         } catch {
             check("pin-scroll: 导出 / 导入 round trip", false, "\(error)")
             try? FileManager.default.removeItem(at: url)
             return
         }
-        check("pin-scroll: 导出 / 导入 carries the toggle", settings.pinScrollInverted)
+        check("pin-scroll: 导出 / 导入 carries the toggle", settings.pinboard.scrollInverted)
         try? FileManager.default.removeItem(at: url)
 
         settings.resetAll()
-        check("pin-scroll: 重置全部设置 returns it to the default", !settings.pinScrollInverted)
+        check("pin-scroll: 重置全部设置 returns it to the default", !settings.pinboard.scrollInverted)
         check(
             "pin-scroll: a reset pin no longer inverts",
             {
@@ -13213,7 +13213,7 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        check("pin-zoom: 滚轮缩放 is on by default", settings.pinScrollZoom)
+        check("pin-zoom: 滚轮缩放 is on by default", settings.pinboard.scrollZoom)
 
         let panel = PinnedImagePanel(
             contentRect: CGRect(x: 0, y: 0, width: 200, height: 160),
@@ -13225,7 +13225,7 @@ enum OverlaySelfTest {
         var opacities: [CGFloat] = []
         Pinboard.installWheelGestures(
             on: panel,
-            settings: settings,
+            settings: settings.pinboard,
             zoom: { zooms.append($0) },
             opacity: { opacities.append($0) }
         )
@@ -13242,7 +13242,7 @@ enum OverlaySelfTest {
 
         // Turning it off must reach a pin that is already on screen: the panel
         // reads the live preference instead of a snapshot from build time.
-        settings.pinScrollZoom = false
+        settings.pinboard.scrollZoom = false
         panel.scrollWheel(with: plain)
         check(
             "pin-zoom: turning it off makes an existing pin's wheel inert",
@@ -13258,16 +13258,16 @@ enum OverlaySelfTest {
         )
 
         // Both wheel gestures off: the wheel is completely inert.
-        settings.pinCommandScrollOpacity = false
+        settings.pinboard.commandScrollOpacity = false
         panel.scrollWheel(with: command)
         check(
             "pin-zoom: with both gestures off the wheel does nothing",
             zooms.count == 1 && opacities.count == 1,
             "zooms=\(zooms.count) opacities=\(opacities.count)"
         )
-        settings.pinCommandScrollOpacity = true
+        settings.pinboard.commandScrollOpacity = true
 
-        settings.pinScrollZoom = true
+        settings.pinboard.scrollZoom = true
         panel.scrollWheel(with: plain)
         check(
             "pin-zoom: turning it back on reaches the existing pin",
@@ -13275,30 +13275,30 @@ enum OverlaySelfTest {
             "zooms=\(zooms.count) opacities=\(opacities.count)"
         )
 
-        settings.pinScrollZoom = false
+        settings.pinboard.scrollZoom = false
         check(
             "pin-zoom: the value survives a relaunch",
-            !AppSettings(defaults: defaults).pinScrollZoom
+            !AppSettings(defaults: defaults).pinboard.scrollZoom
         )
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("unseen-pin-zoom-\(UUID().uuidString).plist")
         do {
             try settings.writePreferences(to: url)
-            settings.pinScrollZoom = true
+            settings.pinboard.scrollZoom = true
             try settings.readPreferences(from: url)
         } catch {
             check("pin-zoom: 导出 / 导入 round trip", false, "\(error)")
             try? FileManager.default.removeItem(at: url)
             return
         }
-        check("pin-zoom: 导出 / 导入 carries the toggle", !settings.pinScrollZoom)
+        check("pin-zoom: 导出 / 导入 carries the toggle", !settings.pinboard.scrollZoom)
         try? FileManager.default.removeItem(at: url)
 
         settings.resetAll()
         check(
             "pin-zoom: 重置全部设置 returns it to the default",
-            settings.pinScrollZoom
+            settings.pinboard.scrollZoom
         )
         check(
             "pin-zoom: a reset pin zooms again",
@@ -13329,7 +13329,7 @@ enum OverlaySelfTest {
 
         check(
             "pin-opacity: ⌘ + 滚轮 is on by default",
-            settings.pinCommandScrollOpacity
+            settings.pinboard.commandScrollOpacity
         )
         check(
             "pin-opacity: the ladder matches the toolbar menu (100/80/60/40/20)",
@@ -13360,7 +13360,7 @@ enum OverlaySelfTest {
         var opacities: [CGFloat] = []
         Pinboard.installWheelGestures(
             on: panel,
-            settings: settings,
+            settings: settings.pinboard,
             zoom: { zooms.append($0) },
             opacity: { opacities.append($0) }
         )
@@ -13396,14 +13396,14 @@ enum OverlaySelfTest {
         )
 
         // The preference gates the branch, not only the UI.
-        settings.pinCommandScrollOpacity = false
+        settings.pinboard.commandScrollOpacity = false
         panel.scrollWheel(with: command)
         check(
             "pin-opacity: turning the setting off makes ⌘ scroll zoom again",
             zooms.count == 3 && opacities.count == 1,
             "zooms=\(zooms.count) opacities=\(opacities.count)"
         )
-        settings.pinCommandScrollOpacity = true
+        settings.pinboard.commandScrollOpacity = true
 
         // MARK: A real pin: the value, the panel alpha and the chip state move together.
 
@@ -13935,11 +13935,11 @@ enum OverlaySelfTest {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = AppSettings(defaults: defaults)
         check("photos: new preferences include videos in the watched folder",
-              !settings.autoImportOnlyImages)
-        settings.autoImportKeepOriginal = true
-        settings.autoImportOnlyImages = true
-        settings.autoImportOpenPanel = false
-        settings.maxItems = 500
+              !settings.album.autoImportOnlyImages)
+        settings.album.autoImportKeepOriginal = true
+        settings.album.autoImportOnlyImages = true
+        settings.album.autoImportOpenPanel = false
+        settings.clipboard.maxItems = 500
 
         let fake = FakePhotos()
         let model = AppModel(settings: settings, photos: fake)
@@ -13947,16 +13947,16 @@ enum OverlaySelfTest {
         defer { model.folderWatcher.stop(); model.stopMonitoring() }
 
         check("photos: a fresh install starts with an empty folder and monitoring off",
-              settings.watchedFolderPath.isEmpty && !settings.autoImportEnabled && !model.folderWatcher.isWatching)
+              settings.album.watchedFolderPath.isEmpty && !settings.album.autoImportEnabled && !model.folderWatcher.isWatching)
         var pickerCalls = 0
         model.setAlbumWatching(true) { pickerCalls += 1; return nil }
         check("photos: the first enable asks for a folder and cancel leaves monitoring off",
-              pickerCalls == 1 && settings.watchedFolderPath.isEmpty && !model.folderWatcher.isWatching)
-        settings.watchedFolderPath = root.appendingPathComponent("missing", isDirectory: true).path
+              pickerCalls == 1 && settings.album.watchedFolderPath.isEmpty && !model.folderWatcher.isWatching)
+        settings.album.watchedFolderPath = root.appendingPathComponent("missing", isDirectory: true).path
         model.setAlbumWatching(true) { pickerCalls += 1; return watched }
         check("photos: a stale path prompts again and accepting the folder starts monitoring",
-              pickerCalls == 2 && settings.autoImportEnabled && model.folderWatcher.isWatching
-                && (settings.watchedFolderPath as NSString).expandingTildeInPath == watched.path)
+              pickerCalls == 2 && settings.album.autoImportEnabled && model.folderWatcher.isWatching
+                && (settings.album.watchedFolderPath as NSString).expandingTildeInPath == watched.path)
         model.setAlbumWatching(false) { pickerCalls += 1; return nil }
         model.setAlbumWatching(true) { pickerCalls += 1; return nil }
         check("photos: re-enabling a usable saved folder does not prompt", pickerCalls == 2 && model.folderWatcher.isWatching)
@@ -14013,7 +14013,7 @@ enum OverlaySelfTest {
         )
 
         // 4. keepOriginal = false → delete the source, but only after 照片 took it.
-        settings.autoImportKeepOriginal = false
+        settings.album.autoImportKeepOriginal = false
         model.folderWatcher.restart(watching: watched.path)   // baseline resets
         let fileMove = watched.appendingPathComponent("shot-move.png")
         try? makePNG(width: 90, height: 140, colour: .systemTeal).write(to: fileMove)
@@ -14117,7 +14117,7 @@ enum OverlaySelfTest {
                 await model.folderWatcher.scanNowAndWait()
                 let imagesOnly = await fake.videos
                 check("photos: image-only preferences skip videos", imagesOnly.isEmpty)
-                settings.autoImportOnlyImages = false
+                settings.album.autoImportOnlyImages = false
                 let unfinished = RecordingFile(directory: watched, date: Date(), format: .mp4)
                 try fm.copyItem(at: fixture, to: unfinished.workingURL)
                 await model.folderWatcher.scanNowAndWait()
@@ -14137,7 +14137,7 @@ enum OverlaySelfTest {
                 check("photos: a rejected video keeps the original",
                       fm.fileExists(atPath: retry.path) && model.folderWatcher.lastError?.contains("video rejected") == true)
                 await fake.setMode(.succeed)
-                settings.autoImportKeepOriginal = true
+                settings.album.autoImportKeepOriginal = true
                 await model.folderWatcher.scanNowAndWait()
                 await model.folderWatcher.scanNowAndWait()
                 let afterRetry = await fake.videos
@@ -14945,12 +14945,12 @@ enum OverlaySelfTest {
                 "glass: returning to 纯色 updates the glass runtime",
                 AppearanceRuntime.backgroundStyle == .solid
             )
-            settings.annotationFontSize = 33
+            settings.annotation.fontSize = 33
             check(
                 "glass: 标注 → 字号 updates the next-stroke default",
                 AnnotationStyle.defaultStyle(for: .text).fontSize == 33
             )
-            settings.annotationHiddenTools = [AnnotationTool.sticker.rawValue]
+            settings.annotation.hiddenTools = [AnnotationTool.sticker.rawValue]
             check(
                 "glass: 标注 → 工具显隐 filters the toolbar layout",
                 !AnnotationToolbarLayout.visibleTools.contains(.sticker)
@@ -15365,32 +15365,32 @@ enum OverlaySelfTest {
         defer { scratch.removePersistentDomain(forName: suite) }
 
         check("export: both decoration switches are enabled on a fresh install",
-              settings.captureCornerRadiusEnabled && settings.captureShadowEnabled)
-        settings.captureCornerRadiusEnabled = false
-        settings.captureShadowEnabled = false
+              settings.capture.cornerRadiusEnabled && settings.capture.shadowEnabled)
+        settings.capture.cornerRadiusEnabled = false
+        settings.capture.shadowEnabled = false
         check(
             "export: both switches off disables decoration",
-            !settings.captureCornerRadiusEnabled && !settings.captureShadowEnabled
-                && settings.screenshotDecoration == ScreenshotDecoration.none,
-            "decoration=\(settings.screenshotDecoration)"
+            !settings.capture.cornerRadiusEnabled && !settings.capture.shadowEnabled
+                && settings.capture.screenshotDecoration == ScreenshotDecoration.none,
+            "decoration=\(settings.capture.screenshotDecoration)"
         )
-        settings.captureCornerRadiusEnabled = true
-        settings.captureShadowEnabled = true
+        settings.capture.cornerRadiusEnabled = true
+        settings.capture.shadowEnabled = true
         check(
             "export: toggles map to the stored radius / shadow size",
-            settings.screenshotDecoration
+            settings.capture.screenshotDecoration
                 == ScreenshotDecoration(
                     cornerRadius: CGFloat(AppSettings.defaultExportCornerRadius),
                     shadowSize: CGFloat(AppSettings.defaultExportShadowSize)
                 ),
-            "decoration=\(settings.screenshotDecoration)"
+            "decoration=\(settings.capture.screenshotDecoration)"
         )
-        settings.captureCornerRadius = 999
+        settings.capture.cornerRadius = 999
         check(
             "export: an out-of-range radius is clamped for the renderer",
-            settings.exportCornerRadius == AppSettings.maxExportCornerRadius
-                && settings.captureCornerRadius == 999,
-            "stored=\(settings.captureCornerRadius) used=\(settings.exportCornerRadius)"
+            settings.capture.exportCornerRadius == AppSettings.maxExportCornerRadius
+                && settings.capture.cornerRadius == 999,
+            "stored=\(settings.capture.cornerRadius) used=\(settings.capture.exportCornerRadius)"
         )
 
         // 2. Nothing enabled → the very same image object comes back.
@@ -15869,7 +15869,7 @@ enum OverlaySelfTest {
 
     /// 设置 → 截图 → 框选行为 → 显示十字线.
     ///
-    /// `CaptureCoordinator` threads `settings.showCrosshair` into
+    /// `CaptureCoordinator` threads `settings.capture.showCrosshair` into
     /// `CaptureOverlayController` → `CaptureOverlayView`; this drives the view
     /// directly so the drawing decision is observable without a window server.
     /// Turning it off restores the native aiming cursor. A committed or armed
@@ -15956,48 +15956,48 @@ enum OverlaySelfTest {
         )
         check(
             "defaults: clipboard privacy and retention follow the configured profile",
-            settings.ignoredBundleIDs.isEmpty && settings.effectiveIgnores.isEmpty
-                && !settings.ignoreConcealed && !settings.ignorePasswordManagers && settings.retentionDays == 0
+            settings.clipboard.ignoredBundleIDs.isEmpty && settings.clipboard.effectiveIgnores.isEmpty
+                && !settings.clipboard.ignoreConcealed && !settings.clipboard.ignorePasswordManagers && settings.clipboard.retentionDays == 0
         )
         check(
             "defaults: watching waits for each user to choose a folder and capture uses their desktop",
-            !settings.autoImportEnabled && settings.watchedFolderPath.isEmpty && settings.captureDirectoryPath == "~/Desktop"
+            !settings.album.autoImportEnabled && settings.album.watchedFolderPath.isEmpty && settings.captureDirectoryPath == "~/Desktop"
         )
         check(
             "defaults: solid background and system theme with the configured capture defaults",
             settings.backgroundStyleValue == .solid && settings.appearanceTheme == .system
-                && settings.exportCornerRadius == 12
-                && settings.exportShadowSize == 28
+                && settings.capture.exportCornerRadius == 12
+                && settings.capture.exportShadowSize == 28
                 && settings.glassOpacity == 0
                 && settings.panelOpacity == 0.05
-                && settings.annotationFontSize == 20
-                && settings.annotationLineWidth == 0
-                && settings.annotationColorHex.isEmpty
-                && settings.scrollCaptureInterval == ScrollCaptureController.defaultInterval,
-            "corner=\(settings.exportCornerRadius) shadow=\(settings.exportShadowSize) "
+                && settings.annotation.fontSize == 20
+                && settings.annotation.lineWidth == 0
+                && settings.annotation.colorHex.isEmpty
+                && settings.capture.scrollCaptureInterval == ScrollCaptureController.defaultInterval,
+            "corner=\(settings.capture.exportCornerRadius) shadow=\(settings.capture.exportShadowSize) "
                 + "glass=\(settings.glassOpacity) panel=\(settings.panelOpacity) "
-                + "font=\(settings.annotationFontSize) "
-                + "line=\(settings.annotationLineWidth) interval=\(settings.scrollCaptureInterval)"
+                + "font=\(settings.annotation.fontSize) "
+                + "line=\(settings.annotation.lineWidth) interval=\(settings.capture.scrollCaptureInterval)"
         )
 
         settings.backgroundStyle = "translucent"
         settings.appearanceTheme = .dark
-        settings.retentionDays = 7
-        settings.ignorePasswordManagers = true
-        settings.autoImportEnabled = true
+        settings.clipboard.retentionDays = 7
+        settings.clipboard.ignorePasswordManagers = true
+        settings.album.autoImportEnabled = true
         let reopened = AppSettings(defaults: defaults)
         check("defaults: saved choices survive reopening",
               reopened.backgroundStyleValue == .translucent && reopened.appearanceTheme == .dark
-                && reopened.retentionDays == 7
-                && reopened.effectiveIgnores.isSuperset(of: AppSettings.knownPasswordManagers)
-                && reopened.autoImportEnabled)
+                && reopened.clipboard.retentionDays == 7
+                && reopened.clipboard.effectiveIgnores.isSuperset(of: AppSettings.knownPasswordManagers)
+                && reopened.album.autoImportEnabled)
         reopened.resetAll()
         check("defaults: reset restores appearance, privacy, retention and folder import",
               reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .system
                 && reopened.glassOpacity == GlassOpacityRuntime.defaultValue
                 && reopened.panelOpacity == GlassOpacityRuntime.panelDefaultValue
-                && reopened.retentionDays == 0 && !reopened.ignorePasswordManagers && !reopened.ignoreConcealed
-                && !reopened.autoImportEnabled && reopened.watchedFolderPath.isEmpty)
+                && reopened.clipboard.retentionDays == 0 && !reopened.clipboard.ignorePasswordManagers && !reopened.clipboard.ignoreConcealed
+                && !reopened.album.autoImportEnabled && reopened.album.watchedFolderPath.isEmpty)
     }
 
     private static func runFeatureWiringTests(into directory: URL) {
@@ -16011,17 +16011,17 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         check(
             "wiring: delay default is 3 seconds",
-            settings.timeOfDelayScreenshots == 3,
-            "value=\(settings.timeOfDelayScreenshots)"
+            settings.capture.timeOfDelayScreenshots == 3,
+            "value=\(settings.capture.timeOfDelayScreenshots)"
         )
         check(
             "wiring: preset default is 600 × 400",
-            settings.presetCaptureWidth == 600 && settings.presetCaptureHeight == 400,
-            "value=\(settings.presetCaptureWidth)×\(settings.presetCaptureHeight)"
+            settings.capture.presetCaptureWidth == 600 && settings.capture.presetCaptureHeight == 400,
+            "value=\(settings.capture.presetCaptureWidth)×\(settings.capture.presetCaptureHeight)"
         )
         check(
             "wiring: scroll has a global ⌥Z binding",
-            settings.scrollHotKeyEnabled
+            settings.shortcuts.scrollHotKeyEnabled
                 && settings.scrollHotKeyConfiguration == .scroll
                 && settings.scrollHotKeyConfiguration.isBound,
             "display=\(settings.scrollHotKeyConfiguration.displayString) "
@@ -16052,7 +16052,7 @@ enum OverlaySelfTest {
 
         check(
             "wiring: record hotkey ships bound (⌥Q) with the switch on",
-            settings.recordHotKeyEnabled
+            settings.shortcuts.recordHotKeyEnabled
                 && settings.recordHotKeyConfiguration == .record
                 && settings.recordHotKeyConfiguration.isBound,
             "display=\(settings.recordHotKeyConfiguration.displayString) "
@@ -16060,7 +16060,7 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: colour picker hotkey ships bound with the switch on",
-            settings.colorPickerHotKeyEnabled
+            settings.shortcuts.colorPickerHotKeyEnabled
                 && settings.colorPickerHotKeyConfiguration == .colorPicker
                 && settings.colorPickerHotKeyConfiguration.isBound,
             "display=\(settings.colorPickerHotKeyConfiguration.displayString) "
@@ -16073,7 +16073,7 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: beautify hotkey ships bound with the switch on",
-            settings.beautifyHotKeyEnabled
+            settings.shortcuts.beautifyHotKeyEnabled
                 && settings.beautifyHotKeyConfiguration == .beautify
                 && settings.beautifyHotKeyConfiguration.isBound,
             "config=\(settings.beautifyHotKeyConfiguration) "
@@ -16086,37 +16086,37 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: camera defaults off / bottom-right / medium",
-            !settings.cameraOverlayEnabled
-                && settings.cameraOverlayPosition == "bottomRight"
-                && settings.cameraOverlayPositionValue == .bottomRight
-                && settings.cameraOverlaySize == "medium"
-                && settings.cameraOverlaySizeValue == .medium
-                && settings.cameraOverlaySizeValue.size == CGSize(width: 240, height: 180),
-            "enabled=\(settings.cameraOverlayEnabled) position=\(settings.cameraOverlayPosition) "
-                + "size=\(settings.cameraOverlaySize)"
+            !settings.tools.cameraOverlayEnabled
+                && settings.tools.cameraOverlayPosition == "bottomRight"
+                && settings.tools.cameraOverlayPositionValue == .bottomRight
+                && settings.tools.cameraOverlaySize == "medium"
+                && settings.tools.cameraOverlaySizeValue == .medium
+                && settings.tools.cameraOverlaySizeValue.size == CGSize(width: 240, height: 180),
+            "enabled=\(settings.tools.cameraOverlayEnabled) position=\(settings.tools.cameraOverlayPosition) "
+                + "size=\(settings.tools.cameraOverlaySize)"
         )
         check(
             "wiring: recording defaults are MP4 / 30 fps / 12 Mbps / no mic",
-            settings.recordingFormat == "mp4"
-                && settings.recordingFrameRate == 30
-                && settings.recordingBitrate == 12_000_000
-                && !settings.recordingMicrophone
-                && settings.recordingConfiguration.format == .mp4
-                && settings.recordingConfiguration.effectiveFrameRate == 30,
-            "format=\(settings.recordingFormat) fps=\(settings.recordingFrameRate) "
-                + "bitrate=\(settings.recordingBitrate) mic=\(settings.recordingMicrophone)"
+            settings.recording.format == "mp4"
+                && settings.recording.frameRate == 30
+                && settings.recording.bitrate == 12_000_000
+                && !settings.recording.microphone
+                && settings.recording.configuration.format == .mp4
+                && settings.recording.configuration.effectiveFrameRate == 30,
+            "format=\(settings.recording.format) fps=\(settings.recording.frameRate) "
+                + "bitrate=\(settings.recording.bitrate) mic=\(settings.recording.microphone)"
         )
         check(
             "wiring: colour picker copies HEX by default",
-            settings.colorPickerFormat == "hex" && settings.colorPickFormat == .hex
+            settings.tools.colorPickerFormat == "hex" && settings.tools.colorPickFormat == .hex
         )
         check(
             "wiring: key display defaults off / bottom centre / 2 s",
-            !settings.keyDisplayEnabled
-                && settings.keyDisplayPosition == "bottomCenter"
-                && settings.keyDisplayPositionValue == .bottomCenter
-                && settings.keyDisplayDuration == 2,
-            "position=\(settings.keyDisplayPosition) duration=\(settings.keyDisplayDuration)"
+            !settings.tools.keyDisplayEnabled
+                && settings.tools.keyDisplayPosition == "bottomCenter"
+                && settings.tools.keyDisplayPositionValue == .bottomCenter
+                && settings.tools.keyDisplayDuration == 2,
+            "position=\(settings.tools.keyDisplayPosition) duration=\(settings.tools.keyDisplayDuration)"
         )
         check(
             "wiring: recording / picker / key display preferences are in backup/restore",
@@ -16145,27 +16145,27 @@ enum OverlaySelfTest {
         )
 
         // Round-trip one edited value through UserDefaults.
-        settings.timeOfDelayScreenshots = 5
+        settings.capture.timeOfDelayScreenshots = 5
         check(
             "wiring: delay choice persists to UserDefaults",
             defaults.integer(forKey: AppSettings.Key.timeOfDelayScreenshots) == 5
         )
-        settings.presetCaptureWidth = 0
-        settings.presetCaptureHeight = 20_000
+        settings.capture.presetCaptureWidth = 0
+        settings.capture.presetCaptureHeight = 20_000
         check(
             "wiring: preset size helper clamps edited values",
-            settings.presetCaptureSize.width == 1
-                && settings.presetCaptureSize.height == 10_000,
-            "size=\(settings.presetCaptureSize)"
+            settings.capture.presetCaptureSize.width == 1
+                && settings.capture.presetCaptureSize.height == 10_000,
+            "size=\(settings.capture.presetCaptureSize)"
         )
 
-        settings.recordingFormat = "mov"
-        settings.recordingFrameRate = 1
-        settings.keyDisplayEnabled = true
-        settings.colorPickerFormat = "rgb"
-        settings.cameraOverlayEnabled = true
-        settings.cameraOverlayPosition = "topLeft"
-        settings.cameraOverlaySize = "large"
+        settings.recording.format = "mov"
+        settings.recording.frameRate = 1
+        settings.tools.keyDisplayEnabled = true
+        settings.tools.colorPickerFormat = "rgb"
+        settings.tools.cameraOverlayEnabled = true
+        settings.tools.cameraOverlayPosition = "topLeft"
+        settings.tools.cameraOverlaySize = "large"
         check(
             "wiring: new preferences round-trip through UserDefaults",
             defaults.string(forKey: AppSettings.Key.recordingFormat) == "mov"
@@ -16178,13 +16178,13 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: camera position / size values resolve from the stored strings",
-            settings.cameraOverlayPositionValue == .topLeft
-                && settings.cameraOverlaySizeValue == .large
+            settings.tools.cameraOverlayPositionValue == .topLeft
+                && settings.tools.cameraOverlaySizeValue == .large
         )
         check(
             "wiring: edited recording frame rate is clamped at use",
-            settings.recordingConfiguration.effectiveFrameRate == 10,
-            "effective=\(settings.recordingConfiguration.effectiveFrameRate)"
+            settings.recording.configuration.effectiveFrameRate == 10,
+            "effective=\(settings.recording.configuration.effectiveFrameRate)"
         )
 
         // Three modes now: the interactive window picker is back as a state of
@@ -16375,7 +16375,7 @@ enum OverlaySelfTest {
         // A switched-off feature must not advertise its key: Carbon does not
         // register it, so the right-hand column would be a promise the app
         // cannot keep.
-        settings.recordHotKeyEnabled = false
+        settings.shortcuts.recordHotKeyEnabled = false
         let recordOff = menu()
         check(
             "status menu: switching a shortcut off clears its row",
@@ -16384,7 +16384,7 @@ enum OverlaySelfTest {
             "record=\(text(find(.recording, in: recordOff))) "
                 + "region=\(text(find(.captureRegion, in: recordOff)))"
         )
-        settings.recordHotKeyEnabled = true
+        settings.shortcuts.recordHotKeyEnabled = true
 
         // Clearing a slot (the recorder's ×) does the same, independently of
         // the switch.
@@ -16395,7 +16395,7 @@ enum OverlaySelfTest {
         let cleared = menu()
         check(
             "status menu: clearing a slot clears its row, the switch stays on",
-            settings.recordHotKeyEnabled
+            settings.shortcuts.recordHotKeyEnabled
                 && text(find(.recording, in: cleared)).isEmpty,
             "record=\(text(find(.recording, in: cleared)))"
         )
@@ -17453,11 +17453,11 @@ enum OverlaySelfTest {
         try? FileManager.default.removeItem(at: root)
         try? FileManager.default.createDirectory(at: noSaveDirectory, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: saveDirectory, withIntermediateDirectories: true)
-        settings.captureFormat = "png"
-        settings.captureCursor = false
-        settings.instantCaptureSound = false
-        settings.instantCaptureVisualCue = false
-        settings.instantCaptureAlsoSave = false
+        settings.capture.format = "png"
+        settings.capture.cursor = false
+        settings.capture.instantCaptureSound = false
+        settings.capture.instantCaptureVisualCue = false
+        settings.capture.instantCaptureAlsoSave = false
         settings.captureDirectoryPath = noSaveDirectory.path
 
         // Wiring checks do not need screen-recording permission, so they run
@@ -17591,7 +17591,7 @@ enum OverlaySelfTest {
         )
 
         settings.captureDirectoryPath = saveDirectory.path
-        settings.instantCaptureAlsoSave = true
+        settings.capture.instantCaptureAlsoSave = true
         var savedResult: InstantCaptureResult?
         if let saveTask = coordinator.startInstant(
             .window,
@@ -17996,7 +17996,7 @@ enum OverlaySelfTest {
 
         check(
             "wiring: instant window hotkey ships bound (⌥X) with the switch on",
-            settings.instantWindowHotKeyEnabled
+            settings.shortcuts.instantWindowHotKeyEnabled
                 && settings.instantWindowHotKeyConfiguration == .instantWindow
                 && settings.instantWindowHotKeyConfiguration.isBound,
             "display=\(settings.instantWindowHotKeyConfiguration.displayString) "
@@ -18004,7 +18004,7 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: instant full-screen defaults to ⌥C",
-            settings.instantFullScreenHotKeyEnabled
+            settings.shortcuts.instantFullScreenHotKeyEnabled
                 && settings.instantFullScreenHotKeyConfiguration == .instantFullScreen
                 && settings.instantFullScreenHotKeyConfiguration.isBound,
             "display=\(settings.instantFullScreenHotKeyConfiguration.displayString) "
@@ -18035,42 +18035,42 @@ enum OverlaySelfTest {
         )
         check(
             "wiring: instant feedback defaults are sound on / cue on / save off",
-            settings.instantCaptureSound
-                && settings.instantCaptureVisualCue
-                && !settings.instantCaptureAlsoSave,
-            "sound=\(settings.instantCaptureSound) cue=\(settings.instantCaptureVisualCue) "
-                + "save=\(settings.instantCaptureAlsoSave)"
+            settings.capture.instantCaptureSound
+                && settings.capture.instantCaptureVisualCue
+                && !settings.capture.instantCaptureAlsoSave,
+            "sound=\(settings.capture.instantCaptureSound) cue=\(settings.capture.instantCaptureVisualCue) "
+                + "save=\(settings.capture.instantCaptureAlsoSave)"
         )
 
         // Edit, persist, then reset through the same path the settings page uses.
         settings.instantWindowHotKeyKeyCode = Int(kVK_ANSI_9)
-        settings.instantFullScreenHotKeyEnabled = false
-        settings.instantCaptureSound = false
-        settings.instantCaptureVisualCue = false
-        settings.instantCaptureAlsoSave = true
+        settings.shortcuts.instantFullScreenHotKeyEnabled = false
+        settings.capture.instantCaptureSound = false
+        settings.capture.instantCaptureVisualCue = false
+        settings.capture.instantCaptureAlsoSave = true
         check(
             "wiring: edited instant preferences reach UserDefaults",
             settings.instantWindowHotKeyKeyCode == Int(kVK_ANSI_9)
-                && !settings.instantFullScreenHotKeyEnabled
-                && !settings.instantCaptureSound
-                && !settings.instantCaptureVisualCue
-                && settings.instantCaptureAlsoSave
+                && !settings.shortcuts.instantFullScreenHotKeyEnabled
+                && !settings.capture.instantCaptureSound
+                && !settings.capture.instantCaptureVisualCue
+                && settings.capture.instantCaptureAlsoSave
         )
         settings.resetAll()
         check(
             "wiring: resetAll restores every instant default",
-            settings.instantWindowHotKeyEnabled
+            settings.shortcuts.instantWindowHotKeyEnabled
                 && settings.instantWindowHotKeyConfiguration == .instantWindow
-                && settings.instantFullScreenHotKeyEnabled
+                && settings.shortcuts.instantFullScreenHotKeyEnabled
                 && settings.instantFullScreenHotKeyConfiguration == .instantFullScreen
-                && settings.instantCaptureSound
-                && settings.instantCaptureVisualCue
-                && !settings.instantCaptureAlsoSave,
+                && settings.capture.instantCaptureSound
+                && settings.capture.instantCaptureVisualCue
+                && !settings.capture.instantCaptureAlsoSave,
             "window=\(settings.instantWindowHotKeyConfiguration.displayString) "
                 + "full=\(settings.instantFullScreenHotKeyConfiguration.displayString) "
-                + "sound=\(settings.instantCaptureSound) "
-                + "cue=\(settings.instantCaptureVisualCue) "
-                + "save=\(settings.instantCaptureAlsoSave)"
+                + "sound=\(settings.capture.instantCaptureSound) "
+                + "cue=\(settings.capture.instantCaptureVisualCue) "
+                + "save=\(settings.capture.instantCaptureAlsoSave)"
         )
 
         // Real Carbon registration, exactly what AppDelegate does at launch.
@@ -18078,13 +18078,13 @@ enum OverlaySelfTest {
         let windowRegistered = center.set(
             .instantWindow,
             configuration: AppSettings.registeredConfiguration(
-                enabled: settings.instantWindowHotKeyEnabled, settings.instantWindowHotKeyConfiguration
+                enabled: settings.shortcuts.instantWindowHotKeyEnabled, settings.instantWindowHotKeyConfiguration
             )
         ) {}
         let fullRegistered = center.set(
             .instantFullScreen,
             configuration: AppSettings.registeredConfiguration(
-                enabled: settings.instantFullScreenHotKeyEnabled, settings.instantFullScreenHotKeyConfiguration
+                enabled: settings.shortcuts.instantFullScreenHotKeyEnabled, settings.instantFullScreenHotKeyConfiguration
             )
         ) {}
         check(
@@ -18780,11 +18780,11 @@ enum OverlaySelfTest {
         let system = buttons.first { !$0.isHidden && $0.label == "录制系统声音" }
         let microphone = buttons.first { !$0.isHidden && $0.label == "录制麦克风" }
         check("recording: the toolbar shows independent sound switches",
-              system?.accessibilityPerformPress() == true && settings.recordingSystemAudio && !settings.recordingMicrophone)
+              system?.accessibilityPerformPress() == true && settings.recording.systemAudio && !settings.recording.microphone)
         if #available(macOS 15.0, *) {
             check("recording: either audio source can be enabled alone from the toolbar",
                   microphone?.accessibilityPerformPress() == true && system?.accessibilityPerformPress() == true
-                    && settings.recordingMicrophone && !settings.recordingSystemAudio)
+                    && settings.recording.microphone && !settings.recording.systemAudio)
         }
         if let toolbar, let image = renderImage(of: toolbar) {
             writePNG(image, to: directory.appendingPathComponent("recording-audio-toolbar.png"))
@@ -18849,21 +18849,21 @@ enum OverlaySelfTest {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         check("recording: system audio and microphone are both off by default",
-              !settings.recordingConfiguration.capturesSystemAudio && !settings.recordingConfiguration.capturesMicrophone)
-        settings.recordingSystemAudio = true
+              !settings.recording.configuration.capturesSystemAudio && !settings.recording.configuration.capturesMicrophone)
+        settings.recording.systemAudio = true
         let reopened = AppSettings(defaults: defaults)
         check("recording: system audio persists independently of microphone",
-              reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+              reopened.recording.configuration.capturesSystemAudio && !reopened.recording.configuration.capturesMicrophone)
         let backup = directory.appendingPathComponent("recording-audio-settings.plist")
         do {
             try reopened.writePreferences(to: backup)
-            reopened.recordingMicrophone = true
+            reopened.recording.microphone = true
             reopened.resetAll()
             check("recording: reset clears both audio choices",
-                  !reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+                  !reopened.recording.configuration.capturesSystemAudio && !reopened.recording.configuration.capturesMicrophone)
             try reopened.readPreferences(from: backup)
             check("recording: an audio preferences backup restores only its selected source",
-                  reopened.recordingConfiguration.capturesSystemAudio && !reopened.recordingConfiguration.capturesMicrophone)
+                  reopened.recording.configuration.capturesSystemAudio && !reopened.recording.configuration.capturesMicrophone)
         } catch {
             check("recording: round-trip audio preferences", false, error.localizedDescription)
         }
@@ -19760,9 +19760,9 @@ enum OverlaySelfTest {
                 withIntermediateDirectories: true
             )
             settings.captureDirectoryPath = clipDirectory.path
-            settings.captureSound = false
-            settings.keyDisplayEnabled = false
-            settings.cameraOverlayEnabled = false
+            settings.capture.sound = false
+            settings.tools.keyDisplayEnabled = false
+            settings.tools.cameraOverlayEnabled = false
 
             let region = CGRect(
                 x: (screen.frame.midX - 320).rounded(),
@@ -21816,8 +21816,8 @@ enum OverlaySelfTest {
 
         // These are the same two keys written by older versions of the Annotation > Tools page.
         let custom: [AnnotationTool] = [.sticker, .move, .ellipse, .counter]
-        settings.annotationToolOrder = custom.map(\.rawValue)
-        settings.annotationHiddenTools = AnnotationTool.allCases.filter { !custom.contains($0) }.map(\.rawValue)
+        settings.annotation.toolOrder = custom.map(\.rawValue)
+        settings.annotation.hiddenTools = AnnotationTool.allCases.filter { !custom.contains($0) }.map(\.rawValue)
         let reopened = AppSettings(defaults: defaults)
         let few = selection(reopened)
         check("toolbar preferences: reopening preserves the chosen order and hidden tools",
@@ -21832,13 +21832,13 @@ enum OverlaySelfTest {
         check("toolbar preferences: a hidden tool's shortcut still works without changing the strip",
               few.currentToolForTesting == .arrow && few.toolbarToolFramesForTesting().map(\.tool) == custom)
 
-        reopened.annotationHiddenTools = AnnotationTool.allCases.map(\.rawValue)
+        reopened.annotation.hiddenTools = AnnotationTool.allCases.map(\.rawValue)
         let minimal = selection(reopened)
         check("toolbar preferences: Move remains available when every optional tool is hidden",
               minimal.toolbarToolFramesForTesting().map(\.tool) == [.move]
               && minimal.toolbarButtonFramesForTesting().map(\.action) == original.toolbarButtonFramesForTesting().map(\.action))
-        reopened.annotationHiddenTools = []
-        reopened.annotationToolOrder = AppSettings.defaultAnnotationToolOrder
+        reopened.annotation.hiddenTools = []
+        reopened.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
         check("toolbar preferences: restoring the original choices restores all tools",
               selection(AppSettings(defaults: defaults)).toolbarToolFramesForTesting().map(\.tool) == shipped)
     }

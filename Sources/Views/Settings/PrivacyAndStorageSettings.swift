@@ -22,7 +22,7 @@ extension SettingsView {
                 color: .orange,
                 title: "忽略标记为「临时/隐藏」的剪贴板内容"
             ) {
-                toggle(binding(\.ignoreConcealed))
+                toggle(binding(\.clipboard.ignoreConcealed))
             }
 
             GroupDivider()
@@ -33,17 +33,17 @@ extension SettingsView {
                 title: "始终忽略已知密码管理器",
                 subtitle: "1Password、Bitwarden 等默认不记录"
             ) {
-                toggle(binding(\.ignorePasswordManagers))
+                toggle(binding(\.clipboard.ignorePasswordManagers))
             }
         }
     }
 
     private var privacyIgnoreGroup: some View {
         group("永不记录的应用", footer: "名单里的 App 复制的内容永远不会进历史。") {
-            if settings.ignoredBundleIDs.isEmpty {
+            if settings.clipboard.ignoredBundleIDs.isEmpty {
                 GroupRow(symbol: "checkmark.circle", color: .green, title: "（空）", subtitle: "还没有例外应用")
             } else {
-                ForEach(Array(settings.ignoredBundleIDs.sorted().enumerated()), id: \.element) { index, bundleID in
+                ForEach(Array(settings.clipboard.ignoredBundleIDs.sorted().enumerated()), id: \.element) { index, bundleID in
                     GroupRow(symbol: "hand.raised.slash.fill", color: .red, title: bundleID) {
                         Button {
                             model.unignoreApp(bundleID: bundleID)
@@ -56,7 +56,7 @@ extension SettingsView {
                     .lineLimit(2)
                     .help(bundleID)
 
-                    if index < settings.ignoredBundleIDs.count - 1 {
+                    if index < settings.clipboard.ignoredBundleIDs.count - 1 {
                         GroupDivider()
                     }
                 }
@@ -114,8 +114,8 @@ extension SettingsView {
             GroupRow(symbol: "tray.full.fill", color: .blue, title: "最多保留", subtitle: "超出上限后从最旧的开始丢") {
                 NeutralStepper(
                     value: Binding(
-                        get: { settings.maxItems },
-                        set: { settings.maxItems = $0; model.settingsDidChange() }
+                        get: { settings.clipboard.maxItems },
+                        set: { settings.clipboard.maxItems = $0; model.settingsDidChange() }
                     ),
                     range: 50...20_000,
                     step: 50,
@@ -130,13 +130,13 @@ extension SettingsView {
                 symbol: "clock.arrow.circlepath",
                 color: .orange,
                 title: "自动清理",
-                subtitle: settings.retentionDays == 0 ? "永不按时间清理" : "超过 \(settings.retentionDays) 天后清理"
+                subtitle: settings.clipboard.retentionDays == 0 ? "永不按时间清理" : "超过 \(settings.clipboard.retentionDays) 天后清理"
             ) {
                 NeutralCapsuleMenu(
                     items: [0, 7, 30, 90, 365],
                     selection: Binding(
-                        get: { settings.retentionDays },
-                        set: { settings.retentionDays = $0; model.settingsDidChange() }
+                        get: { settings.clipboard.retentionDays },
+                        set: { settings.clipboard.retentionDays = $0; model.settingsDidChange() }
                     ),
                     title: { $0 == 0 ? "永不" : "\($0) 天" },
                     width: 100,
@@ -152,7 +152,7 @@ extension SettingsView {
                 title: "记录图片",
                 subtitle: "关掉后只收集文字"
             ) {
-                toggle(binding(\.captureImages))
+                toggle(binding(\.clipboard.captureImages))
             }
 
             GroupDivider()
@@ -165,7 +165,7 @@ extension SettingsView {
             ) {
                 NeutralCapsuleMenu(
                     items: [2, 4, 8, 16, 32].map { $0 * 1024 * 1024 },
-                    selection: binding(\.maxImageBytes),
+                    selection: binding(\.clipboard.maxImageBytes),
                     title: { "\($0 / (1024 * 1024)) MB" },
                     width: 92,
                     help: "选择单张图片的体积上限"

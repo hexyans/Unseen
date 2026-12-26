@@ -9,18 +9,18 @@ extension AppSettings {
         }
         // A backup must also be readable after startup repaired invalid values.
         payload[Key.glassOpacity] = glassOpacity
-        payload[Key.maxItems] = maxItems
-        payload[Key.retentionDays] = retentionDays
-        payload[Key.autoImportEnabled] = autoImportEnabled
-        payload[Key.autoImportKeepOriginal] = autoImportKeepOriginal
+        payload[Key.maxItems] = clipboard.maxItems
+        payload[Key.retentionDays] = clipboard.retentionDays
+        payload[Key.autoImportEnabled] = album.autoImportEnabled
+        payload[Key.autoImportKeepOriginal] = album.autoImportKeepOriginal
         // A portable profile must not reveal a private file or select an
         // unrelated picture already stored on the destination Mac.
-        payload[Key.privacyWallpaper] = (privacyWallpaper.customID == nil ? privacyWallpaper : .automatic).rawValue
-        payload[Key.privacyRequiresAuthentication] = privacyRequiresAuthentication
-        payload[Key.privacyHidesCursor] = privacyHidesCursor
-        payload[Key.privacyPreventsSleep] = privacyPreventsSleep
-        payload[Key.privacyKeepsDisplayAwake] = privacyKeepsDisplayAwake
-        for (key, value) in shortcutValues { payload[key] = value }
+        payload[Key.privacyWallpaper] = (privacy.wallpaper.customID == nil ? privacy.wallpaper : .automatic).rawValue
+        payload[Key.privacyRequiresAuthentication] = privacy.requiresAuthentication
+        payload[Key.privacyHidesCursor] = privacy.hidesCursor
+        payload[Key.privacyPreventsSleep] = privacy.preventsSleep
+        payload[Key.privacyKeepsDisplayAwake] = privacy.keepsDisplayAwake
+        for (key, value) in shortcuts.values { payload[key] = value }
         return payload
     }
 

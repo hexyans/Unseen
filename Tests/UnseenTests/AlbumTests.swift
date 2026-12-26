@@ -153,9 +153,9 @@ extension AlbumTests {
             for await _ in finish { break }
         }
         let model = AppModel(settings: settings, photos: photos, storageDirectory: root)
-        settings.watchedFolderPath = root.path
-        settings.autoImportKeepOriginal = false
-        settings.autoImportOpenPanel = true
+        settings.album.watchedFolderPath = root.path
+        settings.album.autoImportKeepOriginal = false
+        settings.album.autoImportOpenPanel = true
         var opened = false
         model.onRequestOpenPanel = { opened = true }
         model.folderWatcher.restart(watching: root.path)

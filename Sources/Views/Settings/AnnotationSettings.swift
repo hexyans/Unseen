@@ -20,20 +20,20 @@ extension SettingsView {
                 symbol: "paintpalette.fill",
                 color: .pink,
                 title: "默认颜色",
-                subtitle: settings.annotationColorHex.isEmpty
+                subtitle: settings.annotation.colorHex.isEmpty
                     ? "跟随各工具的内置颜色"
-                    : "#\(settings.annotationColorHex.uppercased())"
+                    : "#\(settings.annotation.colorHex.uppercased())"
             ) {
                 AnnotationColorSwatches(
-                    selected: AnnotationDefaults.parseHex(settings.annotationColorHex)
+                    selected: AnnotationDefaults.parseHex(settings.annotation.colorHex)
                 ) { color in
-                    settings.annotationColorHex = AnnotationDefaults.hexString(of: color)
+                    settings.annotation.colorHex = AnnotationDefaults.hexString(of: color)
                 }
                 NeutralCapsuleButton(
                     title: "跟随工具",
                     help: "让每个标注工具用它自己的内置颜色"
                 ) {
-                    settings.annotationColorHex = ""
+                    settings.annotation.colorHex = ""
                     flash("颜色已跟随工具默认值")
                 }
             }
@@ -44,13 +44,13 @@ extension SettingsView {
                 symbol: "line.diagonal",
                 color: .orange,
                 title: "默认线宽",
-                subtitle: settings.annotationLineWidth > 0
-                    ? "\(String(format: "%.1f", settings.annotationLineWidth)) pt"
+                subtitle: settings.annotation.lineWidth > 0
+                    ? "\(String(format: "%.1f", settings.annotation.lineWidth)) pt"
                     : "跟随各工具的内置线宽"
             ) {
                 NeutralCapsuleMenu(
                     items: [0.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0, 12.0],
-                    selection: binding(\.annotationLineWidth),
+                    selection: binding(\.annotation.lineWidth),
                     title: { $0 == 0 ? "跟随工具" : String(format: "%.1f pt", $0) },
                     width: 104,
                     help: "选择下一次标注的默认线宽"
@@ -67,7 +67,7 @@ extension SettingsView {
             ) {
                 NeutralCapsuleMenu(
                     items: [12.0, 14.0, 16.0, 20.0, 24.0, 32.0, 40.0],
-                    selection: binding(\.annotationFontSize),
+                    selection: binding(\.annotation.fontSize),
                     title: { "\(Int($0)) pt" },
                     width: 88,
                     help: "选择文字与备注工具的默认字号"
@@ -92,7 +92,7 @@ extension SettingsView {
     }
 
     private func annotationToolRow(_ tool: AnnotationTool) -> some View {
-        let hidden = settings.annotationHiddenTools.contains(tool.rawValue)
+        let hidden = settings.annotation.hiddenTools.contains(tool.rawValue)
         return GroupRow(
             symbol: tool.symbol,
             color: .gray,
@@ -133,7 +133,7 @@ extension SettingsView {
 
     private var orderedAnnotationTools: [AnnotationTool] {
         var order: [AnnotationTool] = []
-        for raw in settings.annotationToolOrder {
+        for raw in settings.annotation.toolOrder {
             guard let tool = AnnotationTool(rawValue: raw), !order.contains(tool) else { continue }
             order.append(tool)
         }
@@ -149,17 +149,17 @@ extension SettingsView {
         let target = index + offset
         guard order.indices.contains(target) else { return }
         order.swapAt(index, target)
-        settings.annotationToolOrder = order.map(\.rawValue)
+        settings.annotation.toolOrder = order.map(\.rawValue)
     }
 
     private func setToolHidden(_ tool: AnnotationTool, hidden: Bool) {
         guard tool != .move else { return }
-        var hiddenTools = settings.annotationHiddenTools
+        var hiddenTools = settings.annotation.hiddenTools
         if hidden {
             if !hiddenTools.contains(tool.rawValue) { hiddenTools.append(tool.rawValue) }
         } else {
             hiddenTools.removeAll { $0 == tool.rawValue }
         }
-        settings.annotationHiddenTools = hiddenTools
+        settings.annotation.hiddenTools = hiddenTools
     }
 }

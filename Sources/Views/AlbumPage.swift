@@ -39,9 +39,9 @@ struct AlbumPage: View {
                     symbol: "folder.badge.plus",
                     color: SectionPalette.album,
                     title: "监听文件夹",
-                    subtitle: model.settings.watchedFolderPath.isEmpty
+                    subtitle: model.settings.album.watchedFolderPath.isEmpty
                         ? "还没有选择"
-                        : (model.settings.watchedFolderPath as NSString).abbreviatingWithTildeInPath
+                        : (model.settings.album.watchedFolderPath as NSString).abbreviatingWithTildeInPath
                 ) {
                     HStack(spacing: 6) {
                         if model.folderWatcher.isWatching {
@@ -61,9 +61,9 @@ struct AlbumPage: View {
                     symbol: "eye.fill",
                     color: model.folderWatcher.isWatching ? .green : .gray,
                     title: "开启监听",
-                    subtitle: model.settings.autoImportEnabled
+                    subtitle: model.settings.album.autoImportEnabled
                         ? watcherStatusText
-                        : (model.settings.watchedFolderPath.isEmpty ? "开启后选择要监听的文件夹" : "关闭时不会读取任何文件")
+                        : (model.settings.album.watchedFolderPath.isEmpty ? "开启后选择要监听的文件夹" : "关闭时不会读取任何文件")
                 ) {
                     toggle(Binding(
                         get: { model.folderWatcher.isWatching },
@@ -80,8 +80,8 @@ struct AlbumPage: View {
                     subtitle: "开启后也导入子文件夹里的图片和视频"
                 ) {
                     toggle(Binding(
-                        get: { model.settings.autoImportRespectSubfolders },
-                        set: { model.settings.autoImportRespectSubfolders = $0; model.albumSettingsDidChange() }
+                        get: { model.settings.album.autoImportRespectSubfolders },
+                        set: { model.settings.album.autoImportRespectSubfolders = $0; model.albumSettingsDidChange() }
                     ))
                 }
             }
@@ -92,7 +92,7 @@ struct AlbumPage: View {
         let watcher = model.folderWatcher
         if let error = watcher.lastError { return "出错：\(error)" }
         guard watcher.isWatching else {
-            return model.settings.watchedFolderPath.isEmpty ? "先选择一个文件夹" : "未在监听"
+            return model.settings.album.watchedFolderPath.isEmpty ? "先选择一个文件夹" : "未在监听"
         }
         var parts = ["监听中"]
         if let name = watcher.lastImportedName { parts.append("最近 \(name)") }
@@ -109,13 +109,13 @@ struct AlbumPage: View {
                     symbol: "doc.badge.plus",
                     color: .teal,
                     title: "保留原文件",
-                    subtitle: model.settings.autoImportKeepOriginal
+                    subtitle: model.settings.album.autoImportKeepOriginal
                         ? "导入后文件还在原处（复制一份进相册）"
                         : "导入后删除原文件（相当于移进相册）"
                 ) {
                     toggle(Binding(
-                        get: { model.settings.autoImportKeepOriginal },
-                        set: { model.settings.autoImportKeepOriginal = $0 }
+                        get: { model.settings.album.autoImportKeepOriginal },
+                        set: { model.settings.album.autoImportKeepOriginal = $0 }
                     ))
                 }
 
@@ -125,13 +125,13 @@ struct AlbumPage: View {
                     symbol: "photo",
                     color: .indigo,
                     title: "只导入图片",
-                    subtitle: model.settings.autoImportOnlyImages
+                    subtitle: model.settings.album.autoImportOnlyImages
                         ? "仅导入图片，跳过视频"
                         : "导入图片和视频"
                 ) {
                     toggle(Binding(
-                        get: { model.settings.autoImportOnlyImages },
-                        set: { model.settings.autoImportOnlyImages = $0 }
+                        get: { model.settings.album.autoImportOnlyImages },
+                        set: { model.settings.album.autoImportOnlyImages = $0 }
                     ))
                 }
 
@@ -144,8 +144,8 @@ struct AlbumPage: View {
                     subtitle: "方便马上把刚收的截图粘出去"
                 ) {
                     toggle(Binding(
-                        get: { model.settings.autoImportOpenPanel },
-                        set: { model.settings.autoImportOpenPanel = $0 }
+                        get: { model.settings.album.autoImportOpenPanel },
+                        set: { model.settings.album.autoImportOpenPanel = $0 }
                     ))
                 }
             }
@@ -203,7 +203,7 @@ struct AlbumPage: View {
         panel.canCreateDirectories = true
         panel.prompt = "监听此文件夹"
         panel.message = "选择截图保存到的文件夹"
-        let path = (model.settings.watchedFolderPath as NSString).expandingTildeInPath
+        let path = (model.settings.album.watchedFolderPath as NSString).expandingTildeInPath
         var isDirectory: ObjCBool = false
         if !path.isEmpty, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
             panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true)

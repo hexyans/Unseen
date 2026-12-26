@@ -27,7 +27,7 @@ extension SettingsView {
                 symbol: "touchid", color: .red, title: "退出时验证身份",
                 subtitle: "使用触控 ID 或 Mac 登录密码"
             ) {
-                toggle(binding(\.privacyRequiresAuthentication))
+                toggle(binding(\.privacy.requiresAuthentication))
             }
             GroupDivider()
             GroupRow(
@@ -50,15 +50,15 @@ extension SettingsView {
 
         group("显示与电源", footer: "这些设置仅在隐私屏保期间生效。") {
             GroupRow(symbol: "cursorarrow", color: .gray, title: "隐藏鼠标指针") {
-                toggle(binding(\.privacyHidesCursor))
+                toggle(binding(\.privacy.hidesCursor))
             }
             GroupDivider()
             GroupRow(symbol: "moon", color: .indigo, title: "阻止电脑自动休眠") {
-                toggle(binding(\.privacyPreventsSleep))
+                toggle(binding(\.privacy.preventsSleep))
             }
             GroupDivider()
             GroupRow(symbol: "sun.max", color: .orange, title: "保持屏幕常亮") {
-                toggle(binding(\.privacyKeepsDisplayAwake))
+                toggle(binding(\.privacy.keepsDisplayAwake))
             }
         }
     }
@@ -71,7 +71,7 @@ struct PrivacyWallpaperPicker: View {
     @State private var pendingDeletion: PrivacyWallpaperID?
     @State private var errorMessage: String?
 
-    private var selection: PrivacyWallpaper { settings.privacyWallpaper }
+    private var selection: PrivacyWallpaper { settings.privacy.wallpaper }
 
     private func title(for choice: PrivacyWallpaper) -> String {
         guard let id = choice.customID, let index = previews.customIDs.firstIndex(of: id) else { return choice.title }
@@ -110,7 +110,7 @@ struct PrivacyWallpaperPicker: View {
             do {
                 try await previews.load()
                 if let id = selection.customID, !previews.isBusy, !previews.customIDs.contains(id) {
-                    settings.privacyWallpaper = .automatic
+                    settings.privacy.wallpaper = .automatic
                 }
             } catch {
                 errorMessage = "未能读取自定义壁纸。\(error.localizedDescription)"
@@ -166,7 +166,7 @@ struct PrivacyWallpaperPicker: View {
     private func tile(_ choice: PrivacyWallpaper, title: String) -> some View {
         let selected = selection == choice
         return VStack(spacing: 5) {
-            Button { settings.privacyWallpaper = choice } label: {
+            Button { settings.privacy.wallpaper = choice } label: {
                 WallpaperThumbnail(choice: choice, selected: selected, previews: previews)
             }
             .buttonStyle(.plain)

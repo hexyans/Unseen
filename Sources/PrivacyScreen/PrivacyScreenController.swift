@@ -55,7 +55,7 @@ final class PrivacyScreenController: NSObject {
         guard session == nil else { return }
         guard !NSScreen.screens.isEmpty else { throw StartError.unavailable }
         guard !IsSecureEventInputEnabled() else { throw StartError.secureInput }
-        if settings.privacyRequiresAuthentication,
+        if settings.privacy.requiresAuthentication,
            !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) {
             throw StartError.authentication
         }
@@ -64,16 +64,16 @@ final class PrivacyScreenController: NSObject {
         }
         guard input.start() else { throw StartError.input }
         self.input = input
-        session = PrivacySession(requiresAuthentication: settings.privacyRequiresAuthentication)
-        selection = settings.privacyWallpaper
-        shouldHideCursor = settings.privacyHidesCursor
+        session = PrivacySession(requiresAuthentication: settings.privacy.requiresAuthentication)
+        selection = settings.privacy.wallpaper
+        shouldHideCursor = settings.privacy.hidesCursor
         previousApp = NSWorkspace.shared.frontmostApplication
         previousKey = NSApp.keyWindow
         onChange?(true)
 
         var options: ProcessInfo.ActivityOptions = []
-        if settings.privacyPreventsSleep { options.insert(.idleSystemSleepDisabled) }
-        if settings.privacyKeepsDisplayAwake { options.insert(.idleDisplaySleepDisabled) }
+        if settings.privacy.preventsSleep { options.insert(.idleSystemSleepDisabled) }
+        if settings.privacy.keepsDisplayAwake { options.insert(.idleDisplaySleepDisabled) }
         if !options.isEmpty {
             activity = ProcessInfo.processInfo.beginActivity(options: options, reason: "隐私屏保")
         }

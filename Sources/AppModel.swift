@@ -72,7 +72,7 @@ final class AppModel {
         self.folderWatcher = FolderWatcher(photos: photos)
 
         let reportError: (String) -> Void = { [feedback] in feedback.message = $0 }
-        history = ClipboardStore(directory: directory, settings: settings, reportError: reportError)
+        history = ClipboardStore(directory: directory, settings: settings.clipboard, reportError: reportError)
         album = AlbumModel(
             store: AlbumStore(directory: directory.appendingPathComponent("Album", isDirectory: true)),
             history: history, photos: photos, reportError: reportError
@@ -87,7 +87,7 @@ final class AppModel {
             monitor.start()
             return
         }
-        let monitor = PasteboardMonitor(settings: settings)
+        let monitor = PasteboardMonitor(settings: settings.clipboard)
         monitor.onCapture = { [weak self] payload in
             self?.history.store(payload)
         }
@@ -153,7 +153,7 @@ final class AppModel {
     /// Put an entry back on the clipboard, and (optionally) paste it into the
     /// app the user was in before opening the panel.
     func activate(_ item: ClipItem) {
-        copy(item, paste: settings.autoPaste)
+        copy(item, paste: settings.clipboard.autoPaste)
     }
 
     func copy(_ item: ClipItem, paste: Bool) {
@@ -207,11 +207,11 @@ final class AppModel {
 
     func ignoreApp(bundleID: String) {
         guard !bundleID.isEmpty else { return }
-        settings.ignoredBundleIDs.insert(bundleID)
+        settings.clipboard.ignoredBundleIDs.insert(bundleID)
     }
 
     func unignoreApp(bundleID: String) {
-        settings.ignoredBundleIDs.remove(bundleID)
+        settings.clipboard.ignoredBundleIDs.remove(bundleID)
     }
 
     func revealStorageInFinder() {
@@ -221,7 +221,7 @@ final class AppModel {
     /// Re-apply everything after a preference import / reset.
     func preferencesDidChange() {
         settingsDidChange()
-        folderWatcher.restart(watching: settings.autoImportEnabled ? settings.watchedFolderPath : nil)
+        folderWatcher.restart(watching: settings.album.autoImportEnabled ? settings.album.watchedFolderPath : nil)
         onHotKeyChanged?()
         onRequestApplyActivationPolicy?()
     }
@@ -242,7 +242,7 @@ final class AppModel {
 
     func setAlbumWatching(_ enabled: Bool, chooseFolder: () -> URL?) {
         if enabled {
-            let path = (settings.watchedFolderPath as NSString).expandingTildeInPath
+            let path = (settings.album.watchedFolderPath as NSString).expandingTildeInPath
             var isDirectory: ObjCBool = false
             if path.isEmpty || !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
                 || !isDirectory.boolValue {
@@ -250,13 +250,13 @@ final class AppModel {
                 return
             }
         }
-        settings.autoImportEnabled = enabled
+        settings.album.autoImportEnabled = enabled
         albumSettingsDidChange()
     }
 
     func watchAlbumFolder(_ folder: URL) {
-        settings.watchedFolderPath = (folder.path as NSString).abbreviatingWithTildeInPath
-        settings.autoImportEnabled = true
+        settings.album.watchedFolderPath = (folder.path as NSString).abbreviatingWithTildeInPath
+        settings.album.autoImportEnabled = true
         albumSettingsDidChange()
     }
 
@@ -264,11 +264,11 @@ final class AppModel {
     /// a new folder, a new recursion flag or the master switch immediately
     /// instead of on the next launch.
     func albumSettingsDidChange() {
-        guard settings.autoImportEnabled, !settings.watchedFolderPath.isEmpty else {
+        guard settings.album.autoImportEnabled, !settings.album.watchedFolderPath.isEmpty else {
             folderWatcher.stop()
             return
         }
-        folderWatcher.restart(watching: settings.watchedFolderPath)
+        folderWatcher.restart(watching: settings.album.watchedFolderPath)
         // Turning the feature on is the moment to ask 照片 for add-only access:
         // doing it here means the prompt appears while the user is looking at
         // the switch, not silently on the first screenshot hours later.

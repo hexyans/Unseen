@@ -93,7 +93,7 @@ final class AppContainer {
         case .cancelPlacement: windowPlacement.cancelHotKey()
         case .privacyScreen: startPrivacyScreen()
         case .toggleKeyDisplay:
-            model.settings.keyDisplayEnabled.toggle()
+            model.settings.tools.keyDisplayEnabled.toggle()
             onMenuChanged?()
         case .toggleCamera: capture.toggleCameraOverlay()
         case .recoverRecording: recoverRecording()

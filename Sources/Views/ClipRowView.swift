@@ -104,7 +104,7 @@ struct ClipRowView: View {
         )
         .contextMenu { menuItems }
         .onHover { hovering in onHoverChange?(hovering) }
-        .help("点击即复制\(model.settings.autoPaste ? "并粘贴到上一个 App" : "")")
+        .help("点击即复制\(model.settings.clipboard.autoPaste ? "并粘贴到上一个 App" : "")")
     }
 
     @ViewBuilder
@@ -126,7 +126,7 @@ struct ClipRowView: View {
     @ViewBuilder
     private var menuItems: some View {
         Button("复制") { model.copy(item, paste: false) }
-        Button(model.settings.autoPaste ? "粘贴到当前 App" : "粘贴到当前 App（需在设置中开启）") {
+        Button(model.settings.clipboard.autoPaste ? "粘贴到当前 App" : "粘贴到当前 App（需在设置中开启）") {
             model.copy(item, paste: true)
         }
         if let onPreview {

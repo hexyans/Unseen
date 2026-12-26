@@ -295,9 +295,9 @@ final class CaptureOverlayController {
                 autoConfirmOnSelectionEnd: autoConfirmOnSelectionEnd,
                 startsInWindowPick: startsInWindowPick,
                 windowPickEnabled: windowPickEnabled,
-                showLoupe: settings?.showLoupe ?? true,
+                showLoupe: settings?.capture.showLoupe ?? true,
                 scrollMode: autoConfirmAsScroll,
-                scrollPreviewEnabled: settings?.scrollCaptureShowsHUD ?? true,
+                scrollPreviewEnabled: settings?.capture.scrollCaptureShowsHUD ?? true,
                 externalScrollControls: true,
                 recordingMode: recordingMode,
                 settings: settings

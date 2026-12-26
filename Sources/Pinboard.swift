@@ -353,7 +353,7 @@ final class Pinboard {
         panel.pinState = state
         Self.installWheelGestures(
             on: panel,
-            settings: model?.settings,
+            settings: model?.settings.pinboard,
             zoom: { [weak self] delta in self?.zoom(id, by: delta) },
             opacity: { [weak self] delta in self?.adjustOpacity(id, by: delta) }
         )
@@ -385,15 +385,15 @@ final class Pinboard {
     /// the live preferences, so no rebuild is needed).
     static func installWheelGestures(
         on panel: PinnedImagePanel,
-        settings: AppSettings?,
+        settings: PinboardPreferences?,
         zoom: @escaping (CGFloat) -> Void,
         opacity: @escaping (CGFloat) -> Void
     ) {
-        panel.isScrollInverted = { [weak settings] in settings?.pinScrollInverted ?? false }
+        panel.isScrollInverted = { [weak settings] in settings?.scrollInverted ?? false }
         panel.isCommandScrollOpacityEnabled = { [weak settings] in
-            settings?.pinCommandScrollOpacity ?? false
+            settings?.commandScrollOpacity ?? false
         }
-        panel.isScrollZoomEnabled = { [weak settings] in settings?.pinScrollZoom ?? true }
+        panel.isScrollZoomEnabled = { [weak settings] in settings?.scrollZoom ?? true }
         panel.onScrollZoom = zoom
         panel.onScrollOpacity = opacity
     }

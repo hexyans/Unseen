@@ -6,7 +6,7 @@ import Observation
 final class ClipboardStore {
     let selection = HistorySelection()
     let storageURL: URL
-    private let settings: AppSettings
+    private let settings: ClipboardPreferences
     private let reportError: (String) -> Void
     var isAvailable: Bool { database != nil }
     var items: [ClipItem] { selection.items }
@@ -29,7 +29,7 @@ final class ClipboardStore {
         return cache
     }()
 
-    init(directory: URL, settings: AppSettings, reportError: @escaping (String) -> Void) {
+    init(directory: URL, settings: ClipboardPreferences, reportError: @escaping (String) -> Void) {
         self.settings = settings
         self.reportError = reportError
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -72,7 +72,7 @@ final class PrivacyWallpaperPreviews {
         }
         if let first = added.last {
             customIDs.insert(contentsOf: added.reversed(), at: 0)
-            settings.privacyWallpaper = .custom(first)
+            settings.privacy.wallpaper = .custom(first)
         }
         return failures
     }
@@ -82,7 +82,7 @@ final class PrivacyWallpaperPreviews {
         isBusy = true
         defer { isBusy = false }
         try await Task.detached(priority: .userInitiated) { try store.remove(id) }.value
-        if settings.privacyWallpaper == .custom(id) { settings.privacyWallpaper = .automatic }
+        if settings.privacy.wallpaper == .custom(id) { settings.privacy.wallpaper = .automatic }
         customIDs.removeAll { $0 == id }
         thumbnails.removeObject(forKey: PrivacyWallpaper.custom(id).rawValue as NSString)
     }
