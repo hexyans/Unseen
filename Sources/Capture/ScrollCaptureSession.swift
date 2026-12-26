@@ -45,7 +45,7 @@ final class ScrollCaptureSession {
         case review(String)
         case cancelled(String?)
         case renderFailed
-        case copyCurrent(CapturedScreenshot)
+        case copyCurrent(EditorCopySession.Request)
         case deliver(CapturedScreenshot, CaptureToolbarAction, CGRect)
     }
 
@@ -173,22 +173,31 @@ final class ScrollCaptureSession {
         controller.resume()
     }
 
-    /// A region change replaces the stitch worker. Ignore a snapshot that
-    /// finished on an older worker, even if the user moved the box back.
+    /// The box moves immediately, while the sampler waits for the drag to
+    /// settle. Only start a copy when both describe the same pixels.
     private func copyCurrent(_ annotations: [Annotation]) {
+        guard let view, let local = view.committedRect,
+              CaptureOverlayController.globalRect(local, on: controller.screen) == controller.region else { return }
+        let revision = view.selectionRevision
         let generation = controller.generation
         let scale = max(controller.screen.backingScaleFactor, 1)
-        Task { @MainActor [weak self, controller] in
+        let isCurrent = { @MainActor [weak self] in
+            guard let self else { return false }
+            return controller.generation == generation && self.view?.selectionRevision == revision
+        }
+        let request = EditorCopySession.Request(isCurrent: isCurrent, render: { [weak self, controller] in
             let image = await controller.snapshot()
-            guard let self, controller.generation == generation else { return }
+            try Task.checkCancellation()
+            guard let self, isCurrent() else { throw CancellationError() }
             guard let image else {
                 NSSound.beep()
-                return
+                throw CancellationError()
             }
             let raw = CapturedScreenshot(image: image, scale: scale)
-            guard let shot = self.flatten(raw, annotations: annotations) else { return }
-            self.onEvent(self, .copyCurrent(shot))
-        }
+            guard let shot = self.flatten(raw, annotations: annotations) else { throw CancellationError() }
+            return shot
+        })
+        onEvent(self, .copyCurrent(request))
     }
 
     func request(_ action: CaptureToolbarAction) {

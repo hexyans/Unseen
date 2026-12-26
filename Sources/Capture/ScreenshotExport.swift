@@ -1,6 +1,6 @@
 import AppKit
 
-enum ScreenshotFormat: String {
+enum ScreenshotFormat: String, Sendable {
     case png, jpg
 
     init(setting: String) {
@@ -12,45 +12,85 @@ enum ScreenshotFormat: String {
     }
 }
 
-/// One rendered frame, shared by all destinations of a single action. PNG
-/// encoding is expensive for long captures, so retain it only for this delivery.
-@MainActor
-final class ScreenshotExport {
-    private let shot: CapturedScreenshot
-    private var cachedPNG: Data?
-
-    init(_ shot: CapturedScreenshot) {
-        self.shot = shot
-    }
-
-    func encodedData(format: ScreenshotFormat) throws -> Data {
-        if format == .png, let cachedPNG { return cachedPNG }
-        let representation = NSBitmapImageRep(cgImage: shot.image)
-        // Embed logical size in DPI so a 1600×1200 px Retina capture inserts
-        // into other apps at the selected 800×600 pt rather than twice the size.
-        representation.size = shot.pointSize
-        let data: Data?
-        switch format {
-        case .jpg:
-            data = representation.representation(
+/// Serialize large bitmaps off the main actor. Only immutable pixels and
+/// encoded data cross this boundary. Each bitmap representation stays local.
+actor ScreenshotEncoder {
+    func prepare(
+        _ source: CapturedScreenshot,
+        decoration: ScreenshotDecoration,
+        for destination: ScreenshotExport.Destination
+    ) throws -> ScreenshotExport {
+        try Task.checkCancellation()
+        return try autoreleasepool {
+            let format: ScreenshotFormat?
+            let copy: Bool
+            switch destination {
+            case .clipboard: (format, copy) = (nil, true)
+            case .file(let type, let alsoCopy): (format, copy) = (type, alsoCopy)
+            case .pin: (format, copy) = (nil, false)
+            }
+            let shot = decorated(source, style: decoration, opaque: format == .jpg)
+            try Task.checkCancellation()
+            if destination == .pin {
+                return ScreenshotExport(shot: shot, png: nil, jpeg: nil, tiff: nil)
+            }
+            let bitmap = NSBitmapImageRep(cgImage: shot.image)
+            // Preserve the selected point size when another app reads the DPI.
+            bitmap.size = shot.pointSize
+            let png = copy || format == .png ? bitmap.representation(using: .png, properties: [:]) : nil
+            try Task.checkCancellation()
+            let jpeg = format == .jpg ? bitmap.representation(
                 using: .jpeg,
                 properties: [.compressionFactor: 0.9, .fallbackBackgroundColor: NSColor.white]
-            )
-        case .png:
-            data = representation.representation(using: .png, properties: [:])
-            cachedPNG = data
+            ) : nil
+            try Task.checkCancellation()
+            return ScreenshotExport(shot: shot, png: png, jpeg: jpeg, tiff: copy ? bitmap.tiffRepresentation : nil)
         }
-        guard let data else { throw CaptureError.encodingFailed }
+    }
+
+    private func decorated(
+        _ shot: CapturedScreenshot, style: ScreenshotDecoration, opaque: Bool
+    ) -> CapturedScreenshot {
+        let decoration = ScreenshotDecorator.exportStyle(style, for: shot.contour)
+        guard decoration.isActive else { return shot }
+        let image = ScreenshotDecorator.render(
+            shot.image, scale: shot.scale, decoration: decoration, background: opaque ? .white : nil
+        )
+        DebugLog.log(
+            "export: decorated \(shot.image.width)×\(shot.image.height) → "
+            + "\(image.width)×\(image.height) radius=\(decoration.cornerRadius) "
+            + "shadow=\(decoration.shadowSize)"
+        )
+        return CapturedScreenshot(image: image, scale: shot.scale)
+    }
+}
+
+/// A single delivery can publish the same PNG to both a file and the clipboard.
+struct ScreenshotExport: Sendable {
+    enum Destination: Sendable, Equatable {
+        case clipboard
+        case file(ScreenshotFormat, copy: Bool)
+        case pin
+    }
+
+    let shot: CapturedScreenshot
+    fileprivate let png: Data?
+    fileprivate let jpeg: Data?
+    let tiff: Data?
+
+    func encodedData(format: ScreenshotFormat) throws -> Data {
+        guard let data = format == .png ? png : jpeg else { throw CaptureError.encodingFailed }
         return data
     }
 
+    @MainActor
     func copy(to pasteboard: NSPasteboard) {
         // Leave the monitor's change count untouched so the copy enters history.
         let item = NSPasteboardItem()
-        if let png = try? encodedData(format: .png) {
+        if let png {
             item.setData(png, forType: .png)
         }
-        if let tiff = shot.nsImage.tiffRepresentation {
+        if let tiff {
             item.setData(tiff, forType: .tiff)
         }
         pasteboard.clearContents()
@@ -85,11 +125,15 @@ final class ScreenshotExport {
 extension CaptureCoordinator {
     static func saveNewScreenshot(
         _ shot: CapturedScreenshot, in directory: URL, format: String, timestamp: String = fileNameTimestamp()
-    ) throws -> URL {
-        try ScreenshotExport(shot).saveNew(in: directory, format: .init(setting: format), timestamp: timestamp)
+    ) async throws -> URL {
+        let type = ScreenshotFormat(setting: format)
+        let export = try await ScreenshotEncoder().prepare(shot, decoration: .none, for: .file(type, copy: false))
+        return try export.saveNew(in: directory, format: type, timestamp: timestamp)
     }
 
-    static func writeScreenshot(_ shot: CapturedScreenshot, to url: URL, format: String) throws {
-        try ScreenshotExport(shot).write(to: url, format: .init(setting: format))
+    static func writeScreenshot(_ shot: CapturedScreenshot, to url: URL, format: String) async throws {
+        let type = ScreenshotFormat(setting: format)
+        let export = try await ScreenshotEncoder().prepare(shot, decoration: .none, for: .file(type, copy: false))
+        try export.write(to: url, format: type)
     }
 }

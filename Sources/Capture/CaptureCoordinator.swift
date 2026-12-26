@@ -59,7 +59,10 @@ final class CaptureCoordinator {
     private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
     private let capturePasteboard: NSPasteboard
-    private var overlay: CaptureOverlayController?
+    private let editorCopy = EditorCopySession()
+    private var overlay: CaptureOverlayController? {
+        didSet { if oldValue !== overlay { editorCopy.cancel() } }
+    }
     /// Retained while the instant-capture confirmation ring fades out.
     private var instantCue: InstantCaptureCueController?
     /// Retained while the OCR result card is on screen; closing it releases.
@@ -92,7 +95,7 @@ final class CaptureCoordinator {
     /// session is live and once on each transition.
     @ObservationIgnored var onRecordingChanged: ((RecordingState, String) -> Void)?
 
-    /// True while ScreenCaptureKit is working, so a second hotkey press cannot
+    /// True while acquiring or delivering a capture, so another hotkey cannot
     /// stack two captures.
     private var captureInProgress = false
     var isBusy: Bool { captureInProgress || recording.isBusy || ocrTask != nil }
@@ -221,20 +224,24 @@ final class CaptureCoordinator {
             do {
                 let session = InstantCaptureSession(preferences: settings.capture)
                 let frame = try await session.capture(kind, pointer: pointer, candidates: candidates)
-                return deliverInstant(frame, kind: kind)
+                return try await deliverInstant(frame, kind: kind)
             } catch {
                 return refuseInstant(kind, message: error.localizedDescription, error: error)
             }
         }
     }
 
-    private func deliverInstant(_ frame: InstantCaptureSession.Frame, kind: InstantCaptureKind) -> InstantCaptureResult {
+    private func deliverInstant(
+        _ frame: InstantCaptureSession.Frame, kind: InstantCaptureKind
+    ) async throws -> InstantCaptureResult {
         let shot = frame.shot
         let point = frame.point
         let windowNumber = frame.windowNumber
-        let saved = deliveryService.deliverInstant(shot)
+        let soundEnabled = settings.capture.instantCaptureSound
+        let cueEnabled = settings.capture.instantCaptureVisualCue
+        let saved = try await deliveryService.deliverInstant(shot)
 
-        if settings.capture.instantCaptureSound {
+        if soundEnabled {
             if let sound = NSSound(named: NSSound.Name("Grab")) {
                 sound.play()
             } else {
@@ -242,7 +249,7 @@ final class CaptureCoordinator {
             }
         }
 
-        if settings.capture.instantCaptureVisualCue, let screen = InstantCaptureSession.screen(under: point) {
+        if cueEnabled, let screen = InstantCaptureSession.screen(under: point) {
             let cue = InstantCaptureCueController()
             cue.show(at: point, on: screen, windowFrame: frame.windowFrame)
             instantCue = cue
@@ -450,6 +457,7 @@ final class CaptureCoordinator {
 
     /// Repeated presses select, stop, then confirm the current result.
     func startScroll() {
+        guard !captureInProgress else { return }
         if let scroll {
             if scroll.controller.isRunning {
                 DebugLog.log("capture: stop scroll (hotkey)")
@@ -482,6 +490,7 @@ final class CaptureCoordinator {
 
     private func beginScroll(_ rect: CGRect, screen: NSScreen, view: CaptureOverlayView) {
         guard let overlay else { return }
+        editorCopy.cancel()
         scroll?.abandon()
         let session = ScrollCaptureSession(
             region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
@@ -513,12 +522,8 @@ final class CaptureCoordinator {
             restoreFocusAfterCapture()
         case .renderFailed:
             report(AnnotationRenderError())
-        case .copyCurrent(let shot):
-            deliveryService.copyKeeping(shot)
-            lastErrorMessage = nil
-            lastMessage = "已拷贝当前长图（可继续滚动）"
-            playCaptureSoundIfEnabled()
-            DebugLog.log("scroll: copy-current \(shot.image.width)×\(shot.image.height)")
+        case .copyCurrent(let request):
+            handleCopyKeeping(request, message: "已拷贝当前长图（可继续滚动）")
         case .deliver(let shot, let action, let region):
             deliverScroll(shot, action: action, region: region)
         }
@@ -540,27 +545,34 @@ final class CaptureCoordinator {
         action: CaptureToolbarAction,
         region: CGRect?
     ) {
-        guard let delivery = CaptureDelivery(action: action), let surface = overlay, let session = scroll else { return }
-        surface.suspendScrollControls()
-        do {
-            try deliver(shot, as: delivery, pinFrame: delivery == .pin ? nil : region)
-        } catch is SavePanelCancelled {
-            guard overlay === surface, scroll === session else { return }
-            lastMessage = "已取消保存，可继续编辑长图"
-            lastErrorMessage = nil
-            surface.restoreScrollControls()
-            return
-        } catch {
-            guard overlay === surface, scroll === session else { return }
-            report(error)
-            guard overlay === surface, scroll === session else { return }
-            surface.restoreScrollControls()
-            return
+        guard !captureInProgress, let delivery = CaptureDelivery(action: action),
+              let surface = overlay, let session = scroll else { return }
+        let generation = session.controller.generation
+        let isCurrent = {
+            self.overlay === surface && self.scroll === session && session.controller.generation == generation
         }
-        guard overlay === surface, scroll === session else { return }
-        closeScrollOverlay()
-        if delivery != .ocr {
-            restoreFocusAfterCapture()
+        editorCopy.cancel()
+        captureInProgress = true
+        surface.suspendScrollControls()
+        Task { @MainActor in
+            defer { captureInProgress = false }
+            do {
+                try await deliver(shot, as: delivery, pinFrame: delivery == .pin ? nil : region, isCurrent: isCurrent)
+            } catch {
+                guard isCurrent() else { return }
+                if error is SavePanelCancelled {
+                    lastMessage = "已取消保存，可继续编辑长图"
+                    lastErrorMessage = nil
+                } else {
+                    report(error)
+                }
+                guard isCurrent() else { return }
+                surface.restoreScrollControls()
+                return
+            }
+            guard isCurrent() else { return }
+            closeScrollOverlay()
+            if delivery != .ocr { restoreFocusAfterCapture() }
         }
     }
 
@@ -703,6 +715,7 @@ final class CaptureCoordinator {
             return
         }
 
+        editorCopy.cancel()
         recording.start(
             screen: screen, region: region, overlay: overlay,
             configuration: settings.recording.configuration,
@@ -898,9 +911,9 @@ final class CaptureCoordinator {
         controller.onRecordingCancel = { [weak self] in
             self?.cancelRecording()
         }
-        controller.onCopyKeeping = { [weak self, weak controller] rect, annotations, shot in
+        controller.onCopyKeeping = { [weak self, weak controller] request in
             guard let self, let controller, self.overlay === controller else { return }
-            self.handleCopyKeeping(rect, annotations: annotations, shot: shot)
+            self.handleCopyKeeping(request, message: "已拷贝并保留（可继续编辑）")
         }
         controller.onWindowsConfirmed = { [weak self, weak controller] selection, snapshot in
             guard let self, let controller, self.overlay === controller else { return }
@@ -983,27 +996,17 @@ final class CaptureCoordinator {
         )
     }
 
-    /// "Copy and keep" never closes the overlay, so it does not go through
-    /// `handleRegion`. The controller supplies the pixels (startup snapshot).
-    private func handleCopyKeeping(
-        _ rect: CGRect,
-        annotations: [Annotation],
-        shot: CapturedScreenshot?
-    ) {
-        let flattened: CapturedScreenshot
-        do {
-            flattened = try RegionCaptureSession.render(shot, annotations: annotations)
-        } catch {
-            report(error)
-            return
+    private func handleCopyKeeping(_ request: EditorCopySession.Request, message: String) {
+        guard !isBusy else { return }
+        editorCopy.start(request, using: deliveryService) { [weak self] in
+            guard let self else { return }
+            lastErrorMessage = nil
+            lastMessage = message
+            playCaptureSoundIfEnabled()
+            DebugLog.log("capture: copy-keeping")
+        } onError: { [weak self] error in
+            self?.report(error)
         }
-        deliveryService.copyKeeping(flattened)
-        lastErrorMessage = nil
-        lastMessage = "已拷贝并保留（可继续编辑）"
-        playCaptureSoundIfEnabled()
-        DebugLog.log(
-            "capture: copy-keeping \(NSStringFromRect(rect)) annotations=\(annotations.count)"
-        )
     }
 
     private func handleRegion(
@@ -1022,12 +1025,13 @@ final class CaptureCoordinator {
             "capture: region \(NSStringFromRect(rect)) action=\(action.rawValue) "
             + "annotations=\(annotations.count)"
         )
+        editorCopy.cancel()
         captureInProgress = true
         Task { @MainActor in
             defer { captureInProgress = false }
             let session = RegionCaptureSession(surface: surface, isCurrent: { self.overlay === surface })
             let outcome = await session.confirm(rect, annotations: annotations, snapshot: snapshot) { shot in
-                try deliver(shot, as: delivery, pinFrame: rect)
+                try await deliver(shot, as: delivery, pinFrame: rect, isCurrent: session.isCurrent)
             } onError: { error in
                 if error is SavePanelCancelled {
                     lastMessage = "已取消保存，可继续编辑"
@@ -1077,7 +1081,7 @@ final class CaptureCoordinator {
             }
             do {
                 let result = try await session.capture(includeCursor: { settings.capture.cursor })
-                try deliver(result.shot, as: .copy, pinFrame: result.frame)
+                try await deliver(result.shot, as: .copy, pinFrame: result.frame)
             } catch {
                 report(error, title: session.errorTitle)
             }
@@ -1089,10 +1093,14 @@ final class CaptureCoordinator {
     private func deliver(
         _ shot: CapturedScreenshot,
         as delivery: CaptureDelivery,
-        pinFrame: CGRect?
-    ) throws {
+        pinFrame: CGRect?,
+        isCurrent: () -> Bool = { true }
+    ) async throws {
+        let result = try await deliveryService.deliver(
+            shot, as: delivery, pinFrame: pinFrame, isCurrent: isCurrent, chooseDestination: askForSaveURL
+        )
+        guard isCurrent() else { throw CancellationError() }
         lastErrorMessage = nil
-        let result = try deliveryService.deliver(shot, as: delivery, pinFrame: pinFrame, chooseDestination: askForSaveURL)
         switch result {
         case .recognize(let raw):
             presentOCR(for: raw)
@@ -1103,12 +1111,11 @@ final class CaptureCoordinator {
         }
     }
 
-    func saveScreenshotForTesting(_ shot: CapturedScreenshot, chooseLocation: Bool = false) throws {
-        try deliver(shot, as: chooseLocation ? .saveAs : .save, pinFrame: nil)
+    func saveScreenshotForTesting(_ shot: CapturedScreenshot, chooseLocation: Bool = false) async throws {
+        try await deliver(shot, as: chooseLocation ? .saveAs : .save, pinFrame: nil)
     }
 
-    /// The region/scroll delivery finishes synchronously. Recognition has its
-    /// own lifetime so the capture's defer cannot release a later OCR job.
+    /// Recognition has its own lifetime, independent of the capture task.
     private func presentOCR(for shot: CapturedScreenshot) {
         ocrTask?.cancel()
         ocrWindow?.onClose = nil
