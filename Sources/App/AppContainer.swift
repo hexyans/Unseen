@@ -27,7 +27,9 @@ final class AppContainer {
         quickLook = QuickLookController(model: model)
         panelController = PanelController(model: model, quickLook: quickLook)
         mainWindow = MainWindowController(model: model, navigation: navigation)
-        capture = CaptureCoordinator(model: model)
+        capture = CaptureCoordinator(settings: model.settings) { [pinboard = model.pinboard] image, frame in
+            pinboard.pinImage(image, preferredFrame: frame)
+        }
 
         privacyScreen.wallpapers.start(settings: model.settings)
         privacyScreen.onChange = { [weak self] covered in

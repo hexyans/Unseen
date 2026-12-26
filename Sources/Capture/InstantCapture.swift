@@ -3,9 +3,7 @@ import QuartzCore
 
 /// The two zero-UI capture entries.
 ///
-/// `CaptureMode.window` dispatches into `.window` here, so the mode and the
-/// `⌃⌥⌘W` hot key share one pipeline: no selection surface, no confirmation.
-/// `.fullScreen` keeps its own direct path in `CaptureCoordinator`.
+/// These bypass the confirmation overlay used by `CaptureMode.window`.
 enum InstantCaptureKind: String, CaseIterable, Equatable, Sendable {
     /// The front-most normal window under the pointer (fallback: its screen).
     case window
