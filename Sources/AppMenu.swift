@@ -353,7 +353,7 @@ enum AppMenuBuilder {
                 "",
                 target: target
             )
-            item.state = settings.keyDisplayEnabled ? .on : .off
+            item.state = settings.tools.keyDisplayEnabled ? .on : .off
             return item
 
         case .camera:
@@ -364,7 +364,7 @@ enum AppMenuBuilder {
                 "",
                 target: target
             )
-            item.state = settings.cameraOverlayEnabled ? .on : .off
+            item.state = settings.tools.cameraOverlayEnabled ? .on : .off
             return item
 
         case .privacyScreen:

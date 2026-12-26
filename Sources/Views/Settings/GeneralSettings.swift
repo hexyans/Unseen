@@ -175,8 +175,8 @@ extension SettingsView {
                 subtitle: "关掉后只能从菜单栏图标打开"
             ) {
                 toggle(Binding(
-                    get: { settings.hotKeyEnabled },
-                    set: { settings.hotKeyEnabled = $0; model.hotKeySettingsDidChange() }
+                    get: { settings.shortcuts.hotKeyEnabled },
+                    set: { settings.shortcuts.hotKeyEnabled = $0; model.hotKeySettingsDidChange() }
                 ))
             }
 
@@ -189,8 +189,8 @@ extension SettingsView {
                 subtitle: "关掉后仍可从菜单钉住"
             ) {
                 toggle(Binding(
-                    get: { settings.pinHotKeyEnabled },
-                    set: { settings.pinHotKeyEnabled = $0; model.hotKeySettingsDidChange() }
+                    get: { settings.shortcuts.pinHotKeyEnabled },
+                    set: { settings.shortcuts.pinHotKeyEnabled = $0; model.hotKeySettingsDidChange() }
                 ))
             }
 
@@ -204,7 +204,7 @@ extension SettingsView {
                     ? "已授权辅助功能，回车会直接粘贴到原来的 App"
                     : "需要辅助功能权限；未授权时只复制"
             ) {
-                toggle(binding(\.autoPaste))
+                toggle(binding(\.clipboard.autoPaste))
             }
 
             GroupDivider()
@@ -213,11 +213,11 @@ extension SettingsView {
                 symbol: "timer",
                 color: .orange,
                 title: "剪贴板监测间隔",
-                subtitle: "\(String(format: "%.1f", settings.pollInterval)) 秒"
+                subtitle: "\(String(format: "%.1f", settings.clipboard.pollInterval)) 秒"
             ) {
                 NeutralCapsuleMenu(
                     items: [0.2, 0.4, 0.8, 1.5],
-                    selection: binding(\.pollInterval),
+                    selection: binding(\.clipboard.pollInterval),
                     title: { String(format: "%.1f 秒", $0) },
                     width: 92,
                     help: "选择剪贴板监测的轮询间隔"
@@ -229,7 +229,7 @@ extension SettingsView {
     private var generalPinGroup: some View {
         group("钉图") {
             GroupRow(symbol: "pin.fill", color: .pink, title: "滚轮缩放钉图") {
-                toggle(binding(\.pinScrollZoom))
+                toggle(binding(\.pinboard.scrollZoom))
             }
 
             GroupDivider()
@@ -240,7 +240,7 @@ extension SettingsView {
                 title: "指针反转",
                 subtitle: "上滑放大、下滑缩小（默认下滑放大）"
             ) {
-                toggle(binding(\.pinScrollInverted))
+                toggle(binding(\.pinboard.scrollInverted))
             }
 
             GroupDivider()
@@ -251,7 +251,7 @@ extension SettingsView {
                 title: "⌘ + 滚轮调整钉图不透明度",
                 subtitle: "20%–100%，松开 ⌘ 立刻回到缩放"
             ) {
-                toggle(binding(\.pinCommandScrollOpacity))
+                toggle(binding(\.pinboard.commandScrollOpacity))
             }
         }
     }

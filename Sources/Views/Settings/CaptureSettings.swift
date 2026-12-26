@@ -23,13 +23,13 @@ extension SettingsView {
                 symbol: "rectangle.dashed",
                 color: .green,
                 title: "默认截图模式",
-                subtitle: settings.defaultCaptureModeValue.detail
+                subtitle: settings.capture.defaultCaptureModeValue.detail
             ) {
                 NeutralSegmentedControl(
                     items: CaptureMode.allCases,
                     selection: Binding(
-                        get: { settings.defaultCaptureModeValue },
-                        set: { settings.defaultCaptureMode = $0.rawValue }
+                        get: { settings.capture.defaultCaptureModeValue },
+                        set: { settings.capture.defaultCaptureMode = $0.rawValue }
                     ),
                     title: { mode in
                         switch mode {
@@ -56,9 +56,9 @@ extension SettingsView {
                 subtitle: "关掉后区域截图只从菜单触发"
             ) {
                 toggle(Binding(
-                    get: { settings.screenshotHotKeyEnabled },
+                    get: { settings.shortcuts.screenshotHotKeyEnabled },
                     set: {
-                        settings.screenshotHotKeyEnabled = $0
+                        settings.shortcuts.screenshotHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -88,7 +88,7 @@ extension SettingsView {
                 color: .mint,
                 title: "显示十字线"
             ) {
-                toggle(binding(\.showCrosshair))
+                toggle(binding(\.capture.showCrosshair))
             }
 
             GroupDivider()
@@ -99,13 +99,13 @@ extension SettingsView {
                 title: "显示放大镜",
                 subtitle: "框选时显示指针附近的像素和色值"
             ) {
-                toggle(binding(\.showLoupe))
+                toggle(binding(\.capture.showLoupe))
             }
 
             GroupDivider()
 
             GroupRow(symbol: "cursorarrow", color: .teal, title: "截取光标") {
-                toggle(binding(\.captureCursor))
+                toggle(binding(\.capture.cursor))
             }
 
             GroupDivider()
@@ -115,7 +115,7 @@ extension SettingsView {
                 color: .purple,
                 title: "截图提示音"
             ) {
-                toggle(binding(\.captureSound))
+                toggle(binding(\.capture.sound))
             }
         }
     }
@@ -128,7 +128,7 @@ extension SettingsView {
             GroupRow(symbol: "doc.badge.gearshape", color: .blue, title: "保存格式") {
                 NeutralSegmentedControl(
                     items: ["png", "jpg"],
-                    selection: binding(\.captureFormat),
+                    selection: binding(\.capture.format),
                     title: { $0 == "png" ? "PNG" : "JPEG" }
                 )
             }
@@ -141,7 +141,7 @@ extension SettingsView {
                 title: "保存时同时拷贝",
                 subtitle: "保存截图后，立即可粘贴这张图片"
             ) {
-                toggle(binding(\.captureSaveAlsoCopy))
+                toggle(binding(\.capture.saveAlsoCopy))
             }
 
             GroupDivider()
@@ -183,14 +183,14 @@ extension SettingsView {
                 title: "截图圆角",
                 subtitle: "只作用于拷贝 / 保存 / 钉图的导出图"
             ) {
-                toggle(binding(\.captureCornerRadiusEnabled))
+                toggle(binding(\.capture.cornerRadiusEnabled))
             }
 
-            if settings.captureCornerRadiusEnabled {
+            if settings.capture.cornerRadiusEnabled {
                 GroupDivider()
                 exportSlider(
                     title: "圆角半径",
-                    value: binding(\.captureCornerRadius),
+                    value: binding(\.capture.cornerRadius),
                     range: 0...AppSettings.maxExportCornerRadius,
                     unit: "pt"
                 )
@@ -204,10 +204,10 @@ extension SettingsView {
                 title: "截图阴影",
                 subtitle: "在导出图四周留出投影空间，覆盖层预览不受影响"
             ) {
-                toggle(binding(\.captureShadowEnabled))
+                toggle(binding(\.capture.shadowEnabled))
             }
 
-            if settings.captureShadowEnabled {
+            if settings.capture.shadowEnabled {
                 GroupDivider()
                 GroupRow(
                     symbol: "circle.lefthalf.filled",
@@ -217,7 +217,7 @@ extension SettingsView {
                 ) {
                     NeutralSegmentedControl(
                         items: ScreenshotShadowStyle.allCases,
-                        selection: binding(\.captureShadowStyle),
+                        selection: binding(\.capture.shadowStyle),
                         title: { $0.title }
                     )
                 }
@@ -225,7 +225,7 @@ extension SettingsView {
                 GroupDivider()
                 exportSlider(
                     title: "阴影强度",
-                    value: binding(\.captureShadowSize),
+                    value: binding(\.capture.shadowSize),
                     range: 1...AppSettings.maxExportShadowSize,
                     unit: "pt"
                 )
@@ -310,9 +310,9 @@ extension SettingsView {
                 subtitle: "关掉后只从菜单「截图 → 套壳 / 美化」触发"
             ) {
                 toggle(Binding(
-                    get: { settings.beautifyHotKeyEnabled },
+                    get: { settings.shortcuts.beautifyHotKeyEnabled },
                     set: {
-                        settings.beautifyHotKeyEnabled = $0
+                        settings.shortcuts.beautifyHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -350,9 +350,9 @@ extension SettingsView {
                 subtitle: "从菜单「截图 → 窗口截图」也能进入"
             ) {
                 toggle(Binding(
-                    get: { settings.windowHotKeyEnabled },
+                    get: { settings.shortcuts.windowHotKeyEnabled },
                     set: {
-                        settings.windowHotKeyEnabled = $0
+                        settings.shortcuts.windowHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -376,9 +376,9 @@ extension SettingsView {
                 title: "启用即时窗口快捷键"
             ) {
                 toggle(Binding(
-                    get: { settings.instantWindowHotKeyEnabled },
+                    get: { settings.shortcuts.instantWindowHotKeyEnabled },
                     set: {
-                        settings.instantWindowHotKeyEnabled = $0
+                        settings.shortcuts.instantWindowHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -417,11 +417,11 @@ extension SettingsView {
                 subtitle: "居中选区，仍可微调"
             ) {
                 HStack(spacing: 5) {
-                    TextField("宽", value: binding(\.presetCaptureWidth), format: .number)
+                    TextField("宽", value: binding(\.capture.presetCaptureWidth), format: .number)
                         .multilineTextAlignment(.center)
                         .neutralCapsuleField(width: 58)
                     Text("×").foregroundStyle(.secondary)
-                    TextField("高", value: binding(\.presetCaptureHeight), format: .number)
+                    TextField("高", value: binding(\.capture.presetCaptureHeight), format: .number)
                         .multilineTextAlignment(.center)
                         .neutralCapsuleField(width: 58)
                 }
@@ -452,9 +452,9 @@ extension SettingsView {
                 subtitle: "从菜单「截图 → 全屏截图」也能进入"
             ) {
                 toggle(Binding(
-                    get: { settings.fullScreenHotKeyEnabled },
+                    get: { settings.shortcuts.fullScreenHotKeyEnabled },
                     set: {
-                        settings.fullScreenHotKeyEnabled = $0
+                        settings.shortcuts.fullScreenHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -478,9 +478,9 @@ extension SettingsView {
                 title: "启用即时全屏快捷键"
             ) {
                 toggle(Binding(
-                    get: { settings.instantFullScreenHotKeyEnabled },
+                    get: { settings.shortcuts.instantFullScreenHotKeyEnabled },
                     set: {
-                        settings.instantFullScreenHotKeyEnabled = $0
+                        settings.shortcuts.instantFullScreenHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -509,7 +509,7 @@ extension SettingsView {
                 title: "提示音",
                 subtitle: "截完后播一下系统 Grab 声，默认开启"
             ) {
-                toggle(binding(\.instantCaptureSound))
+                toggle(binding(\.capture.instantCaptureSound))
             }
 
             GroupDivider()
@@ -520,7 +520,7 @@ extension SettingsView {
                 title: "视觉提示",
                 subtitle: "鼠标处闪一圈细边，约 0.25 秒淡出；不拦截任何点击"
             ) {
-                toggle(binding(\.instantCaptureVisualCue))
+                toggle(binding(\.capture.instantCaptureVisualCue))
             }
 
             GroupDivider()
@@ -531,7 +531,7 @@ extension SettingsView {
                 title: "同时保存一份",
                 subtitle: "除剪贴板外，再静默写入保存位置的截图文件夹"
             ) {
-                toggle(binding(\.instantCaptureAlsoSave))
+                toggle(binding(\.capture.instantCaptureAlsoSave))
             }
         }
     }
@@ -548,7 +548,7 @@ extension SettingsView {
             ) {
                 NeutralCapsuleMenu(
                     items: AppSettings.delayOptions,
-                    selection: binding(\.timeOfDelayScreenshots),
+                    selection: binding(\.capture.timeOfDelayScreenshots),
                     title: { "\($0) 秒" },
                     width: 92,
                     help: "选择延时截图的倒计时"

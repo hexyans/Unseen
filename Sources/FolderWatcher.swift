@@ -70,14 +70,14 @@ final class FolderWatcher {
 
     func attach(model: AppModel) {
         self.model = model
-        if model.settings.autoImportEnabled {
+        if model.settings.album.autoImportEnabled {
             start()
         }
     }
 
     // MARK: - Lifecycle
 
-    /// (Re)start watching whatever `settings.watchedFolderPath` names. Safe to
+    /// (Re)start watching whatever `settings.album.watchedFolderPath` names. Safe to
     /// call repeatedly — the timer and baseline are rebuilt each time.
     func restart(watching path: String?) {
         stop()
@@ -98,7 +98,7 @@ final class FolderWatcher {
 
     private func start(folder: String? = nil) {
         guard let model else { return }
-        let raw = folder ?? model.settings.watchedFolderPath
+        let raw = folder ?? model.settings.album.watchedFolderPath
         let path = (raw as NSString).expandingTildeInPath
         guard !path.isEmpty else { return }
 
@@ -117,7 +117,7 @@ final class FolderWatcher {
         // Snapshot what is already there: the first scan only notices files that
         // appear *after* watching starts.
         let source = WatchedFolder(directory: URL(fileURLWithPath: path, isDirectory: true),
-                                   recursive: model.settings.autoImportRespectSubfolders,
+                                   recursive: model.settings.album.autoImportRespectSubfolders,
                                    album: model.albumStore.directory)
         self.folder = source
         baselinePaths = Set(source.paths())
@@ -172,8 +172,8 @@ final class FolderWatcher {
         let snapshot = await Task.detached(priority: .utility) { folder.snapshot(extensions: extensions) }.value
         guard generation == self.generation, let snapshot else { return }
         let paths = snapshot.paths
-        let onlyImages = model.settings.autoImportOnlyImages
-        let keepOriginal = model.settings.autoImportKeepOriginal
+        let onlyImages = model.settings.album.autoImportOnlyImages
+        let keepOriginal = model.settings.album.autoImportKeepOriginal
 
         let currentPaths = Set(paths)
         baselinePaths.formIntersection(currentPaths)
@@ -256,11 +256,11 @@ final class FolderWatcher {
                 return true
             }
             lastError = nil
-            if !keepOriginal, !model.settings.autoImportKeepOriginal, Signature(url) == signature {
+            if !keepOriginal, !model.settings.album.autoImportKeepOriginal, Signature(url) == signature {
                 do { try FileManager.default.removeItem(at: url) }
                 catch { lastError = "已存入「照片」但无法删除原文件：\(url.lastPathComponent)" }
             }
-            if png != nil, model.settings.autoImportOpenPanel { model.onRequestOpenPanel?() }
+            if png != nil, model.settings.album.autoImportOpenPanel { model.onRequestOpenPanel?() }
             return true
         case .denied:
             reportPermissionDenied()

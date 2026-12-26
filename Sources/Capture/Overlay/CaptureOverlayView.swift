@@ -91,7 +91,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// to translate Quartz window bounds into local coordinates.
     var screenFrame: CGRect = .zero
 
-    /// Live crosshair state. Seeded from `AppSettings.showCrosshair` and owned
+    /// Live crosshair state. Seeded from `AppSettings.capture.showCrosshair` and owned
     /// by the toolbar's small switch from there on, so the switch changes what
     /// this capture shows *and* the stored preference.
     private var showCrosshair: Bool
@@ -385,7 +385,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // Set the recording tools before the plate's first measurement.
         toolbar.isRecordingMode = recordingMode
-        if recordingMode { toolbar.setRecordingAudioSettings(settings) }
+        if recordingMode { toolbar.setRecordingAudioSettings(settings?.recording) }
         toolbar.setToolShortcuts(settings: settings)
 
         wantsLayer = true
@@ -491,13 +491,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         // Other displays can change these preferences during the same capture.
         toolbar.shadowSelection = { [weak settings] in
-            (Self.shadowLevel(for: settings), settings?.captureShadowStyle ?? .light)
+            (Self.shadowLevel(for: settings), settings?.capture.shadowStyle ?? .light)
         }
         toolbar.onShadowLevelChanged = { [weak self] level in
             self?.applyShadowLevel(level)
         }
         toolbar.onShadowStyleChanged = { [weak self] style in
-            self?.settings?.captureShadowStyle = style
+            self?.settings?.capture.shadowStyle = style
         }
         toolbar.onCrosshairToggled = { [weak self] on in
             self?.applyCrosshairVisibility(on)
@@ -510,7 +510,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             // AppKit can consume the key-up while a context menu is tracking.
             self?.controlWasDown = false
         }
-        let radius: CGFloat = settings?.captureCornerRadiusEnabled == true ? (settings?.exportCornerRadius ?? 0) : 0
+        let radius: CGFloat = settings?.capture.cornerRadiusEnabled == true ? (settings?.capture.exportCornerRadius ?? 0) : 0
         indicator.cornerRadiusValue = radius
         selectionBorder.cornerRadius = radius
         dimming.holeCornerRadius = radius
@@ -518,8 +518,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             guard let self else { return }
             self.selectionBorder.cornerRadius = radius
             self.dimming.holeCornerRadius = radius
-            self.settings?.captureCornerRadiusEnabled = radius > 0
-            self.settings?.captureCornerRadius = radius
+            self.settings?.capture.cornerRadiusEnabled = radius > 0
+            self.settings?.capture.cornerRadius = radius
         }
         toolbar.setCrosshairOn(showCrosshair)
         if !rendersOffscreen {
@@ -2131,9 +2131,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// (`captureShadowEnabled` + `captureShadowSize`), the pair `d92461f` added
     /// to the export decoration.
     private func applyShadowLevel(_ level: CaptureToolbarShadowLevel) {
-        settings?.captureShadowEnabled = level.isEnabled
+        settings?.capture.shadowEnabled = level.isEnabled
         if level.isEnabled {
-            settings?.captureShadowSize = level.size
+            settings?.capture.shadowSize = level.size
         }
         DebugLog.log(
             "toolbar shadow: \(level.title) enabled=\(level.isEnabled) size=\(level.size)"
@@ -2146,7 +2146,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         showCrosshair = on
         crosshair.isHidden = !crosshairWanted
         updatePointerPresentation()
-        settings?.showCrosshair = on
+        settings?.capture.showCrosshair = on
         toolbar.setCrosshairOn(on)
         DebugLog.log("toolbar crosshair: \(on)")
     }
@@ -2155,8 +2155,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private static func shadowLevel(for settings: AppSettings?) -> CaptureToolbarShadowLevel {
         guard let settings else { return .none }
         return CaptureToolbarShadowLevel.level(
-            enabled: settings.captureShadowEnabled,
-            size: settings.captureShadowSize
+            enabled: settings.capture.shadowEnabled,
+            size: settings.capture.shadowSize
         )
     }
 

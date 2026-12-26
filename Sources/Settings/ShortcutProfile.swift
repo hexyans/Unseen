@@ -25,31 +25,31 @@ extension AppSettings {
 
     static let globalShortcuts: [GlobalShortcutFields] = [
         .init(.openPanel, .openPanel, .default,
-              Key.hotKeyKeyCode, Key.hotKeyModifiers, enabled: \.hotKeyEnabled),
+              Key.hotKeyKeyCode, Key.hotKeyModifiers, enabled: \.shortcuts.hotKeyEnabled),
         .init(.pin, .pinLastImage, .pinLastImage,
-              Key.pinHotKeyKeyCode, Key.pinHotKeyModifiers, enabled: \.pinHotKeyEnabled),
+              Key.pinHotKeyKeyCode, Key.pinHotKeyModifiers, enabled: \.shortcuts.pinHotKeyEnabled),
         .init(.region, .screenshot, .screenshot,
-              Key.screenshotHotKeyKeyCode, Key.screenshotHotKeyModifiers, enabled: \.screenshotHotKeyEnabled),
+              Key.screenshotHotKeyKeyCode, Key.screenshotHotKeyModifiers, enabled: \.shortcuts.screenshotHotKeyEnabled),
         .init(.ocr, .ocr, .ocr,
-              Key.ocrHotKeyKeyCode, Key.ocrHotKeyModifiers, enabled: \.ocrHotKeyEnabled),
+              Key.ocrHotKeyKeyCode, Key.ocrHotKeyModifiers, enabled: \.shortcuts.ocrHotKeyEnabled),
         .init(.scroll, .scroll, .scroll,
-              Key.scrollHotKeyKeyCode, Key.scrollHotKeyModifiers, enabled: \.scrollHotKeyEnabled),
+              Key.scrollHotKeyKeyCode, Key.scrollHotKeyModifiers, enabled: \.shortcuts.scrollHotKeyEnabled),
         .init(.record, .record, .record,
-              Key.recordHotKeyKeyCode, Key.recordHotKeyModifiers, enabled: \.recordHotKeyEnabled),
+              Key.recordHotKeyKeyCode, Key.recordHotKeyModifiers, enabled: \.shortcuts.recordHotKeyEnabled),
         .init(.colorPicker, .colorPicker, .colorPicker,
-              Key.colorPickerHotKeyKeyCode, Key.colorPickerHotKeyModifiers, enabled: \.colorPickerHotKeyEnabled),
+              Key.colorPickerHotKeyKeyCode, Key.colorPickerHotKeyModifiers, enabled: \.shortcuts.colorPickerHotKeyEnabled),
         .init(.beautify, .beautify, .beautify,
-              Key.beautifyHotKeyKeyCode, Key.beautifyHotKeyModifiers, enabled: \.beautifyHotKeyEnabled),
+              Key.beautifyHotKeyKeyCode, Key.beautifyHotKeyModifiers, enabled: \.shortcuts.beautifyHotKeyEnabled),
         .init(.instantWindow, .instantWindow, .instantWindow,
-              Key.instantWindowHotKeyKeyCode, Key.instantWindowHotKeyModifiers, enabled: \.instantWindowHotKeyEnabled),
+              Key.instantWindowHotKeyKeyCode, Key.instantWindowHotKeyModifiers, enabled: \.shortcuts.instantWindowHotKeyEnabled),
         .init(.instantFullScreen, .instantFullScreen, .instantFullScreen,
-              Key.instantFullScreenHotKeyKeyCode, Key.instantFullScreenHotKeyModifiers, enabled: \.instantFullScreenHotKeyEnabled),
+              Key.instantFullScreenHotKeyKeyCode, Key.instantFullScreenHotKeyModifiers, enabled: \.shortcuts.instantFullScreenHotKeyEnabled),
         .init(.window, .windowCapture, .windowCapture,
-              Key.windowHotKeyKeyCode, Key.windowHotKeyModifiers, enabled: \.windowHotKeyEnabled),
+              Key.windowHotKeyKeyCode, Key.windowHotKeyModifiers, enabled: \.shortcuts.windowHotKeyEnabled),
         .init(.fullScreen, .fullScreenCapture, .fullScreenCapture,
-              Key.fullScreenHotKeyKeyCode, Key.fullScreenHotKeyModifiers, enabled: \.fullScreenHotKeyEnabled),
+              Key.fullScreenHotKeyKeyCode, Key.fullScreenHotKeyModifiers, enabled: \.shortcuts.fullScreenHotKeyEnabled),
         .init(.keyDisplay, .keyDisplay, .keyDisplay,
-              Key.keyDisplayHotKeyKeyCode, Key.keyDisplayHotKeyModifiers, enabled: \.keyDisplayHotKeyEnabled),
+              Key.keyDisplayHotKeyKeyCode, Key.keyDisplayHotKeyModifiers, enabled: \.shortcuts.keyDisplayHotKeyEnabled),
         .init(.windowResize, .windowResize, .windowResize,
               Key.windowResizeHotKeyKeyCode, Key.windowResizeHotKeyModifiers),
         .init(.windowPlacement, .windowPlacement, .windowPlacement,
@@ -99,9 +99,9 @@ extension AppSettings {
     }
 
     private subscript(shortcut key: String) -> Int {
-        get { shortcutValues[key, default: 0] }
+        get { shortcuts.values[key, default: 0] }
         set {
-            shortcutValues[key] = newValue
+            shortcuts.values[key] = newValue
             defaults.set(newValue, forKey: key)
         }
     }
@@ -123,10 +123,10 @@ extension AppSettings {
     /// Removing the override also lets this action pick up later factory defaults.
     func restoreDefaultHotKey(_ id: HotKeyBindingID) {
         if let tool = id.annotationTool {
-            annotationToolHotKeys.removeValue(forKey: tool.rawValue)
+            shortcuts.annotationToolHotKeys.removeValue(forKey: tool.rawValue)
         } else if let fields = Self.globalShortcutFields(for: id) {
-            shortcutValues[fields.storedKeys.0] = Int(fields.factory.keyCode)
-            shortcutValues[fields.storedKeys.1] = Int(fields.factory.modifiers)
+            shortcuts.values[fields.storedKeys.0] = Int(fields.factory.keyCode)
+            shortcuts.values[fields.storedKeys.1] = Int(fields.factory.modifiers)
             defaults.removeObject(forKey: fields.storedKeys.0)
             defaults.removeObject(forKey: fields.storedKeys.1)
         }
@@ -142,7 +142,7 @@ extension AppSettings {
     /// The stored shortcut for one annotation tool, with the shipped default
     /// when the preference has no entry.
     func annotationToolConfiguration(_ tool: AnnotationTool) -> HotKeyConfiguration {
-        if let entry = annotationToolHotKeys[tool.rawValue],
+        if let entry = shortcuts.annotationToolHotKeys[tool.rawValue],
            let keyCode = entry["keyCode"].flatMap(UInt16.init(exactly:)),
            let modifiers = entry["modifiers"].flatMap(UInt32.init(exactly:)) {
             return HotKeyConfiguration(keyCode: UInt32(keyCode), modifiers: modifiers)
@@ -154,12 +154,12 @@ extension AppSettings {
         _ configuration: HotKeyConfiguration,
         for tool: AnnotationTool
     ) {
-        var updated = annotationToolHotKeys
+        var updated = shortcuts.annotationToolHotKeys
         updated[tool.rawValue] = [
             "keyCode": Int(configuration.keyCode),
             "modifiers": Int(configuration.modifiers)
         ]
-        annotationToolHotKeys = updated
+        shortcuts.annotationToolHotKeys = updated
     }
 
     /// The tool whose stored combination is `configuration`, if any. Used by
@@ -173,7 +173,7 @@ extension AppSettings {
     }
 
     func resetAnnotationToolHotKeys() {
-        annotationToolHotKeys = [:]
+        shortcuts.annotationToolHotKeys = [:]
         defaults.removeObject(forKey: Key.annotationToolHotKeys)
     }
 

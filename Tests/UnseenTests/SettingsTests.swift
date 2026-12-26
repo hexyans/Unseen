@@ -30,11 +30,11 @@ struct SettingsTests {
         var upgradedOrder = savedOrder
         upgradedOrder.insert("privacyScreen", at: try #require(savedOrder.firstIndex(of: "about")))
         try withSettings { settings, _, _ in
-            #expect(settings.captureShadowStyle == .light)
+            #expect(settings.capture.shadowStyle == .light)
             profile["menuBarItemOrder"] = upgradedOrder
             #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
             settings.recordHotKeyModifiers = 0
-            settings.recordingSystemAudio = true
+            settings.recording.systemAudio = true
             try settings.readPreferences(from: url)
             #expect(settings.menuBarOrderValue.map(\.rawValue) == upgradedOrder)
             profile["menuBarItemOrder"] = savedOrder
@@ -46,8 +46,8 @@ struct SettingsTests {
         try withSettings { settings, defaults, _ in
             let raw = "custom:\(UUID().uuidString)"
             let choice = try #require(PrivacyWallpaper(rawValue: raw))
-            settings.privacyWallpaper = choice
-            #expect(AppSettings(defaults: defaults).privacyWallpaper.rawValue == raw)
+            settings.privacy.wallpaper = choice
+            #expect(AppSettings(defaults: defaults).privacy.wallpaper.rawValue == raw)
             #expect(settings.exportPreferences()["privacyWallpaper"] as? String == "automatic")
             let root = try makeTestDirectory()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -55,7 +55,7 @@ struct SettingsTests {
             try PropertyListSerialization.data(fromPropertyList: ["privacyWallpaper": raw],
                                                 format: .xml, options: 0).write(to: url)
             #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
-            #expect(settings.privacyWallpaper == choice)
+            #expect(settings.privacy.wallpaper == choice)
             #expect(PrivacyWallpaper(rawValue: "custom:../image.png") == nil)
         }
     }
@@ -68,43 +68,43 @@ struct SettingsTests {
             #expect(settings.privacyScreenHotKeyConfiguration == .privacyScreen)
             #expect(MenuBarEntry.privacyScreen.hotKeyID == .privacyScreen)
             #expect(HotKeyGroup.tools.members.contains(.privacyScreen))
-            settings.privacyWallpaper = .custom(.legacy)
+            settings.privacy.wallpaper = .custom(.legacy)
             #expect(defaults.string(forKey: "privacyWallpaper") == "custom")
-            #expect(AppSettings(defaults: defaults).privacyWallpaper == .custom(.legacy))
+            #expect(AppSettings(defaults: defaults).privacy.wallpaper == .custom(.legacy))
             #expect(settings.exportPreferences()["privacyWallpaper"] as? String == "automatic")
-            settings.privacyWallpaper = .wide
-            settings.privacyRequiresAuthentication = true
-            settings.privacyHidesCursor = false
-            settings.privacyPreventsSleep = false
-            settings.privacyKeepsDisplayAwake = false
+            settings.privacy.wallpaper = .wide
+            settings.privacy.requiresAuthentication = true
+            settings.privacy.hidesCursor = false
+            settings.privacy.preventsSleep = false
+            settings.privacy.keepsDisplayAwake = false
             let reopened = AppSettings(defaults: defaults)
-            #expect(reopened.privacyWallpaper == .wide && reopened.privacyRequiresAuthentication)
+            #expect(reopened.privacy.wallpaper == .wide && reopened.privacy.requiresAuthentication)
             try reopened.writePreferences(to: url)
             reopened.resetAll()
-            #expect(reopened.privacyWallpaper == .automatic && !reopened.privacyRequiresAuthentication)
-            #expect(reopened.privacyHidesCursor && reopened.privacyPreventsSleep && reopened.privacyKeepsDisplayAwake)
+            #expect(reopened.privacy.wallpaper == .automatic && !reopened.privacy.requiresAuthentication)
+            #expect(reopened.privacy.hidesCursor && reopened.privacy.preventsSleep && reopened.privacy.keepsDisplayAwake)
             try reopened.readPreferences(from: url)
-            #expect(reopened.privacyWallpaper == .wide && reopened.privacyRequiresAuthentication)
-            #expect(!reopened.privacyHidesCursor && !reopened.privacyPreventsSleep && !reopened.privacyKeepsDisplayAwake)
+            #expect(reopened.privacy.wallpaper == .wide && reopened.privacy.requiresAuthentication)
+            #expect(!reopened.privacy.hidesCursor && !reopened.privacy.preventsSleep && !reopened.privacy.keepsDisplayAwake)
 
             for invalid in [["privacyRequiresAuthentication": "no"], ["privacyWallpaper": "unknown"], ["privacyWallpaper": "custom"]] {
                 try PropertyListSerialization.data(fromPropertyList: invalid, format: .xml, options: 0).write(to: url)
                 #expect(throws: (any Error).self) { try reopened.readPreferences(from: url) }
-                #expect(reopened.privacyRequiresAuthentication && reopened.privacyWallpaper == .wide)
+                #expect(reopened.privacy.requiresAuthentication && reopened.privacy.wallpaper == .wide)
             }
         }
     }
 
     @Test func disablingShadowsPreservesStyleAcrossRestarts() throws {
         try withSettings { settings, defaults, _ in
-            settings.captureShadowStyle = .dark
-            settings.captureShadowEnabled = false
+            settings.capture.shadowStyle = .dark
+            settings.capture.shadowEnabled = false
             let reopened = AppSettings(defaults: defaults)
-            #expect(reopened.captureShadowStyle == .dark)
-            #expect(reopened.screenshotDecoration.shadowSize == 0)
-            reopened.captureShadowEnabled = true
-            #expect(reopened.screenshotDecoration.shadowStyle == .dark)
-            #expect(reopened.screenshotDecoration.shadowSize > 0)
+            #expect(reopened.capture.shadowStyle == .dark)
+            #expect(reopened.capture.screenshotDecoration.shadowSize == 0)
+            reopened.capture.shadowEnabled = true
+            #expect(reopened.capture.screenshotDecoration.shadowStyle == .dark)
+            #expect(reopened.capture.screenshotDecoration.shadowSize > 0)
         }
     }
 
@@ -152,25 +152,25 @@ struct SettingsTests {
             let backup = root.appendingPathComponent("preferences.plist")
             let original = settings.exportPreferences()
             #expect(Set(original.keys) == AppSettings.exportedKeys)
-            settings.watchedFolderPath = "/local/private"
-            settings.maxItems = 350
-            settings.recordingMicrophone = true
-            settings.captureShadowStyle = .dark
-            settings.scrollHotKeyEnabled = false
+            settings.album.watchedFolderPath = "/local/private"
+            settings.clipboard.maxItems = 350
+            settings.recording.microphone = true
+            settings.capture.shadowStyle = .dark
+            settings.shortcuts.scrollHotKeyEnabled = false
             settings.setAnnotationToolConfiguration(.unbound, for: .text)
             try settings.writePreferences(to: backup)
             #expect(settings.exportPreferences()[AppSettings.Key.watchedFolderPath] == nil)
             settings.resetAll()
-            #expect(settings.captureShadowStyle == .light)
-            #expect(settings.maxItems == 1000 && settings.watchedFolderPath.isEmpty)
-            #expect(!settings.recordingMicrophone && settings.scrollHotKeyEnabled)
-            settings.watchedFolderPath = "/new/mac"
+            #expect(settings.capture.shadowStyle == .light)
+            #expect(settings.clipboard.maxItems == 1000 && settings.album.watchedFolderPath.isEmpty)
+            #expect(!settings.recording.microphone && settings.shortcuts.scrollHotKeyEnabled)
+            settings.album.watchedFolderPath = "/new/mac"
             try settings.readPreferences(from: backup)
-            #expect(settings.captureShadowStyle == .dark)
-            #expect(settings.maxItems == 350 && settings.recordingMicrophone)
+            #expect(settings.capture.shadowStyle == .dark)
+            #expect(settings.clipboard.maxItems == 350 && settings.recording.microphone)
             #expect(!settings.hotKeyState(.scroll).enabled)
             #expect(settings.annotationToolConfiguration(.text) == .unbound)
-            #expect(settings.watchedFolderPath == "/new/mac")
+            #expect(settings.album.watchedFolderPath == "/new/mac")
         }
     }
 
@@ -183,7 +183,7 @@ struct SettingsTests {
                 let payload: [String: Any] = ["maxItems": invalid, "retentionDays": 1]
                 try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0).write(to: url)
                 #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
-                #expect(settings.maxItems == 1000 && settings.retentionDays == 0)
+                #expect(settings.clipboard.maxItems == 1000 && settings.clipboard.retentionDays == 0)
                 #expect(defaults.integer(forKey: "maxItems") == 1000)
             }
         }
@@ -199,9 +199,9 @@ struct SettingsTests {
             defaults.set(Int.max, forKey: AppSettings.Key.pinHotKeyModifiers)
             defaults.set(["text": ["keyCode": Int.max, "modifiers": 1]], forKey: AppSettings.Key.annotationToolHotKeys)
             let reopened = AppSettings(defaults: defaults)
-            #expect(reopened.maxItems == 1000)
-            #expect(reopened.captureShadowStyle == .light)
-            #expect(reopened.privacyWallpaper == .automatic && reopened.privacyHidesCursor)
+            #expect(reopened.clipboard.maxItems == 1000)
+            #expect(reopened.capture.shadowStyle == .light)
+            #expect(reopened.privacy.wallpaper == .automatic && reopened.privacy.hidesCursor)
             #expect(reopened.exportPreferences()[AppSettings.Key.privacyWallpaper] as? String == "automatic")
             #expect(reopened.recordHotKeyConfiguration == .unbound)
             #expect(reopened.pinHotKeyConfiguration == .unbound)
@@ -221,16 +221,16 @@ struct SettingsTests {
             defaults.set("broken", forKey: AppSettings.Key.autoImportKeepOriginal)
             let settings = AppSettings(defaults: defaults)
             let model = AppModel(settings: settings, storageDirectory: root)
-            #expect(settings.retentionDays == 0)
-            #expect(!settings.autoImportEnabled)
-            #expect(settings.autoImportKeepOriginal)
+            #expect(settings.clipboard.retentionDays == 0)
+            #expect(!settings.album.autoImportEnabled)
+            #expect(settings.album.autoImportKeepOriginal)
             #expect(model.items.map(\.id) == [id])
             #expect(try db.item(id: id)?.text == "preserve")
 
             let backup = root.appendingPathComponent("recovered.plist")
             try settings.writePreferences(to: backup)
             try settings.readPreferences(from: backup)
-            #expect(settings.retentionDays == 0 && settings.autoImportKeepOriginal)
+            #expect(settings.clipboard.retentionDays == 0 && settings.album.autoImportKeepOriginal)
         }
     }
 }
