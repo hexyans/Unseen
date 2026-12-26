@@ -43,7 +43,7 @@ protocol CapturePasteboard: ClipboardDestination {
 extension NSPasteboard: CapturePasteboard {}
 
 extension CapturePasteboard {
-    func writeOCRText(_ text: String) -> Bool {
+    func writeText(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         clearContents()
         return setString(text, forType: .string)
