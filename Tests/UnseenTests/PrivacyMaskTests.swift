@@ -139,3 +139,72 @@ extension PrivacyMaskTests {
         #expect(layout.regions().isEmpty)
     }
 }
+
+extension PrivacyMaskTests {
+    @Test @MainActor func compactMosaicBarAndCorrection() throws {
+        let frame = CGRect(x: 0, y: 0, width: 920, height: 520)
+        let crop = CGRect(x: 180, y: 210, width: 540, height: 240)
+        let overlay = CaptureOverlayView(frame: frame, mode: .region, prefilledSelection: crop,
+                                         showCrosshair: false, rendersOffscreen: true)
+        overlay.revealToolbarForTesting()
+        overlay.selectToolForTesting(.mosaic)
+        overlay.layoutSubtreeIfNeeded()
+        func child<T: NSView>(_ type: T.Type, of parent: NSView) throws -> T {
+            try #require(parent.subviews.compactMap { $0 as? T }.first)
+        }
+        let toolbar = try child(CaptureToolbarView.self, of: overlay)
+        let bar = try child(AnnotationStyleBar.self, of: toolbar)
+        let plate = try child(CaptureToolbarPlate.self, of: toolbar)
+        #expect(bar.frame.width < plate.frame.width)
+        #expect(abs(bar.frame.midX - plate.frame.midX) < 0.5)
+        #expect(bar.frame.height == plate.frame.height)
+        #expect(bar.frame.height == CaptureToolbarView.rowHeight)
+        for x in [2, plate.frame.maxX - 2] {
+            #expect(!toolbar.containsControl(at: CGPoint(x: x, y: bar.frame.midY)))
+        }
+        let sliders = bar.subviews.filter { !$0.isHidden }.flatMap { $0.subviews.compactMap { $0 as? NSSlider } }
+        #expect(sliders.count == 2)
+        for slider in sliders {
+            let group = try #require(slider.superview)
+            let labels = group.subviews.compactMap { $0 as? NSTextField }
+            #expect(labels.count == 2)
+            #expect(labels.allSatisfy { $0.frame.width >= ceil($0.intrinsicContentSize.width) })
+            let frames = labels.map(\.frame) + [slider.frame]
+            for (index, rect) in frames.enumerated() {
+                #expect(group.bounds.contains(rect) && !rect.isEmpty)
+                #expect(!frames.dropFirst(index + 1).contains { rect.intersects($0) })
+            }
+        }
+        #expect(overlay.toolbarMoreMenuTitlesForTesting.filter { $0.contains("打码") } == ["智能打码…"])
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            toolbar.appearance = NSAppearance(named: name)
+            let rep = try #require(toolbar.bitmapImageRepForCachingDisplay(in: toolbar.bounds))
+            toolbar.cacheDisplay(in: toolbar.bounds, to: rep)
+            #expect(rep.cgImage != nil)
+        }
+        let button = try child(CaptureToolbarIconButton.self, of: bar)
+        #expect(button.accessibilityIdentifier() == "annotation-style-privacy")
+        #expect(button.accessibilityPerformPress())
+        let review = try child(PrivacyReviewView.self, of: overlay)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let start = CGPoint(x: crop.midX, y: crop.midY)
+        let end = CGPoint(x: start.x + 54, y: start.y - 24)
+        review.mouseDown(with: try event(.leftMouseDown, start))
+        review.mouseDragged(with: try event(.leftMouseDragged, end))
+        review.mouseUp(with: try event(.leftMouseUp, end))
+        let canvas = try child(AnnotationCanvasView.self, of: overlay)
+        #expect(canvas.draft?.isPrivacyMask == true)
+        #expect(overlay.annotationsForExport.isEmpty)
+        let label = try child(NSTextField.self, of: review)
+        #expect(label.frame.width >= label.intrinsicContentSize.width)
+        review.apply()
+        #expect(overlay.annotationsForExport.count == 1)
+        let box = try #require(overlay.annotationsForExport.last?.boundingRectNormalized)
+        #expect(abs(box.minX - 0.5) < 0.001 && abs(box.minY - 0.5) < 0.001)
+        #expect(abs(box.width - 0.1) < 0.001 && abs(box.height - 0.1) < 0.001)
+        #expect(overlay.undoForTesting())
+    }
+}
