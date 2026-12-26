@@ -2,6 +2,23 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 
+/// Undo and redo take precedence over custom annotation tools. Match the
+/// character in the active layout, not the physical position of the US Z key.
+enum AnnotationHistoryShortcut: String {
+    case undo = "撤销"
+    case redo = "重做"
+
+    init?(event: NSEvent) {
+        self.init(modifiers: KeyCodeFormatter.carbonModifiers(from: event.modifierFlags),
+                  key: event.charactersIgnoringModifiers)
+    }
+
+    init?(modifiers: UInt32, key: String?) {
+        guard modifiers & UInt32(cmdKey) != 0, key?.lowercased() == "z" else { return nil }
+        self = modifiers & UInt32(shiftKey) == 0 ? .undo : .redo
+    }
+}
+
 /// A global shortcut: Carbon virtual key code + Carbon modifier mask.
 struct HotKeyConfiguration: Hashable, Sendable {
     var keyCode: UInt32
@@ -69,6 +86,12 @@ struct HotKeyConfiguration: Hashable, Sendable {
     }
 
     var isAnnotationShortcut: Bool { annotationDigitIndex != nil || KeyCodeFormatter.isUsableGlobalHotKey(modifiers) }
+
+    /// Existing bindings remain editable, even when reserved on this layout.
+    var annotationHistoryShortcut: AnnotationHistoryShortcut? {
+        guard modifiers & UInt32(cmdKey) != 0 else { return nil }
+        return AnnotationHistoryShortcut(modifiers: modifiers, key: KeyCodeFormatter.keySymbol(keyCode))
+    }
 
     /// No shortcut. `modifiers == 0` is the wire form: every usable global
     /// hotkey needs at least one of ⌘ / ⌥ / ⌃, so a zero mask can never be a
@@ -401,10 +424,13 @@ enum HotKeyConflicts {
         among bindings: [HotKeyBinding],
         registrationErrors: [HotKeyConfiguration: String]
     ) -> String? {
+        guard let binding = bindings.first(where: { $0.id == id.rawValue }), binding.isActive else { return nil }
+        let config = binding.configuration
+        if id.annotationTool != nil, let action = config.annotationHistoryShortcut {
+            return "此快捷键已用于「\(action.rawValue)」，请重新录制"
+        }
         if let duplicate = duplicateLabel(for: id.rawValue, among: bindings) { return duplicate }
-        guard id.isGlobal, let binding = bindings.first(where: { $0.id == id.rawValue }),
-              binding.isActive else { return nil }
-        return registrationErrors[binding.configuration]
+        return id.isGlobal ? registrationErrors[config] : nil
     }
 
     /// The label of the first *other* active row that uses the same combo.
