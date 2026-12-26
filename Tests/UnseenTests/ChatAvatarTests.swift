@@ -395,6 +395,41 @@ struct ChatAvatarTests {
         #expect(masks.count == 4 && masks.contains(title))
     }
 
+    @Test(arguments: [true, false], [8, 15, 36])
+    func fileCardAndSenderAtCropEdge(incoming: Bool, visible: Int) {
+        let avatar = CGRect(x: incoming ? 0 : 280, y: 90, width: visible, height: 36)
+        let card = CGRect(x: incoming ? visible + 12 : 12, y: 90, width: 256, height: 72)
+        let icon = CGRect(x: card.minX + 10, y: 102, width: 48, height: 48)
+        let name = CGRect(x: card.minX + 72, y: 105, width: 96, height: 16)
+        let size = CGRect(x: card.minX + 72, y: 133, width: 130, height: 13)
+        let masks = ChatLayout(width: incoming ? 900 : avatar.maxX, components: [avatar, card, icon],
+                               lines: [name, size]).regions()
+        #expect(masks == [avatar])
+    }
+
+    @Test(arguments: [false, true], [0.6, 0.8, 0.95])
+    func translucentPaneRetainsOpaqueAvatars(single: Bool, alpha: Double) throws {
+        let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: 320)
+        c.scaleBy(x: 1, y: -1)
+        c.setFillColor(gray: 0.2, alpha: alpha)
+        c.fill(CGRect(x: 0, y: 0, width: 800, height: 320))
+        if !single {
+            c.setFillColor(gray: 0.93, alpha: 1)
+            c.fill(CGRect(x: 300, y: 0, width: 500, height: 320))
+        }
+        let avatars = (single ? [60] : [60, 160]).map { CGRect(x: 16, y: $0, width: 44, height: 44) }
+        let names = avatars.map { CGRect(x: 74, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = avatars.map { CGRect(x: 74, y: $0.minY + 30, width: 110, height: 12) }
+        c.setFillColor(gray: 0.83, alpha: 1)
+        c.fill(avatars)
+        let regions = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: names + previews)
+        #expect(regions.count == avatars.count * 2)
+        #expect((avatars + names).allSatisfy { box in regions.contains { $0.contains(box) } })
+        #expect(!previews.contains { text in regions.contains { $0.intersects(text) } })
+    }
+
     @Test func twoMessagesDoNotFormAClippedGroupPortrait() {
         let avatars = [312, 424].map { CGRect(x: 466, y: $0, width: 70, height: 70) }
         let bubbles = [318, 430].map { CGRect(x: 564, y: $0, width: 180, height: 74) }

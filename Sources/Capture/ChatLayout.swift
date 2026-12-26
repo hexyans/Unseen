@@ -26,12 +26,8 @@ struct ChatLayout {
     }
 
     private func clipped(_ box: CGRect, rightward: Bool) -> Bool {
-        guard box.width < box.height, box.width >= box.height * 0.12,
-              margin(box, rightward: rightward) <= box.height * 0.08 else { return false }
-        // A narrow sliver can also be part of a frame. Only admit it with
-        // the two aligned text rows of a contact on its intact side.
-        if box.width >= box.height * 0.35 { return true }
-        return rightward && hasNameAndPreview(nearbyLabels(beside: box, rightward: true), beside: box)
+        box.width < box.height && box.width >= box.height * 0.12
+            && margin(box, rightward: rightward) <= box.height * 0.08
     }
 
     private func sameColumn(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -65,9 +61,11 @@ struct ChatLayout {
               box.minX - frame.minX < box.height * 0.6, abs(frame.midY - box.midY) < box.height * 0.25,
               hasRowLabels(beside: box) else { return false }
         // On a shallow crop the sender's own outline can look like a divider.
-        return !components.contains {
-            isSquare($0) && $0.height >= box.height * 0.6 && abs($0.minY - frame.minY) < box.height * 0.6
-                && (0...box.height * 0.8).contains(gap(from: $0, to: frame, rightward: true))
+        return !components.contains { sender in
+            let rightward = sender.midX < frame.midX
+            return sender.height >= box.height * 0.6 && abs(sender.minY - frame.minY) < box.height * 0.6
+                && (isSquare(sender) || clipped(sender, rightward: rightward))
+                && (0...box.height * 0.8).contains(gap(from: sender, to: frame, rightward: rightward))
         }
     }
 
@@ -285,8 +283,11 @@ struct ChatLayout {
                 let contactRow = rightward && paneEdge && (hasNameAndPreview(nearby, beside: box)
                     || (nearby.isEmpty && repeated && bubble == nil && hasTwoGlyphRows(beside: box)))
                 if !isSquare(box) {
+                    // A narrow sliver may be a frame. Require a message or two
+                    // aligned text rows before treating it as a portrait.
+                    let column = rightward && repeated && box.width >= side * 0.35
                     guard clipped(box, rightward: rightward),
-                          bubble != nil || (rightward && repeated) || contactRow else { continue }
+                          bubble != nil || column || contactRow else { continue }
                 }
                 let outerEdge = (rightward ? box.minX : width - box.maxX) <= side * 1.65
                 guard contactRow || (bubble != nil && (paneEdge || repeated || !nearby.isEmpty))

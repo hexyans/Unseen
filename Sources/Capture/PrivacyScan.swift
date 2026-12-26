@@ -132,21 +132,35 @@ enum PrivacyScan {
         // create a lot of vertical edges, but with gaps between them.
         var runs = [Int](repeating: 0, count: w)
         var verticalSupport = [Int](repeating: 0, count: w)
-        var firstOpaque = h, lastOpaque = -1
+        // Keep mostly opaque material (including a translucent sidebar).
+        // Only the lower-opacity side of a shadow boundary is outside.
+        let alphaFloor = UInt8.max / 2
+        func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
+            guard offset > 0 else { return false }
+            let a = bytes[4*i+3], b = bytes[4*(i-step)+3]
+            guard abs(Int(a) - Int(b)) > 7 else { return false }
+            if min(a, b) < alphaFloor { return true }
+            // A rounded edge can span two samples after downscaling.
+            // Check one pixel farther on the more transparent side.
+            if a < b { return offset + 1 < length && bytes[4*(i+step)+3] < alphaFloor }
+            return offset > 1 && bytes[4*(i-2*step)+3] < alphaFloor
+        }
+        var firstVisible = h, lastVisible = -1
         for y in 0..<h {
             if Task.isCancelled { return ([], []) }
             for x in 0..<w {
                 let i = y * w + x
-                if lastOpaque != y && bytes[4*i+3] >= 248 {
-                    firstOpaque = min(firstOpaque, y)
-                    lastOpaque = y
+                let alpha = bytes[4*i+3]
+                if lastVisible != y && alpha >= alphaFloor {
+                    firstVisible = min(firstVisible, y)
+                    lastVisible = y
                 }
                 let vertical = x > 0 && different(4*i, 4*i-4)
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
                 // Keep the opacity edge as pane evidence, but don't join
                 // cropped portraits to the window's rounded corners or shadow.
-                let alphaEdge = x > 0 && abs(Int(bytes[4*i+3]) - Int(bytes[4*i-1])) > 7
-                let alphaRow = y > 0 && abs(Int(bytes[4*i+3]) - Int(bytes[4*(i-w)+3])) > 7
+                let alphaEdge = shadowEdge(i, step: 1, offset: x, length: w)
+                let alphaRow = shadowEdge(i, step: w, offset: y, length: h)
                 active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
                 runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
@@ -154,7 +168,7 @@ enum PrivacyScan {
         }
         // The divider and a selected row can outline the whole contact
         // pane. Measure full height without the transparent window padding.
-        let contentHeight = lastOpaque < firstOpaque ? h : lastOpaque - firstOpaque + 1
+        let contentHeight = lastVisible < firstVisible ? h : lastVisible - firstVisible + 1
         let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
         // Detach a clipped avatar from the window frame, preserving interior dividers
         // connected to highlighted rows. In a short crop the avatar itself can span a
