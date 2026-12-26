@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise local installation in temporary directories without macOS tools."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import filecmp
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
@@ -186,6 +186,20 @@ class InstallTests(unittest.TestCase):
             self.simulate_install(fail_restart=True)
         self.assertIn("Installed ", self.output.getvalue())
         self.assertEqual(self.events, ["identify", "deploy", "restart"])
+
+    def test_cleanup_warning_does_not_mask_restart_failure(self):
+        remove = shutil.rmtree
+
+        def fail_stage_cleanup(path, *args, **kwargs):
+            if Path(path).parent == self.backups and Path(path).name.startswith(".stage-"):
+                raise OSError("cleanup failed")
+            remove(path, *args, **kwargs)
+
+        errors = StringIO()
+        with patch.object(shutil, "rmtree", fail_stage_cleanup), redirect_stderr(errors):
+            with self.assertRaises(install.RestartError):
+                self.simulate_install(fail_restart=True)
+        self.assertIn("cleanup failed", errors.getvalue())
 
     def test_snapshot_uses_requested_commit_and_excludes_local_edits(self):
         repo = self.root / "repo"

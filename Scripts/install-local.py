@@ -192,7 +192,10 @@ def install(merged):
         except (OSError, subprocess.SubprocessError) as error:
             raise RestartError(f"Installed {sha}, restart failed: {error}") from error
         finally:
-            shutil.rmtree(stage)
+            try:
+                shutil.rmtree(stage)
+            except OSError as error:
+                print(f"Staging cleanup failed at {stage}: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
