@@ -52,36 +52,11 @@ enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// What to do with the pixels once they exist.
-private enum CaptureDelivery {
-    case copy
-    case save
-    case saveAs
-    case pin
-    case ocr
-
-    init?(action: CaptureToolbarAction) {
-        switch action {
-        case .copyClosing: self = .copy
-        case .save: self = .save
-        case .saveAs: self = .saveAs
-        case .pin: self = .pin
-        case .ocr: self = .ocr
-        // These actions belong to the live editor or recording overlay.
-        case .record, .scroll, .copyKeeping, .cancel: return nil
-        }
-    }
-}
-
-/// Entry orchestration: mode dispatch, overlay lifecycle, pixel delivery.
-///
-/// The only type that knows about all three modes. It talks to `ScreenCapture`
-/// for pixels, `CaptureOverlayController` for selection, and `Pinboard` /
-/// `NSPasteboard` / the file system for delivery.
+/// Dispatches capture modes and coordinates overlays and user feedback.
 @MainActor
 @Observable
 final class CaptureCoordinator {
-    private let model: AppModel?
+    private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
     private let capturePasteboard: NSPasteboard
     private var overlay: CaptureOverlayController?
@@ -95,26 +70,16 @@ final class CaptureCoordinator {
     /// Present only while a delayed screenshot counts down.
     private var delayController: DelayCountdownController?
 
-    /// One recording session at a time. `nil` while idle.
-    private var recorder: ScreenRecorder?
-    private var recordingDisplayID: CGDirectDisplayID?
-    private var recordingIndicator: RecordingIndicatorController?
-    /// 录制中: the region selector that confirmed the stream. It stays on screen
-    /// as the recording UI (mask, border, handles, size chip, crosshair) with
-    /// its toolbar replaced by the recording HUD; this reference is what lets
-    /// stop/failure close it again.
-    private var recordingOverlay: CaptureOverlayController?
-    private var recordingStartTask: Task<Void, Never>?
-    private var recordingTicker: Task<Void, Never>?
-    private var recordingIsFinishing = false
-    /// Mirrors the recorder's state for the status bar, menu and capture page.
-    private(set) var recordingState: RecordingState = .idle
-    private(set) var recordingElapsedText = "00:00"
+    @ObservationIgnored private lazy var recording = RecordingSession { [weak self] event in
+        self?.handleRecordingEvent(event)
+    }
+    var recordingState: RecordingState { recording.state }
+    var recordingElapsedText: String { recording.elapsedText }
+
     /// Present only while the colour picker is on screen.
     private var colorPicker: ColorPickerController?
     /// Present only while keys should be shown on screen.
     private var keyDisplay: KeyDisplayController?
-    private var privacyScreenActive = false
     /// Present only while the 套壳 / 美化 preview is open.
     private var beautifyWindow: BeautifyWindowController?
     /// Present only while the camera picture-in-picture is on screen.
@@ -130,27 +95,17 @@ final class CaptureCoordinator {
     /// True while ScreenCaptureKit is working, so a second hotkey press cannot
     /// stack two captures.
     private var captureInProgress = false
-    var isBusy: Bool { captureInProgress || recordingIsFinishing || ocrTask != nil }
+    var isBusy: Bool { captureInProgress || recording.isBusy || ocrTask != nil }
     /// Short human-readable result for the capture page / debug log.
     private(set) var lastMessage: String?
     private(set) var lastErrorMessage: String?
     @ObservationIgnored var saveDestinationForTesting: (() -> URL?)?
     @ObservationIgnored var errorPresenterForTesting: ((Error) -> Void)?
 
-    init(model: AppModel) {
-        self.model = model
-        self.settings = model.settings
-        self.capturePasteboard = .general
-    }
-
-    /// Test-only entry: the instant path needs preferences and pixels, not the
-    /// clipboard history. Keeping the model optional lets the self test drive
-    /// the real coordinator without opening the user's database or starting the
-    /// pasteboard monitor.
-    init(settings: AppSettings, pasteboard: NSPasteboard = .general) {
-        self.capturePasteboard = pasteboard
-        self.model = nil
+    init(settings: AppSettings, pasteboard: NSPasteboard = .general, pin: ((NSImage, CGRect?) -> Bool)? = nil) {
         self.settings = settings
+        capturePasteboard = pasteboard
+        deliveryService = CaptureDeliveryService(settings: settings, copy: { $0.copy(to: pasteboard) }, pin: pin)
     }
 
     var screenRecordingGranted: Bool {
@@ -263,140 +218,21 @@ final class CaptureCoordinator {
         return Task { @MainActor [weak self] in
             guard let self else { return InstantCaptureResult.failure(kind) }
             defer { self.captureInProgress = false }
-            return await self.performInstant(
-                kind,
-                pointer: pointer,
-                candidates: candidates
-            )
-        }
-    }
-
-    /// The whole instant pipeline: pick the target, acquire pixels, deliver.
-    /// Never creates a selection window and never runs a modal alert.
-    private func performInstant(
-        _ kind: InstantCaptureKind,
-        pointer: CGPoint?,
-        candidates: [WindowCandidate]?
-    ) async -> InstantCaptureResult {
-        let point = pointer ?? NSEvent.mouseLocation
-
-        // If the history panel was just hidden by the caller, give the window
-        // server one frame so it cannot be sampled into the shot. 60 ms is well
-        // below perceptible latency and only happens on this path.
-        try? await Task.sleep(nanoseconds: 60_000_000)
-
-        var windowNumber: Int?
-        var windowFrame: CGRect?
-        let shot: CapturedScreenshot
-
-        do {
-            switch kind {
-            case .window:
-                let stack: ScreenCapture.WindowStack = candidates.map {
-                    ScreenCapture.WindowStack(
-                        candidates: $0,
-                        screenHeight: Self.screen(under: point)?.frame.height ?? 0
-                    )
-                } ?? ScreenCapture.instantWindowStack()
-
-                let outcome = WindowPicker.pick(
-                    at: point,
-                    candidates: stack.candidates,
-                    ownPID: ProcessInfo.processInfo.processIdentifier,
-                    ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
-                    screenHeight: stack.screenHeight,
-                    probe: { ScreenCapture.windowContentProbe(for: $0) }
-                )
-
-                DebugLog.log(
-                    "instant: \(stack.candidates.count) on-screen windows, "
-                    + "screenHeight=\(Int(stack.screenHeight))"
-                )
-                for row in outcome.rows {
-                    DebugLog.log(
-                        "instant:   #\(row.windowNumber) "
-                        + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "
-                        + "\(row.windowName.isEmpty ? "" : "\"\(row.windowName)\" ")"
-                        + "layer=\(row.layer) "
-                        + "bounds=\(NSStringFromRect(row.bounds)) "
-                        + "→ \(row.reject?.rawValue ?? "SELECTED")"
-                    )
-                }
-
-                // iShot never falls back to the screen here: `getImageWindowUnderMouse`
-                // always answers with a window or with nothing at all, and
-                // `screenShotFromWindowID:` returns nil rather than a desktop
-                // shot. Capturing the whole display when the pointer is over a
-                // regular application window is precisely the bug this
-                // replaces, so the miss is reported instead of hidden.
-                guard let target = outcome.pick else {
-                    DebugLog.log("instant: no window under \(NSStringFromPoint(point)) — refusing")
-                    throw CaptureError.windowNotFound
-                }
-
-                DebugLog.log(
-                    "instant: picked #\(target.candidate.windowNumber) "
-                    + "owner=\(target.candidate.ownerName) "
-                    + "title=\(target.candidate.windowName) "
-                    + "layer=\(target.candidate.layer) "
-                    + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
-                )
-                if let id = target.isolatedWindowID {
-                    shot = try await ScreenCapture.captureWindow(id, includeCursor: settings.capture.cursor)
-                } else {
-                    guard let screen = Self.screen(under: point) else { throw CaptureError.noDisplay }
-                    shot = try await ScreenCapture.captureArea(target.rect, on: screen, includeCursor: settings.capture.cursor)
-                }
-                windowNumber = target.candidate.windowNumber
-                windowFrame = target.rect
-
-            case .fullScreen:
-                guard let screen = Self.screen(under: point) else {
-                    throw CaptureError.noDisplay
-                }
-                shot = try await ScreenCapture.captureFullScreen(
-                    screen,
-                    includeCursor: settings.capture.cursor
-                )
-            }
-        } catch {
-            return refuseInstant(kind, message: error.localizedDescription, error: error)
-        }
-
-        return deliverInstant(
-            shot,
-            kind: kind,
-            windowNumber: windowNumber,
-            windowFrame: windowFrame,
-            point: point
-        )
-    }
-
-    /// Clipboard + optional file + restrained feedback. No annotations exist on
-    /// this path, so the pixels are copied as captured.
-    private func deliverInstant(
-        _ shot: CapturedScreenshot,
-        kind: InstantCaptureKind,
-        windowNumber: Int?,
-        windowFrame: CGRect?,
-        point: CGPoint
-    ) -> InstantCaptureResult {
-        let clipboard = ScreenshotExport(decorated(shot))
-        clipboard.copy(to: capturePasteboard)
-
-        var saved: URL?
-        if settings.capture.instantCaptureAlsoSave {
             do {
-                // A dark shadow already has an opaque backdrop, even on the clipboard.
-                let format = screenshotFormat
-                let needsWhite = format == .jpg && !settings.capture.screenshotDecoration.usesDarkBackground
-                let export = needsWhite ? ScreenshotExport(decorated(shot, opaqueBackground: .white)) : clipboard
-                saved = try export.saveNew(in: settings.captureDirectory, format: format)
+                let session = InstantCaptureSession(preferences: settings.capture)
+                let frame = try await session.capture(kind, pointer: pointer, candidates: candidates)
+                return deliverInstant(frame, kind: kind)
             } catch {
-                // Saving is a side effect; never lose the clipboard copy over it.
-                DebugLog.log("instant: save failed: \(error.localizedDescription)")
+                return refuseInstant(kind, message: error.localizedDescription, error: error)
             }
         }
+    }
+
+    private func deliverInstant(_ frame: InstantCaptureSession.Frame, kind: InstantCaptureKind) -> InstantCaptureResult {
+        let shot = frame.shot
+        let point = frame.point
+        let windowNumber = frame.windowNumber
+        let saved = deliveryService.deliverInstant(shot)
 
         if settings.capture.instantCaptureSound {
             if let sound = NSSound(named: NSSound.Name("Grab")) {
@@ -406,9 +242,9 @@ final class CaptureCoordinator {
             }
         }
 
-        if settings.capture.instantCaptureVisualCue, let screen = Self.screen(under: point) {
+        if settings.capture.instantCaptureVisualCue, let screen = InstantCaptureSession.screen(under: point) {
             let cue = InstantCaptureCueController()
-            cue.show(at: point, on: screen, windowFrame: windowFrame)
+            cue.show(at: point, on: screen, windowFrame: frame.windowFrame)
             instantCue = cue
             // Drop the reference once the window has closed; the controller
             // closes itself after `duration`.
@@ -564,7 +400,7 @@ final class CaptureCoordinator {
     @discardableResult
     func startCameraOverlay(auto: Bool) -> Bool {
         guard cameraOverlay == nil else { return true }
-        let recordingScreen = recordingDisplayID.flatMap { id in NSScreen.screens.first { $0.displayID == id } }
+        let recordingScreen = recording.displayID.flatMap { id in NSScreen.screens.first { $0.displayID == id } }
         guard let screen = recordingScreen ?? Self.screenUnderMouse() else {
             lastMessage = "找不到可用的屏幕。"
             return false
@@ -678,7 +514,7 @@ final class CaptureCoordinator {
         case .renderFailed:
             report(AnnotationRenderError())
         case .copyCurrent(let shot):
-            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
+            deliveryService.copyKeeping(shot)
             lastErrorMessage = nil
             lastMessage = "已拷贝当前长图（可继续滚动）"
             playCaptureSoundIfEnabled()
@@ -815,7 +651,7 @@ final class CaptureCoordinator {
     /// overlay is the full-screen recording; there is no separate whole-screen
     /// mode.
     func toggleRecording() {
-        if recorder?.isActive == true {
+        if recording.isActive {
             stopRecording()
         } else {
             startRecordingRegion()
@@ -826,7 +662,7 @@ final class CaptureCoordinator {
     /// exactly the stream's source rect. Nothing is captured until the user
     /// confirms, so Esc / right-click leaves no file behind.
     func startRecordingRegion() {
-        guard recorder?.isActive != true else {
+        guard !recording.isActive else {
             lastMessage = "正在录制，先停止当前录制。"
             DebugLog.log("recording: ignored region request, already recording")
             return
@@ -848,9 +684,9 @@ final class CaptureCoordinator {
     }
 
     private func startRecording(region: CGRect?, on selectedScreen: NSScreen? = nil) {
-        guard recorder?.isActive != true else { return }
+        guard !recording.isActive else { return }
         // `overlay` is allowed here: the region selector *is* the recording UI
-        // and it deliberately stays open (it is `recordingOverlay` below).
+        // and it deliberately stays open as the recording HUD.
         guard !isBusy,
               colorPicker == nil,
               delayController == nil,
@@ -867,87 +703,11 @@ final class CaptureCoordinator {
             return
         }
 
-        // The overlay (mask, border, handles, HUD) must already be on screen
-        // before the stream's content filter is built, otherwise
-        // `SCContentFilter(excludingWindows:)` cannot keep it out of the video.
-        //
-        // When the stream came from the region selector, that selector has
-        // already frozen itself and parked the HUD on the toolbar's frame. The
-        // standalone HUD is only for callers that start without an overlay.
-        recordingDisplayID = screen.displayID
-        recordingOverlay = overlay
-        if overlay == nil {
-            let indicator = RecordingIndicatorController()
-            indicator.onStop = { [weak self] in self?.stopRecording() }
-            indicator.onPauseToggle = { [weak self] in self?.toggleRecordingPause() }
-            indicator.onCancel = { [weak self] in self?.cancelRecording() }
-            indicator.show(state: .recording, elapsedText: "00:00")
-            recordingIndicator = indicator
-        }
-        recordingState = .recording
-        recordingElapsedText = "00:00"
-
-        let configuration = settings.recording.configuration
-        captureInProgress = true
-        recordingStartTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                self.recordingStartTask = nil
-                self.captureInProgress = false
-                if self.recorder?.streamError != nil { self.stopRecording() }
-            }
-            // Let the window server actually order the HUD in: the stream's
-            // own-window exclusion is a snapshot, and a panel that has not
-            // reached the window server yet would be left out of it.
-            do {
-                try await Task.sleep(nanoseconds: 150_000_000)
-                let recorder = ScreenRecorder()
-                let url = try await recorder.start(
-                    screen: screen,
-                    region: region,
-                    configuration: configuration,
-                    directory: self.settings.captureDirectory
-                )
-                self.recorder = recorder
-                recorder.onStateChange = { [weak self] state in
-                    self?.applyRecordingState(state)
-                }
-                recorder.onStreamInterrupted = { [weak self] in self?.stopRecording() }
-                // Wait for the first frame so setup and permission prompts keep Return.
-                self.registerRecordingStopIfVisible()
-                self.lastErrorMessage = nil
-                self.recordingState = .recording
-                self.recordingElapsedText = "00:00"
-                self.applyRecordingState(.recording)
-                self.startKeyDisplaySessionIfEnabled()
-                self.startRecordingTicker()
-                if self.settings.tools.cameraOverlayEnabled {
-                    _ = self.startCameraOverlay(auto: true)
-                }
-                if let warning = recorder.warning {
-                    self.lastMessage = warning
-                } else {
-                    self.lastMessage = region == nil ? "开始录制整屏" : "开始录制选定区域"
-                }
-                DebugLog.log(
-                    "recording: started \(url.lastPathComponent) points="
-                    + "\(Int((region ?? screen.frame).width))×\(Int((region ?? screen.frame).height)) "
-                    + "pixels=\(Int(recorder.pixelSize.width))×\(Int(recorder.pixelSize.height)) "
-                    + "format=\(configuration.format.rawValue) fps=\(configuration.effectiveFrameRate) "
-                    + "systemAudio=\(recorder.systemAudioActive) mic=\(recorder.microphoneActive)"
-                )
-                self.onRecordingChanged?(.recording, "00:00")
-            } catch is CancellationError {
-                self.finishRecordingCancellation()
-            } catch {
-                self.recorder = nil
-                self.recordingState = .idle
-                self.hideRecordingDecorations()
-                self.stopKeyDisplaySession()
-                self.report(error, title: "录屏失败")
-                self.restoreFocusAfterCapture()
-            }
-        }
+        recording.start(
+            screen: screen, region: region, overlay: overlay,
+            configuration: settings.recording.configuration,
+            directory: { [settings] in settings.captureDirectory }
+        )
     }
 
     /// Self-test hook: the exact path the overlay's 开始录制 button takes.
@@ -959,67 +719,58 @@ final class CaptureCoordinator {
 
     /// Self-test hook: the selector that the stream was started from, `nil`
     /// when the session did not come from the overlay or has ended.
-    var recordingOverlayForTesting: CaptureOverlayController? { recordingOverlay }
+    var recordingOverlayForTesting: CaptureOverlayController? { recording.overlay }
 
     /// Self-test hook: the standalone HUD on screen, `nil` when idle (or when
     /// the recording HUD belongs to the overlay).
-    var recordingIndicatorForTesting: RecordingIndicatorController? { recordingIndicator }
+    var recordingIndicatorForTesting: RecordingIndicatorController? { recording.indicator }
 
-    /// Stop the running session and save the file. Safe to call twice: the
-    /// second call is a logged no-op.
-    func stopRecording() {
-        guard let recorder, recorder.isActive, !recordingIsFinishing, recordingStartTask == nil else {
-            DebugLog.log("recording: stop ignored, not recording")
-            return
-        }
-        GlobalHotKeyCenter.shared.unregisterRecordingStop()
-        recordingTicker?.cancel()
-        recordingTicker = nil
-        recordingIsFinishing = true
-        let interruption = recorder.streamError
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.recordingIsFinishing = false }
-            do {
-                let result = try await recorder.stop()
-                self.recorder = nil
-                self.recordingState = .finished
-                self.recordingElapsedText = ScreenRecorder.elapsedText(result.elapsed)
-                self.hideRecordingDecorations()
-                self.stopKeyDisplaySession()
-                if self.cameraAutoStarted { self.stopCameraOverlay() }
-                self.lastErrorMessage = nil
-                self.lastMessage = "已保存 \(result.url.lastPathComponent)（"
-                    + "\(ScreenRecorder.elapsedText(result.elapsed))，"
-                    + "\(Int(result.pixelSize.width))×\(Int(result.pixelSize.height))）"
-                    + (result.audioWarning.map { "。\($0)" } ?? "")
-                if let interruption {
-                    self.lastMessage = "录屏已中断，" + (self.lastMessage ?? "")
-                    self.showInterruptedRecording(interruption, result: result)
-                } else {
-                    self.playCaptureSoundIfEnabled()
-                }
-                self.onRecordingChanged?(.finished, self.recordingElapsedText)
-                DebugLog.log(
-                    "recording: saved \(result.url.path) elapsed="
-                    + String(format: "%.2f", result.elapsed)
-                    + "s frames=\(result.framesWritten) dropped=\(result.framesDropped)"
-                )
-                self.restoreFocusAfterCapture()
-            } catch {
-                self.recorder = nil
-                self.recordingState = .idle
-                self.hideRecordingDecorations()
-                self.stopKeyDisplaySession()
-                if self.cameraAutoStarted { self.stopCameraOverlay() }
-                if let interruption {
-                    self.report(RecordingError.interrupted("\(interruption)\n\(error.localizedDescription)"), title: "录屏中断")
-                } else {
-                    self.report(error, title: "录屏失败")
-                }
-                self.restoreFocusAfterCapture()
+    func stopRecording() { recording.stop() }
+    func cancelRecording() { recording.cancel() }
+    func toggleRecordingPause() { recording.togglePause() }
+
+    private func handleRecordingEvent(_ event: RecordingSession.Event) {
+        switch event {
+        case .changed(let state, let elapsed):
+            onRecordingChanged?(state, elapsed)
+        case .dismissed(let surface):
+            if overlay === surface { overlay = nil }
+        case .started(let message):
+            lastErrorMessage = nil
+            startKeyDisplaySessionIfEnabled()
+            if settings.tools.cameraOverlayEnabled { _ = startCameraOverlay(auto: true) }
+            lastMessage = message
+        case .discarding:
+            stopRecordingTools()
+        case .cancelled:
+            stopRecordingTools()
+            lastErrorMessage = nil
+            lastMessage = "已取消录制，录像已丢弃"
+            restoreFocusAfterCapture()
+        case .failed(let error, let title):
+            stopRecordingTools()
+            report(error, title: title)
+            restoreFocusAfterCapture()
+        case .saved(let result, let interruption):
+            stopRecordingTools()
+            lastErrorMessage = nil
+            lastMessage = "已保存 \(result.url.lastPathComponent)（"
+                + "\(ScreenRecorder.elapsedText(result.elapsed))，"
+                + "\(Int(result.pixelSize.width))×\(Int(result.pixelSize.height))）"
+                + (result.audioWarning.map { "。\($0)" } ?? "")
+            if let interruption {
+                lastMessage = "录屏已中断，" + (lastMessage ?? "")
+                showInterruptedRecording(interruption, result: result)
+            } else {
+                playCaptureSoundIfEnabled()
             }
+            restoreFocusAfterCapture()
         }
+    }
+
+    private func stopRecordingTools() {
+        stopKeyDisplaySession()
+        if cameraAutoStarted { stopCameraOverlay() }
     }
 
     private func showInterruptedRecording(_ reason: String, result: RecordingResult) {
@@ -1031,109 +782,6 @@ final class CaptureCoordinator {
         alert.addButton(withTitle: "好")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
-    }
-
-    /// Cancel even during setup, including while the system asks for microphone access.
-    func cancelRecording() {
-        if let recordingStartTask {
-            recordingStartTask.cancel()
-            recordingElapsedText = "00:00"
-            applyRecordingState(.idle)
-            stopKeyDisplaySession()
-            return
-        }
-        guard let recorder, recorder.isActive, !recordingIsFinishing else { return }
-        recordingTicker?.cancel()
-        recordingTicker = nil
-        recordingIsFinishing = true
-        if cameraAutoStarted { stopCameraOverlay() }
-        recordingElapsedText = "00:00"
-        applyRecordingState(.idle)
-        stopKeyDisplaySession()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.recordingIsFinishing = false }
-            do {
-                try await recorder.cancel()
-                self.finishRecordingCancellation()
-            } catch {
-                self.recorder = nil
-                self.report(error, title: "无法删除未完成的录像")
-                self.restoreFocusAfterCapture()
-            }
-        }
-    }
-
-    private func finishRecordingCancellation() {
-        recorder = nil
-        recordingElapsedText = "00:00"
-        applyRecordingState(.idle)
-        stopKeyDisplaySession()
-        lastErrorMessage = nil
-        lastMessage = "已取消录制，录像已丢弃"
-        restoreFocusAfterCapture()
-    }
-
-    /// Pause / resume from the floating HUD. Paused time is not part of the
-    /// file's duration; see `ScreenRecorder`.
-    func toggleRecordingPause() {
-        guard let recorder, !recordingIsFinishing else { return }
-        if recorder.state == .paused {
-            recorder.resume()
-        } else {
-            recorder.pause()
-        }
-        recordingElapsedText = recorder.elapsedText()
-        applyRecordingState(recorder.state)
-    }
-
-    private func applyRecordingState(_ state: RecordingState) {
-        recordingState = state
-        switch state {
-        case .recording, .paused:
-            recordingElapsedText = recorder?.elapsedText() ?? recordingElapsedText
-            recordingIndicator?.update(state: state, elapsedText: recordingElapsedText)
-            recordingOverlay?.updateRecordingHUD(
-                state: state,
-                elapsedText: recordingElapsedText
-            )
-        case .finished, .idle:
-            hideRecordingDecorations()
-        }
-        onRecordingChanged?(state, recordingElapsedText)
-    }
-
-    /// Tear down the recording UI together: the HUD and the overlay that hosts
-    /// it exist only while a session is live, so every exit path (stop,
-    /// failure, cancel) goes through here.
-    private func hideRecordingDecorations() {
-        GlobalHotKeyCenter.shared.unregisterRecordingStop()
-        recordingDisplayID = nil
-        recordingIndicator?.hide()
-        recordingIndicator = nil
-        recordingOverlay?.finishRecordingSession()
-        recordingOverlay = nil
-        overlay = nil
-    }
-
-    private func startRecordingTicker() {
-        recordingTicker?.cancel()
-        recordingTicker = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard let self, let recorder = self.recorder, recorder.isActive else { return }
-                let text = recorder.elapsedText()
-                let levels = recorder.audioLevels
-                self.recordingIndicator?.updateAudio(levels)
-                self.recordingOverlay?.updateRecordingAudio(levels)
-                if self.recordingElapsedText != text {
-                    self.recordingElapsedText = text
-                    self.recordingIndicator?.update(state: self.recordingState, elapsedText: text)
-                    self.recordingOverlay?.updateRecordingHUD(state: self.recordingState, elapsedText: text)
-                    self.onRecordingChanged?(self.recordingState, text)
-                }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
     }
 
     // MARK: - Colour picker
@@ -1166,22 +814,14 @@ final class CaptureCoordinator {
         controller.present()
     }
 
-    private func registerRecordingStopIfVisible() {
-        guard !privacyScreenActive else { return }
-        GlobalHotKeyCenter.shared.registerRecordingStop { [weak self] in self?.stopRecording() }
-    }
-
-    // Return must be available to the system authentication prompt. Preserve
-    // the recording itself and the user's key-display preference throughout.
+    // Return must be available to system authentication while the screen is covered.
     func setPrivacyScreenActive(_ active: Bool) {
-        privacyScreenActive = active
         overlay?.setPrivacyScreenActive(active)
+        recording.setPrivacyScreenActive(active)
         if active {
-            GlobalHotKeyCenter.shared.unregisterRecordingStop()
             stopKeyDisplaySession()
-        } else {
-            if recorder?.isActive == true, !recordingIsFinishing { registerRecordingStopIfVisible() }
-            if overlay != nil || recordingState.isActive { startKeyDisplaySessionIfEnabled() }
+        } else if overlay != nil || recordingState.isActive {
+            startKeyDisplaySessionIfEnabled()
         }
     }
 
@@ -1190,7 +830,7 @@ final class CaptureCoordinator {
     /// Best-effort overlay: without Accessibility permission the controller
     /// reports `false` and nothing is shown, with no prompt and no crash.
     private func startKeyDisplaySessionIfEnabled() {
-        guard !privacyScreenActive, settings.tools.keyDisplayEnabled else { return }
+        guard !recording.privacyScreenActive, settings.tools.keyDisplayEnabled else { return }
         guard keyDisplay == nil else { return }
         let controller = KeyDisplayController()
         let installed = controller.start(
@@ -1246,7 +886,7 @@ final class CaptureCoordinator {
         }
         controller.onRecordingStarted = { [weak self] rect, screen in
             guard let self else { return }
-            // Deliberately keeps `overlay`/`recordingOverlay`: the selector is
+            // Deliberately keeps the overlay: the selector is
             // the recording UI. The content filter excludes the selector and HUD.
             self.startRecording(region: rect, on: screen)
         }
@@ -1358,7 +998,7 @@ final class CaptureCoordinator {
             report(AnnotationRenderError())
             return
         }
-        ScreenshotExport(decorated(flattened)).copy(to: capturePasteboard)
+        deliveryService.copyKeeping(flattened)
         lastErrorMessage = nil
         lastMessage = "已拷贝并保留（可继续编辑）"
         playCaptureSoundIfEnabled()
@@ -1516,106 +1156,21 @@ final class CaptureCoordinator {
 
     // MARK: - Delivery
 
-    // MARK: Export decoration (截图圆角 / 截图阴影)
-
-    private var screenshotFormat: ScreenshotFormat {
-        ScreenshotFormat(setting: settings.capture.format)
-    }
-
-    /// Applies the user's corner/shadow settings to one export copy of `shot`.
-    /// When both effects are off, preserve the original pixels and dimensions.
-    private func decorated(
-        _ shot: CapturedScreenshot,
-        opaqueBackground: NSColor? = nil
-    ) -> CapturedScreenshot {
-        let decoration = ScreenshotDecorator.exportStyle(settings.capture.screenshotDecoration, for: shot.contour)
-        guard decoration.isActive else { return shot }
-        let image = ScreenshotDecorator.render(
-            shot.image,
-            scale: shot.scale,
-            decoration: decoration,
-            background: opaqueBackground
-        )
-        DebugLog.log(
-            "export: decorated \(shot.image.width)×\(shot.image.height) → "
-            + "\(image.width)×\(image.height) radius=\(decoration.cornerRadius) "
-            + "shadow=\(decoration.shadowSize)"
-        )
-        return CapturedScreenshot(image: image, scale: shot.scale)
-    }
-
-    /// The pinned panel is sized from the frame, so a padded export needs the
-    /// frame grown by the same amount — otherwise the decoration would shrink
-    /// the content the user just selected.
-    private func pinFrameForPin(
-        _ frame: CGRect?,
-        shot: CapturedScreenshot,
-        export: CapturedScreenshot
-    ) -> CGRect? {
-        guard let frame,
-              shot.pointSize.width > 0,
-              export.pointSize != shot.pointSize else { return frame }
-        let dx = (export.pointSize.width - shot.pointSize.width) / 2
-        let dy = (export.pointSize.height - shot.pointSize.height) / 2
-        return CGRect(
-            x: frame.minX - dx,
-            y: frame.minY - dy,
-            width: export.pointSize.width,
-            height: export.pointSize.height
-        )
-    }
-
     private func deliver(
         _ shot: CapturedScreenshot,
         as delivery: CaptureDelivery,
         pinFrame: CGRect?
     ) throws {
-        // 截图 → 保存 & 动作 → 截图圆角 / 截图阴影. Only the export deliveries
-        // get the decoration: the overlay already showed the raw pixels, and
-        // OCR must keep reading the undecorated text.
         lastErrorMessage = nil
-
-        switch delivery {
-        case .copy:
-            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
-            let size = "\(Int(shot.pointSize.width.rounded())) × \(Int(shot.pointSize.height.rounded()))"
-            lastMessage = "已拷贝 \(size)"
-
-        case .save, .saveAs:
-            let format = screenshotFormat
-            let url: URL
-            let export = ScreenshotExport(decorated(shot, opaqueBackground: format == .jpg ? .white : nil))
-            if delivery == .save {
-                url = try export.saveNew(in: settings.captureDirectory, format: format)
-            } else {
-                guard let selected = askForSaveURL(format: format) else { throw SavePanelCancelled() }
-                try export.write(to: selected, format: format)
-                url = selected
-            }
-            if settings.capture.saveAlsoCopy {
-                export.copy(to: capturePasteboard)
-                lastMessage = "已保存到 \(url.lastPathComponent)，并拷贝到剪贴板"
-            } else {
-                lastMessage = "已保存到 \(url.lastPathComponent)"
-            }
-
-        case .pin:
-            guard let model else { throw CaptureError.pinFailed }
-            let export = decorated(shot)
-            let pinned = model.pinboard.pinImage(
-                export.nsImage,
-                preferredFrame: pinFrameForPin(pinFrame, shot: shot, export: export)
-            )
-            guard pinned else { throw CaptureError.pinFailed }
-            lastMessage = "已钉在屏幕上"
-
-        case .ocr:
-            presentOCR(for: shot)
-            return
+        let result = try deliveryService.deliver(shot, as: delivery, pinFrame: pinFrame, chooseDestination: askForSaveURL)
+        switch result {
+        case .recognize(let raw):
+            presentOCR(for: raw)
+        case .completed(let message):
+            lastMessage = message
+            playCaptureSoundIfEnabled()
+            DebugLog.log("capture: delivered \(String(describing: delivery)) \(message)")
         }
-
-        playCaptureSoundIfEnabled()
-        DebugLog.log("capture: delivered \(String(describing: delivery)) \(lastMessage ?? "")")
     }
 
     func saveScreenshotForTesting(_ shot: CapturedScreenshot, chooseLocation: Bool = false) throws {
@@ -1731,10 +1286,6 @@ final class CaptureCoordinator {
         var errorDescription: String? { "无法将标注合成到图片。请释放一些内存后重试。" }
     }
 
-    private struct SavePanelCancelled: LocalizedError {
-        var errorDescription: String? { "已取消保存。" }
-    }
-
     private func playCaptureSoundIfEnabled() {
         guard settings.capture.sound else { return }
         if let sound = NSSound(named: NSSound.Name("Grab")) {
@@ -1793,15 +1344,7 @@ final class CaptureCoordinator {
             ?? NSScreen.main
     }
 
-    /// The screen containing `point` (global AppKit points). Half-open like
-    /// `CGRect.contains`, so a point on a shared edge picks the first screen.
-    static func screen(under point: CGPoint) -> NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(point) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
-    }
-
     private static func screenUnderMouse() -> NSScreen? {
-        screen(under: NSEvent.mouseLocation)
+        InstantCaptureSession.screen(under: NSEvent.mouseLocation)
     }
 }

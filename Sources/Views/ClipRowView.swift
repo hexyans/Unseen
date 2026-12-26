@@ -134,16 +134,16 @@ struct ClipRowView: View {
         }
         if item.hasImage {
             Button("钉在屏幕上") { model.pinToScreen(item) }
-            if model.isSavedToPhotos(item) {
+            if model.album.isSavedToPhotos(item) {
                 Button("已存入「照片」") {}.disabled(true)
             } else {
-                Button("存入「照片」") { model.saveToPhotos(item) }
+                Button("存入「照片」") { model.album.saveToPhotos(item) }
             }
         }
 
         Divider()
 
-        Button(item.pinned ? "取消固定" : "固定到顶部") { model.togglePin(item) }
+        Button(item.pinned ? "取消固定" : "固定到顶部") { model.history.togglePin(item) }
         if let bundleID = item.bundleID {
             Button("不再记录 \(item.sourceApp ?? bundleID)") { model.ignoreApp(bundleID: bundleID) }
         }
@@ -155,7 +155,7 @@ struct ClipRowView: View {
                 NSWorkspace.shared.activateFileViewerSelecting(item.fileURLs.map { URL(fileURLWithPath: $0) })
             }
         }
-        Button("删除", role: .destructive) { model.delete(item) }
+        Button("删除", role: .destructive) { model.history.delete(item) }
     }
 }
 
@@ -185,7 +185,7 @@ struct ImageThumbnail: View {
         )
         .task(id: item.id) {
             guard image == nil else { return }
-            image = model.thumbnailImage(for: item)
+            image = model.history.thumbnailImage(for: item)
         }
     }
 }

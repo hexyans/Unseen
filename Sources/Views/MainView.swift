@@ -117,7 +117,7 @@ struct MainView: View {
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Label("\(model.totalCount) 条", systemImage: "internaldrive")
+                Label("\(model.history.totalCount) 条", systemImage: "internaldrive")
                 if model.pinboard.count > 0 {
                     Label("\(model.pinboard.count) 张钉图", systemImage: "pin")
                 }
@@ -169,7 +169,7 @@ struct MainView: View {
 
     private func navBadge(_ item: NavItem) -> Int? {
         switch item {
-        case .history: model.totalCount
+        case .history: model.history.totalCount
         case .pins: model.pinboard.count
         default: nil
         }
@@ -372,21 +372,22 @@ struct MainView: View {
     // MARK: - Column 2: header + search + segments + list
 
     private var contentColumn: some View {
-        VStack(spacing: 0) {
+        @Bindable var selection = model.selection
+        return VStack(spacing: 0) {
             contentHeader
 
             if navigation.section == .history {
                 VStack(spacing: 8) {
                     CapsuleSearchField(
                         placeholder: "搜索历史…",
-                        text: $model.searchText,
+                        text: $selection.searchText,
                         shortcutHint: "⌘K"
                     )
                     SegmentedPillBar(
                         items: ClipFilter.allCases,
-                        selection: $model.filter,
+                        selection: $selection.filter,
                         title: \.title,
-                        count: { model.count(for: $0) }
+                        count: { model.selection.count(for: $0) }
                     )
                 }
                 .padding(.horizontal, 10)
@@ -434,10 +435,10 @@ struct MainView: View {
 
     @ViewBuilder
     private var historyList: some View {
-        if model.filteredItems.isEmpty {
+        if model.selection.filteredItems.isEmpty {
             columnPlaceholder(
-                symbol: model.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
-                title: model.searchText.isEmpty ? "还没有记录" : "没有匹配的记录"
+                symbol: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
+                title: model.selection.searchText.isEmpty ? "还没有记录" : "没有匹配的记录"
             )
         } else {
             // No ScrollViewReader: the only thing that changes the selection in
@@ -446,16 +447,16 @@ struct MainView: View {
             // pointer.
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(model.filteredItems.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
                         ClipRowView(
                             model: model,
                             item: item,
-                            isSelected: index == model.selectedIndex,
-                            onTap: { model.select(item) },
+                            isSelected: index == model.selection.selectedIndex,
+                            onTap: { model.selection.select(item) },
                             onDoubleTap: { model.activate(item) }
                         )
                         .id(item.id)
-                        if index < model.filteredItems.count - 1 {
+                        if index < model.selection.filteredItems.count - 1 {
                             Rectangle()
                                 .fill(Color.primary.opacity(0.06))
                                 .frame(height: 1)
@@ -516,7 +517,7 @@ struct MainView: View {
     private var detail: some View {
         switch navigation.section {
         case .history:
-            if let item = model.selectedItem {
+            if let item = model.selection.selectedItem {
                 ClipPreviewView(model: model, item: item)
             } else {
                 detailPlaceholder("选中左侧任意一条查看预览")
