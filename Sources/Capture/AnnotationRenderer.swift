@@ -137,29 +137,16 @@ enum AnnotationRenderer {
             }
         }
 
-        // Paint last so a later manual mosaic sampling the original cannot reveal masked pixels.
+        // Keep a batch as one undo entry, but sample each rectangle independently
+        // through the same pixelator and coordinate mapping as a hand-drawn mosaic.
         for mask in annotations where mask.isPrivacyMask {
             for i in stride(from: 1, to: mask.points.count, by: 2) {
-                let box = rect(from: mask.points[i-1], to: mask.points[i])
-                let area = box.applying(CGAffineTransform(scaleX: renderSize.width, y: renderSize.height))
-                drawPrivacyTiles(area, scale: scale, in: context)
-            }
-        }
-    }
-
-    private static func drawPrivacyTiles(_ area: CGRect, scale: CGFloat, in context: CGContext) {
-        let box = area.integral
-        context.saveGState()
-        defer { context.restoreGState() }
-        context.setShouldAntialias(false)
-        context.clip(to: box)
-        let side = max(4, (6 * scale).rounded())
-        for row in 0..<Int(ceil(box.height / side)) {
-            for col in 0..<Int(ceil(box.width / side)) {
-                let shade = (row * 7 + col * 3 + row * col) % 5
-                context.setFillColor(gray: 0.21 + CGFloat(shade) * 0.055, alpha: 1)
-                context.fill(CGRect(x: box.minX + CGFloat(col) * side, y: box.minY + CGFloat(row) * side,
-                                    width: side, height: side))
+                var tile = mask
+                tile.points = [mask.points[i - 1], mask.points[i]]
+                let points = tile.points.map {
+                    CGPoint(x: $0.x * renderSize.width, y: $0.y * renderSize.height)
+                }
+                drawMosaic(tile, points: points, source: mosaic, scale: scale, in: context)
             }
         }
     }

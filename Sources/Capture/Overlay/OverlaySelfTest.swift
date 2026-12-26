@@ -21824,6 +21824,44 @@ enum OverlaySelfTest {
         select(.text)
         check("style bar: text exposes font size and opacity",
               control("font-size", in: bar) != nil && control("opacity", in: bar) != nil && control("fill", in: bar) == nil)
+        select(.mosaic)
+        check("mosaic: one smart action beside manual adjustments",
+              control("privacy", in: bar) != nil && control("width", in: bar) != nil
+                && overlay.toolbarMoreMenuTitlesForTesting.filter { $0.contains("打码") } == ["智能打码…"])
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            if let image = renderImage(of: mainToolbar, appearance: name) {
+                writePNG(image, to: directory.appendingPathComponent("mosaic-\(name.rawValue).png"))
+            } else { check("mosaic: render both toolbar rows", false) }
+        }
+        if let button = control("privacy", in: bar), button.accessibilityPerformPress(),
+           let review = findSubview(PrivacyReviewView.self, in: overlay) {
+            let start = CGPoint(x: crop.midX, y: crop.midY)
+            let end = CGPoint(x: start.x + 54, y: start.y - 24)
+            review.mouseDown(with: event(.leftMouseDown, at: start))
+            review.mouseDragged(with: event(.leftMouseDragged, at: end))
+            review.mouseUp(with: event(.leftMouseUp, at: end))
+            check("mosaic: dragging adds a draft without committing",
+                  findSubview(AnnotationCanvasView.self, in: overlay)?.draft?.isPrivacyMask == true)
+            if let label = review.subviews.compactMap({ $0 as? NSTextField }).first {
+                check("mosaic: complete correction hint fits", label.frame.width >= label.intrinsicContentSize.width)
+            }
+            if let plate = findSubview(CaptureToolbarPlate.self, in: review),
+               let frame = renderImage(of: review) {
+                let scale = CGFloat(frame.width) / review.bounds.width
+                let area = CGRect(x: plate.frame.minX, y: review.bounds.height - plate.frame.maxY,
+                                  width: plate.frame.width, height: plate.frame.height)
+                if let image = frame.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) {
+                    writePNG(image, to: directory.appendingPathComponent("mosaic-review.png"))
+                }
+            }
+            let count = overlay.annotationsForExport.count
+            review.apply()
+            let box = overlay.annotationsForExport.last?.boundingRectNormalized ?? .zero
+            check("mosaic: correction uses top-left selection coordinates",
+                  overlay.annotationsForExport.count == count + 1 && abs(box.minX - 0.5) < 0.001
+                    && abs(box.minY - 0.5) < 0.001 && abs(box.width - 0.1) < 0.001 && abs(box.height - 0.1) < 0.001)
+            _ = overlay.undoForTesting()
+        } else { check("mosaic: smart action opens correction view", false) }
         for tool in [AnnotationTool.mosaic, .sticker] {
             select(tool)
             check("style bar: \(tool.title) exposes opacity and omits inapplicable color controls",

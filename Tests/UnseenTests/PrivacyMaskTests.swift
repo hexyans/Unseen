@@ -44,7 +44,7 @@ extension PrivacyMaskTests {
         let frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         let overlay = CaptureOverlayView(frame: frame, mode: .region, prefilledSelection: frame.insetBy(dx: 50, dy: 50),
                                          showCrosshair: false, rendersOffscreen: true)
-        #expect(overlay.performMoreMenuForTesting(title: "微信打码（含头像、昵称）…"))
+        #expect(overlay.performMoreMenuForTesting(title: "智能打码…"))
         let review = try #require(overlay.subviews.compactMap { $0 as? PrivacyReviewView }.first)
         review.apply()
         #expect(overlay.annotationsForTesting.isEmpty)
@@ -57,26 +57,85 @@ extension PrivacyMaskTests {
         #expect(overlay.undoForTesting())
         #expect(overlay.annotationsForTesting.isEmpty)
         #expect(overlay.redoForTesting())
-        let manual = Annotation(tool: .mosaic, points: [.zero, CGPoint(x: 1, y: 1)], color: .black, lineWidth: 1)
-        func pixels(_ gray: CGFloat) throws -> Data {
-            let c = try #require(CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8,
-                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            c.setFillColor(gray: gray, alpha: 1)
-            c.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
-            let base = try #require(c.makeImage())
-            let rendered = try #require(AnnotationRenderer.flattened(base: base,
-                annotations: overlay.annotationsForTesting + [manual], referencePointSize: CGSize(width: 64, height: 64)))
-            return try #require(rendered.dataProvider?.data) as Data
+        let c = try #require(CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for x in 0..<128 {
+            c.setFillColor(gray: x.isMultiple(of: 2) ? 0 : 1, alpha: 1)
+            c.fill(CGRect(x: x, y: 0, width: 1, height: 128))
         }
-        let white = try pixels(1), black = try pixels(0)
-        for y in 16..<48 {
-            let offset = (y * 128 + 32) * 4
-            #expect(white[offset..<offset+256] == black[offset..<offset+256])
+        let base = try #require(c.makeImage())
+        let size = CGSize(width: 64, height: 64)
+        let batch = Annotation.privacyMask([box, other], blockSize: 7)
+        let manual = [box, other].map {
+            Annotation(tool: .mosaic, points: [$0.origin, CGPoint(x: $0.maxX, y: $0.maxY)],
+                       color: .black, lineWidth: 0, mosaicBlockSize: 7)
         }
-        #expect(white[110 * 512 + 100] != black[110 * 512 + 100])
-        #expect(overlay.performMoreMenuForTesting(title: "智能隐私打码…"))
+        func pixels(_ items: [Annotation]) throws -> Data {
+            let image = try #require(AnnotationRenderer.flattened(base: base, annotations: items, referencePointSize: size))
+            return try #require(image.dataProvider?.data) as Data
+        }
+        let actual = try pixels([batch])
+        let expected = try pixels(manual)
+        let original = try pixels([])
+        #expect(actual == expected)
+        #expect(actual != original)
+        #expect(overlay.performMoreMenuForTesting(title: "智能打码…"))
         overlay.cancelOperation(nil)
         #expect(overlay.annotationsForTesting == [.privacyMask([box])])
+    }
+}
+
+extension PrivacyMaskTests {
+    @Test(arguments: [true, false]) func chatWithoutNicknameOCR(dark: Bool) throws {
+        let c = try #require(CGContext(data: nil, width: 960, height: 600, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: 600)
+        c.scaleBy(x: 1, y: -1)
+        func fill(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ gray: CGFloat, radius: CGFloat = 0) {
+            c.setFillColor(gray: gray, alpha: 1)
+            c.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h),
+                             cornerWidth: radius, cornerHeight: radius, transform: nil))
+            c.fillPath()
+        }
+        let bg: CGFloat = dark ? 0.09 : 0.93
+        fill(0, 0, 960, 600, 0.5)
+        fill(490, 0, 470, 600, bg)
+        fill(490, 54, 470, 1, 0.7)
+        for y in [100, 220, 450] {
+            fill(508, y, 44, 44, 1-bg, radius: 6)
+            fill(514, y+6, 32, 32, bg, radius: 4)
+            for i in 0..<6 { fill(564+i*14, y+2, 10, 13, 0.58) }
+            if y == 220 {
+                fill(564, y+24, 132, 132, 0.32, radius: 12)
+            } else {
+                fill(564, y+24, 165, 44, dark ? 0.18 : 1, radius: 6)
+            }
+        }
+        fill(900, 392, 44, 44, 0.6, radius: 5)
+        fill(726, 392, 160, 44, 0.72, radius: 6)
+        let title = CGRect(x: 510, y: 16, width: 112, height: 21)
+        let message = CGRect(x: 575, y: 136, width: 112, height: 19)
+        let image = try #require(c.makeImage())
+        let regions = PrivacyScan.chatRegions(image, lines: [title, message])
+        for (x,y) in [(530,120),(530,240),(530,470),(920,410),(612,108),(612,230),(612,460),(560,26)] {
+            #expect(regions.contains { $0.contains(CGPoint(x: x,y: y)) }, "missed \(x),\(y)")
+        }
+        for (x,y) in [(635,290),(612,146),(766,410),(612,490)] {
+            #expect(!regions.contains { $0.contains(CGPoint(x: x,y: y)) }, "unexpected \(x),\(y)")
+        }
+    }
+}
+
+extension PrivacyMaskTests {
+    @Test func glyphsAndStickersAreNotAvatars() {
+        let text = CGRect(x: 8, y: 12, width: 300, height: 32)
+        let glyph = CGRect(x: 10, y: 14, width: 27, height: 28)
+        let sticker = CGRect(x: 120, y: 80, width: 140, height: 140)
+        let layout = ChatLayout(width: 720, components: [glyph, sticker,
+            CGRect(x: 44, y: 14, width: 56, height: 27),
+            CGRect(x: 154, y: 100, width: 40, height: 40)], lines: [text])
+        #expect(layout.regions().isEmpty)
     }
 }
