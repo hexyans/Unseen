@@ -12,8 +12,8 @@ struct HomeDesignTests {
         }
         let fixed = MainColumnMetrics.navigation + MainColumnMetrics.middle
             + 2 * (MainColumnMetrics.outerPadding + MainColumnMetrics.gutter)
-        #expect(1020 - fixed == 568)
-        #expect(MainWindowController.minimumSize.width - fixed == 368)
+        #expect(1020 - fixed == 576)
+        #expect(MainWindowController.minimumSize.width - fixed == 376)
     }
 
     @Test func nestedSurfacesFollowActualInsets() {
@@ -130,8 +130,8 @@ struct HomeDesignTests {
                 view.subviews.forEach { collectScrollFrames($0) }
             }
             collectScrollFrames(host)
-            #expect(columns.contains { $0.minX == 8 && $0.width == 152 })
-            #expect(columns.contains { $0.minX == 172 && $0.width == 260 })
+            #expect(columns.contains { $0.minX == 8 && $0.width == 144 })
+            #expect(columns.contains { $0.minX == 164 && $0.width == 260 })
         }
     }
 }

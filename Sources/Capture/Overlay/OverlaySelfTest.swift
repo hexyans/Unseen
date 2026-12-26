@@ -10688,11 +10688,11 @@ enum OverlaySelfTest {
                 - middle
         }
         check(
-            "settings: every page uses one 260 pt middle column (152 / 260 / 568)",
-            MainColumnMetrics.navigation == 152
+            "settings: every page uses one 260 pt middle column (144 / 260 / 576)",
+            MainColumnMetrics.navigation == 144
                 && MainColumnMetrics.middle == 260
-                && paneWidthAt1020(332) == 496
-                && paneWidthAt1020(MainColumnMetrics.middle) == 568,
+                && paneWidthAt1020(332) == 504
+                && paneWidthAt1020(MainColumnMetrics.middle) == 576,
             "nav=\(MainColumnMetrics.navigation) middle=\(MainColumnMetrics.middle) "
                 + "was=\(paneWidthAt1020(332)) now=\(paneWidthAt1020(MainColumnMetrics.middle))"
         )
