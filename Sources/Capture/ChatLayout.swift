@@ -50,7 +50,11 @@ struct ChatLayout {
     }
 
     private func hasRowLabels(beside box: CGRect) -> Bool {
-        hasNameAndPreview(nearbyLabels(beside: box, rightward: true), beside: box) || hasTwoGlyphRows(beside: box)
+        if hasNameAndPreview(nearbyLabels(beside: box, rightward: true), beside: box) { return true }
+        // A grid of icons can imitate both a portrait and the adjacent glyphs.
+        // Without OCR, require an independent portrait-sized peer in the column.
+        let peer = components.contains { sameColumn($0, box) && abs($0.midY - box.midY) > box.height }
+        return peer && hasTwoGlyphRows(beside: box)
     }
 
     // A selected row starts at the pane edge with a small inset. A received

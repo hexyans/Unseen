@@ -403,6 +403,20 @@ struct ChatAvatarTests {
         #expect(masks == avatars)
     }
 
+    @Test(arguments: [false, true])
+    func iconAndTextGridsDoNotFormGroupPortraits(text: Bool) {
+        let size = text ? CGSize(width: 16, height: 18) : CGSize(width: 24, height: 24)
+        let dx = text ? 20 : 32, dy = text ? 23 : 32
+        var items = [CGRect](), lines = [CGRect]()
+        for y in stride(from: 4, to: 300, by: dy) {
+            for x in stride(from: 4, to: 380, by: dx) {
+                items.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            }
+            if text { lines.append(CGRect(x: 4, y: y, width: 380, height: 18)) }
+        }
+        #expect(ChatLayout(width: 900, components: items, lines: lines).regions().isEmpty)
+    }
+
     @Test(arguments: [2, 3])
     func groupPortraitWithoutBackingPlate(grid: Int) {
         let rows = [90, 176, 262]
