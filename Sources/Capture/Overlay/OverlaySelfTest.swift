@@ -12859,13 +12859,21 @@ enum OverlaySelfTest {
             }
             .frame(width: rowSize.width, height: rowSize.height)
             .environment(\.colorScheme, .dark)
+            // Render the 11 pt text and 12 pt symbol at the same fixed scale.
+            // At 1× a single antialiased edge can shift peak ink by three levels.
+            let scale = 2
             let hosting = NSHostingView(rootView: row)
             hosting.frame = CGRect(origin: .zero, size: rowSize)
             hosting.appearance = AppearanceRuntime.appearance
             hosting.layoutSubtreeIfNeeded()
             hosting.displayIfNeeded()
-            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds)
-            else { return nil }
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(rowSize.width) * scale, pixelsHigh: Int(rowSize.height) * scale,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0
+            ) else { return nil }
+            rep.size = rowSize
             hosting.cacheDisplay(in: hosting.bounds, to: rep)
             if let name, let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: directory.appendingPathComponent(name))
@@ -12946,6 +12954,9 @@ enum OverlaySelfTest {
             check("capsule: the action-row strip renders", false)
             return
         }
+
+        check("capsule: ink and fill use 2× samples on every display",
+              [washed, bare, flat].allSatisfy { scaleX($0) == 2 && scaleY($0) == 2 })
 
         // Fill is read 8.5 pt below each capsule's centre line: still inside
         // the 26 pt capsule, below every glyph, so neither a glyph nor the
@@ -22296,8 +22307,10 @@ enum OverlaySelfTest {
                 func strokeRuns(_ samples: [Int]) -> Int {
                     zip([0] + samples, samples).filter { $0.0 < 48 && $0.1 >= 48 }.count
                 }
-                let across = (0..<ink.width).map { weight(atX: $0, y: Int(pixels.midY)) }
-                let down = (0..<ink.height).map { weight(atX: Int(pixels.midX), y: $0) }
+                // The symbol is centered in the button. Thresholded ink bounds can
+                // shift by a pixel and send the scan down a slanted edge of the #.
+                let across = (0..<ink.width).map { weight(atX: $0, y: ink.height / 2) }
+                let down = (0..<ink.height).map { weight(atX: ink.width / 2, y: $0) }
                 let h = strokeRuns(across), v = strokeRuns(down)
                 check("toolbar glyphs: the freestanding counter has two clear strokes on each axis at \(scale)× (selected=\(button.isSelected))",
                       h == 2 && v == 2, "horizontal runs=\(h) vertical runs=\(v)")
