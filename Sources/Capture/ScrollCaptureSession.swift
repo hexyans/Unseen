@@ -173,17 +173,22 @@ final class ScrollCaptureSession {
         controller.resume()
     }
 
-    /// A region change replaces the stitch worker. Ignore a snapshot that
-    /// finished on an older worker, even if the user moved the box back.
+    /// The box moves immediately, while the sampler waits for the drag to
+    /// settle. Only start a copy when both describe the same pixels.
     private func copyCurrent(_ annotations: [Annotation]) {
+        guard let view, let local = view.committedRect,
+              CaptureOverlayController.globalRect(local, on: controller.screen) == controller.region else { return }
+        let revision = view.selectionRevision
         let generation = controller.generation
         let scale = max(controller.screen.backingScaleFactor, 1)
-        let request = EditorCopySession.Request(isCurrent: { [weak self] in
-            self?.controller.generation == generation
-        }, render: { [weak self, controller] in
+        let isCurrent = { @MainActor [weak self] in
+            guard let self else { return false }
+            return controller.generation == generation && self.view?.selectionRevision == revision
+        }
+        let request = EditorCopySession.Request(isCurrent: isCurrent, render: { [weak self, controller] in
             let image = await controller.snapshot()
             try Task.checkCancellation()
-            guard let self, controller.generation == generation else { throw CancellationError() }
+            guard let self, isCurrent() else { throw CancellationError() }
             guard let image else {
                 NSSound.beep()
                 throw CancellationError()

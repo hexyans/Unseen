@@ -309,13 +309,8 @@ final class CaptureOverlayController {
                                    windowID: view?.wholeWindowID(for: localRect))
             }
             view.onCopyKeeping = { [weak self, weak view] localRect, annotations in
-                self?.copyKeeping(
-                    localRect,
-                    annotations: annotations,
-                    on: screen,
-                    snapshot: snapshot,
-                    windowID: view?.wholeWindowID(for: localRect)
-                )
+                guard let view else { return }
+                self?.copyKeeping(localRect, annotations: annotations, in: view, on: screen, snapshot: snapshot)
             }
             let canSwitchToScroll = mode == .region && !autoConfirmOnSelectionEnd && !recordingMode && !startsInWindowPick
             if autoConfirmAsScroll || canSwitchToScroll {
@@ -732,21 +727,20 @@ final class CaptureOverlayController {
     // MARK: - Copy and keep
 
     /// Submit before starting a fallback read so a newer copy can cancel it.
-    private func copyKeeping(
-        _ localRect: CGRect,
-        annotations: [Annotation],
-        on screen: NSScreen,
-        snapshot: CapturedScreenshot?,
-        windowID: CGWindowID?
+    func copyKeeping(
+        _ localRect: CGRect, annotations: [Annotation], in view: CaptureOverlayView,
+        on screen: NSScreen, snapshot: CapturedScreenshot?
     ) {
         guard !didFinish, deliveringRegionOn == nil else { return }
+        let windowID = view.wholeWindowID(for: localRect)
         let global = Self.globalRect(localRect, on: screen)
         let cached = Self.selectedShot(snapshot, localRect, screen)
             ?? (recoveredRegion?.rect == global ? recoveredRegion?.shot : nil)
-        let view = entries.first { $0.screen === screen }?.view
+        let revision = view.selectionRevision
         let request = EditorCopySession.Request(isCurrent: { [weak self, weak view] in
             guard let self, let view else { return false }
-            return !didFinish && deliveringRegionOn == nil && !view.isScrollActive && view.committedRect == localRect
+            return !didFinish && deliveringRegionOn == nil && !view.isScrollActive
+                && view.selectionRevision == revision && view.committedRect == localRect
         }, render: { [weak self] in
             guard let self else { throw CancellationError() }
             if windowID == nil, let cached {

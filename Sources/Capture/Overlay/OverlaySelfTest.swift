@@ -160,6 +160,7 @@ enum OverlaySelfTest {
             runSelectionEdgeTests()
             runWindowPickerTests()
             runWindowCropOffscreenTests()
+            await runEditorExportTests()
             check("window-crop: the harness is prohibited from activating and has no visible windows",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
             return result()
@@ -168,7 +169,6 @@ enum OverlaySelfTest {
             runCameraPlacementTests()
             runFactoryProfileTests(into: outputDirectory)
             await runCaptureSaveAndCopyTests(into: outputDirectory)
-            await runScrollExportRetryTest()
             runShadowContourTests()
             await runWindowContourDeliveryTests(into: outputDirectory)
             runWindowHighlightStyleTests(into: outputDirectory)
@@ -2788,9 +2788,50 @@ enum OverlaySelfTest {
         }
     }
 
+    /// Use the real editor validity check and synthetic pixels only. The
+    /// fallback screen reader must never run in this group.
+    private static func runRegionCopyRedrawTest(
+        settings: AppSettings, screen: NSScreen, shot: CapturedScreenshot
+    ) async {
+        let rect = CGRect(x: 20, y: 20, width: 120, height: 80)
+        let view = makeOverlay(settings: settings)
+        view.applySelectionForTesting(rect)
+        let overlay = CaptureOverlayController(mode: .region, prefilledSelection: nil, showCrosshair: false)
+        var pending: EditorCopySession.Request?
+        overlay.onCopyKeeping = { pending = $0 }
+        overlay.copyKeeping(rect, annotations: [], in: view, on: screen, snapshot: nil)
+        guard let request = pending else {
+            check("region copy: requested an offscreen copy", false)
+            return
+        }
+        view.applySelectionForTesting(rect)
+        check("region copy: unchanged selection keeps the pending request valid", request.isCurrent())
+        var prepared = false
+        var copied = false
+        let service = CaptureDeliveryService(settings: settings, prepare: { source, style, destination in
+            view.nudgeSelectionForTesting(dx: 1, dy: 0)
+            check("region copy: moving the selection immediately invalidates the request", !request.isCurrent())
+            view.nudgeSelectionForTesting(dx: -1, dy: 0)
+            prepared = true
+            return try await ScreenshotEncoder().prepare(source, decoration: style, for: destination)
+        }, copy: { _ in copied = true })
+        var cancelled = false
+        do {
+            try await service.copyKeeping(shot, isCurrent: request.isCurrent)
+        } catch {
+            cancelled = error is CancellationError
+        }
+        check("region copy: returning to the same coordinates cannot publish stale pixels",
+              prepared && cancelled && !copied && view.committedRect == rect && !request.isCurrent())
+        pending = nil
+        overlay.copyKeeping(rect, annotations: [], in: view, on: screen, snapshot: nil)
+        check("region copy: a fresh request at the same coordinates is valid without panels",
+              pending?.isCurrent() == true && !overlay.hasPanelsForTesting)
+    }
+
     /// Drive a finished document through the editor and delivery service. No
     /// panel is presented and the sampler never starts.
-    private static func runScrollExportRetryTest() async {
+    private static func runEditorExportTests() async {
         let suite = "UnseenScrollRetry-" + UUID().uuidString
         guard let screen = NSScreen.screens.first, let defaults = UserDefaults(suiteName: suite),
               let page = solidImage(width: 120, height: 240, color: .blue) else {
@@ -2801,9 +2842,15 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         settings.capture.shadowEnabled = false
         settings.capture.cornerRadiusEnabled = false
-        let rect = CGRect(x: 0, y: 0, width: 120, height: 80)
+        await runRegionCopyRedrawTest(settings: settings, screen: screen, shot: CapturedScreenshot(image: page, scale: 1))
+        let local = CGRect(x: 20, y: 20, width: 120, height: 80)
+        let rect = CaptureOverlayController.globalRect(local, on: screen)
         let overlay = CaptureOverlayController(mode: .region, prefilledSelection: rect, showCrosshair: false)
-        let view = makeOverlay(settings: settings)
+        let view = CaptureOverlayView(
+            frame: CGRect(origin: .zero, size: canvasSize), mode: .region, prefilledSelection: local,
+            showCrosshair: false, rendersOffscreen: true, scrollMode: true, settings: settings
+        )
+        view.beginScrollSession()
         var pending: EditorCopySession.Request?
         var output: CapturedScreenshot?
         let session = ScrollCaptureSession(
@@ -2816,6 +2863,22 @@ enum OverlaySelfTest {
             }
         }
         defer { withExtendedLifetime(view) {} }
+        // The sampler only hears about a move after the drag settles.
+        // Exercise the copy callback synchronously, before that notification.
+        overlay.onScrollCopyCurrent?([])
+        let original = pending
+        let startedCurrent = original?.isCurrent() == true
+        view.nudgeSelectionForTesting(dx: 1, dy: 0)
+        check("scroll export: moving the box invalidates the copy before resampling",
+              startedCurrent && original?.isCurrent() == false && session.controller.region == rect)
+        pending = nil
+        overlay.onScrollCopyCurrent?([])
+        check("scroll export: no copy uses pixels for a different region during the debounce",
+              pending?.isCurrent() != true)
+        view.nudgeSelectionForTesting(dx: -1, dy: 0)
+        check("scroll export: returning to the sampled box does not revive an old copy",
+              view.committedRect == local && original?.isCurrent() == false)
+        pending = nil
         session.controller.onFinish?(page, 1, 3)
         overlay.onScrollAction?(.saveAs)
         guard let first = output else {

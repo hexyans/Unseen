@@ -67,13 +67,13 @@ Unseen 目前使用一个 Swift 可执行目标。模块通过初始化参数和
 - `AppModel` 负责监听和跨功能操作。`ClipboardStore` 管理历史读写和图像缓存，`HistorySelection` 管理筛选与选择。`AlbumModel` 负责相册索引及照片保存状态，`PermissionState` 负责辅助功能授权状态。
 - `CaptureCoordinator` 管理入口、焦点、覆盖层和反馈。选区、直接截图、即时截图、长截图和录屏会话分别持有各自的状态。会话结束或选区重建后，旧回调不能关闭新编辑器或发布旧结果。
 - `CaptureDeliveryService` 在主线程确定保存格式、目录、装饰和拷贝策略。`ScreenshotEncoder` 在独立的串行 actor 内处理圆角、阴影和编码，按交付目标生成不可变的 `ScreenshotExport`。同一次保存与拷贝共享 PNG，钉图只渲染，OCR 使用未装饰的图像。
-- 等待输出返回后，主线程核对任务和选区，再执行文件发布、剪贴板写入或钉图。普通保存成功后才拷贝，即时截图先拷贝再尝试附加保存。`EditorCopySession` 从取图开始管理“拷贝并继续编辑”，新请求会取消旧请求。
+- 等待输出返回后，主线程核对任务和选区，再执行文件发布、剪贴板写入或钉图。普通保存成功后才拷贝，即时截图先拷贝再尝试附加保存。`EditorCopySession` 从取图开始管理“拷贝并继续编辑”，新请求会取消旧请求。选区变化时立即更新修订号，移回原位也不能恢复旧请求。长图拷贝还要核对选区与采样范围是否一致，并检查采样代次。
 
 调整交付或并发逻辑时，先用合成图像检查颜色、透明度、DPI、保存顺序和取消行为。长图用例在后台导出时检查主线程能否继续执行任务。其耗时随机器和负载变化。数据库和磁盘操作应分别测量，避免把编码耗时计入文件写入。
 
 ```sh
 swift test --filter 'CaptureDeliveryTests|ScreenshotEncodingTests|CaptureExportTests|RegionCaptureSessionTests|ScrollCaptureSessionTests'
-python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE capture-offscreen settings-architecture-offscreen
+python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE window-crop-offscreen capture-offscreen settings-architecture-offscreen
 ```
 
 ## 本机测试安装

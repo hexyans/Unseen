@@ -794,6 +794,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: - The committed rectangle
 
+    var selectionRevision: UInt64 { selectionBorder.selectionRevision }
+
     /// Screenshot edits use a single adjustable crop. Recording can also use
     /// the window it is tracking as its source rectangle.
     var committedRect: CGRect? {

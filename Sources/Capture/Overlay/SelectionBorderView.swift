@@ -107,6 +107,8 @@ final class SelectionBorderView: NSView {
     }
 
     private(set) var selectionRect: CGRect = .zero
+    /// Moving away and back still invalidates work for the earlier crop.
+    private(set) var selectionRevision: UInt64 = 0
 
     /// The handle currently being dragged, for cursor feedback and debugging.
     private(set) var activeHandle: BorderHandle?
@@ -145,6 +147,7 @@ final class SelectionBorderView: NSView {
             invalidate(outline.insetBy(dx: -5, dy: -5), excluding: outline.insetBy(dx: inset, dy: inset))
         }
         selectionRect = next
+        selectionRevision &+= 1
     }
 
     func clearSelection() {
