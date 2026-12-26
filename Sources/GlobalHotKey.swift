@@ -59,17 +59,16 @@ struct HotKeyConfiguration: Hashable, Sendable {
         return Self(keyCode: UInt32(code), modifiers: UInt32(cmdKey))
     }
 
-    /// Bare number keys are valid only in the annotation editor.
-    var isBareDigit: Bool {
-        guard modifiers == 0 else { return false }
-        switch Int(keyCode) {
-        case kVK_ANSI_0, kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
-             kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9: return true
-        default: return false
-        }
+    /// Top-row keys in toolbar order, with 0 following 9.
+    var annotationDigitIndex: Int? {
+        guard modifiers == 0 else { return nil }
+        return [
+            kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+            kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0
+        ].firstIndex(of: Int(keyCode))
     }
 
-    var isAnnotationShortcut: Bool { isBareDigit || KeyCodeFormatter.isUsableGlobalHotKey(modifiers) }
+    var isAnnotationShortcut: Bool { annotationDigitIndex != nil || KeyCodeFormatter.isUsableGlobalHotKey(modifiers) }
 
     /// No shortcut. `modifiers == 0` is the wire form: every usable global
     /// hotkey needs at least one of ⌘ / ⌥ / ⌃, so a zero mask can never be a

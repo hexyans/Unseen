@@ -154,7 +154,7 @@ extension SettingsView {
     private func hotKeyFooter(_ block: HotKeyGroup) -> String {
         switch block {
         case .annotationTools:
-            "框选前可用数字键锁定宽高比。框选后可用上面设置的快捷键切换标注工具。"
+            "框选前用数字键锁定宽高比，按 0 解锁。框选后按 1–9、0 依次选择工具栏前十个可见工具。自定义数字快捷键优先。"
         case .capture:
             "全局键位，走系统 Hot Key API，不需要辅助功能权限。"
         case .tools:
