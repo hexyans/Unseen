@@ -117,7 +117,7 @@ final class CaptureOverlayController {
     var onRecordingCancel: (() -> Void)?
     /// Copy the current crop without closing the editor. The request owns
     /// the fallback read and checks the selection again before publication.
-    var onCopyKeeping: ((EditorCopySession.Request) -> Void)?
+    var onCopyKeeping: ((EditorCopySession.Request, CaptureOverlayView) -> Void)?
     /// Multi-window mode: the full selection, with global frames and optional foreground pixels.
     var onWindowsConfirmed: (([(CGWindowID, CGRect)], FrozenWindow?) -> Void)?
     /// Window pick confirmed: the window id, global frame and optional frozen pixels.
@@ -762,7 +762,7 @@ final class CaptureOverlayController {
             let export = shot.map { Self.displayCrop($0, windowID: windowID) }
             return try RegionCaptureSession.render(export, annotations: annotations)
         })
-        onCopyKeeping?(request)
+        onCopyKeeping?(request, view)
     }
 
     /// Crop the selection out of a full-screen snapshot. The snapshot is
