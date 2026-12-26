@@ -149,7 +149,7 @@ struct HistoryPanel: View {
             Text("剪贴板")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
-            Text("\(model.totalCount) 条")
+            Text("\(model.history.totalCount) 条")
                 .font(.system(size: 11))
                 .foregroundStyle(.primary)
         }
@@ -167,7 +167,7 @@ struct HistoryPanel: View {
         }
         .contentShape(Capsule(style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("剪贴板 \(model.totalCount) 条")
+        .accessibilityLabel("剪贴板 \(model.history.totalCount) 条")
     }
 
     /// Hands the measured action-row geometry to `PanelController`.
@@ -193,15 +193,16 @@ struct HistoryPanel: View {
     // MARK: - Sections
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
+        @Bindable var selection = model.selection
+        return HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("搜索历史…", text: $model.searchText)
+            TextField("搜索历史…", text: $selection.searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-            if !model.searchText.isEmpty {
+            if !model.selection.searchText.isEmpty {
                 Button {
-                    model.searchText = ""
+                    model.selection.searchText = ""
                     searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
@@ -216,17 +217,17 @@ struct HistoryPanel: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.filteredItems.isEmpty {
+        if model.selection.filteredItems.isEmpty {
             emptyState
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(model.filteredItems.enumerated()), id: \.element.id) { index, item in
+                        ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
                             ClipRowView(
                                 model: model,
                                 item: item,
-                                isSelected: index == model.selectedIndex,
+                                isSelected: index == model.selection.selectedIndex,
                                 shortcutNumber: index < 9 ? index + 1 : nil,
                                 onPreview: onPreview,
                                 onHoverChange: { hovering in
@@ -238,8 +239,8 @@ struct HistoryPanel: View {
                         }
                     }
                 }
-                .onChange(of: model.selectedIndex) { _, _ in
-                    guard let id = model.selectedItem?.id else { return }
+                .onChange(of: model.selection.selectedIndex) { _, _ in
+                    guard let id = model.selection.selectedItem?.id else { return }
                     withAnimation(.easeOut(duration: 0.12)) {
                         proxy.scrollTo(id, anchor: .center)
                     }
@@ -251,10 +252,10 @@ struct HistoryPanel: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Spacer()
-            Image(systemName: model.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
+            Image(systemName: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                 .font(.system(size: 28))
                 .foregroundStyle(.tertiary)
-            Text(model.searchText.isEmpty ? "还没有记录，复制点什么试试" : "没有匹配的记录")
+            Text(model.selection.searchText.isEmpty ? "还没有记录，复制点什么试试" : "没有匹配的记录")
                 .foregroundStyle(.secondary)
             Spacer()
         }
@@ -263,7 +264,7 @@ struct HistoryPanel: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("\(model.totalCount) 条")
+            Text("\(model.history.totalCount) 条")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

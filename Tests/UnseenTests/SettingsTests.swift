@@ -224,7 +224,7 @@ struct SettingsTests {
             #expect(settings.clipboard.retentionDays == 0)
             #expect(!settings.album.autoImportEnabled)
             #expect(settings.album.autoImportKeepOriginal)
-            #expect(model.items.map(\.id) == [id])
+            #expect(model.history.items.map(\.id) == [id])
             #expect(try db.item(id: id)?.text == "preserve")
 
             let backup = root.appendingPathComponent("recovered.plist")

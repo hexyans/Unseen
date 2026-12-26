@@ -223,16 +223,16 @@ final class Pinboard {
     private func loadImage(for record: PinnedImage) throws -> Data? {
         if let fileName = record.fileName { return try store.image(named: fileName) }
         guard record.itemID > 0 else { return nil }
-        return try model?.imageData(forItemID: record.itemID)
+        return try model?.history.imageData(forItemID: record.itemID)
     }
 
     @discardableResult
     func pin(_ item: ClipItem) -> Bool {
-        guard item.hasImage, let data = model?.fullImage(for: item), let image = NSImage(data: data) else {
+        guard item.hasImage, let data = model?.history.fullImage(for: item), let image = NSImage(data: data) else {
             return false
         }
         // Keep the source row from being aged out while it is on screen.
-        model?.protectFromTrimming(item)
+        model?.history.protectFromTrimming(item)
 
         let size = Self.initialSize(for: image)
         let origin = nextOrigin(for: size)

@@ -382,11 +382,11 @@ extension AppDelegate {
         step(after: 5.0) { self.probeState("after hotkey") }
 
         // A space must remain typeable while a multi-word query is in progress.
-        step(after: 5.5) { self.app.model.searchText = "seeded" }
+        step(after: 5.5) { self.app.model.selection.searchText = "seeded" }
         step(after: 6.0) { self.probeKey(49, "space while searching") }
         step(after: 6.5) { self.probePreview("space during search (want preview=false)") }
 
-        step(after: 7.0) { self.app.model.searchText = "" }
+        step(after: 7.0) { self.app.model.selection.searchText = "" }
         step(after: 7.5) { self.probeKey(49, "space with empty search") }
         step(after: 8.0) { self.probePreview("space with empty search (want preview=true)") }
 
@@ -433,11 +433,11 @@ extension AppDelegate {
 
     private func probeState(_ label: String) {
         app.panelController.debugHitTest()
-        DebugLog.log("\(label): db=\(app.model.storageURL.path) panel=\(app.panelController.isVisible) items=\(app.model.items.count) rows=\(app.model.filteredItems.count) total=\(app.model.totalCount) selected=\(app.model.selectedIndex) q=\"\(app.model.searchText)\" error=\(app.model.lastError ?? "none") first=\(app.model.selectedItem?.preview.prefix(18) ?? "-")")
+        DebugLog.log("\(label): db=\(app.model.history.storageURL.path) panel=\(app.panelController.isVisible) items=\(app.model.history.items.count) rows=\(app.model.selection.filteredItems.count) total=\(app.model.history.totalCount) selected=\(app.model.selection.selectedIndex) q=\"\(app.model.selection.searchText)\" error=\(app.model.lastError ?? "none") first=\(app.model.selection.selectedItem?.preview.prefix(18) ?? "-")")
     }
 
     private func probePreview(_ label: String) {
-        DebugLog.log("\(label): preview=\(app.quickLook.isVisible) selected=\(app.model.selectedItem?.kind.rawValue ?? "-")")
+        DebugLog.log("\(label): preview=\(app.quickLook.isVisible) selected=\(app.model.selection.selectedItem?.kind.rawValue ?? "-")")
     }
 
     private func probePinState(_ label: String) {
