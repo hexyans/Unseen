@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import Unseen
 
@@ -66,6 +66,35 @@ struct RegionCaptureSessionTests {
             #expect(output.image === shot.image && output.scale == 2 && output.contour == .nativeWindow)
         } onError: { _ in Issue.record("unexpected error") }
         #expect(success == .delivered && surface.closes == 1 && surface.reads == 3)
+    }
+
+    @Test func retryAfterSaveAsCancellationUsesRevisedAnnotations() async throws {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let source = try screenshot()
+        var line = Annotation(tool: .line, points: [
+            CGPoint(x: 0.2, y: 0.5), CGPoint(x: 0.8, y: 0.5)
+        ], color: .red, lineWidth: 4)
+        func center(_ shot: CapturedScreenshot) throws -> NSColor {
+            let bitmap = NSBitmapImageRep(cgImage: shot.image)
+            return try #require(bitmap.colorAt(x: 20, y: 40)?.usingColorSpace(.sRGB))
+        }
+        let cancelled = await session.confirm(frame, annotations: [line], snapshot: source) { shot in
+            let first = try center(shot)
+            #expect(first.redComponent > 0.9)
+            throw SavePanelCancelled()
+        } onError: { error in
+            #expect(error is SavePanelCancelled)
+        }
+        #expect(cancelled == .resumed && surface.restores == 1 && surface.closes == 0)
+        line.color = .blue
+        let retried = await session.confirm(frame, annotations: [line], snapshot: source) { shot in
+            let revised = try center(shot)
+            #expect(revised.blueComponent > 0.9)
+            #expect(shot.scale == source.scale && shot.contour == .nativeWindow)
+        } onError: { _ in Issue.record("unexpected save error") }
+        #expect(retried == .delivered && surface.closes == 1)
+        #expect(try center(source).alphaComponent == 0)
     }
 
     @Test func replacementWhileReportingErrorDoesNotReopenEditor() async {
