@@ -21652,9 +21652,9 @@ enum OverlaySelfTest {
             check("style bar: shapes expose both sliders, fill, standard colors and custom color", false)
             return
         }
-        func sameEdges(_ accessory: NSView, _ primary: NSView) -> Bool {
+        func centeredWithinPrimary(_ accessory: NSView, _ primary: NSView) -> Bool {
             let a = accessory.convert(accessory.bounds, to: primary)
-            return abs(a.minX - primary.bounds.minX) < 0.01 && abs(a.maxX - primary.bounds.maxX) < 0.01
+            return a.width <= primary.bounds.width && abs(a.midX - primary.bounds.midX) < 0.01
         }
         func sliderLayoutFits(_ slider: NSSlider) -> Bool {
             guard let group = slider.superview else { return false }
@@ -21667,7 +21667,8 @@ enum OverlaySelfTest {
         let palette = AnnotationPalette.overlaySwatches
         let wells = palette.compactMap { control("color-" + $0.hex, in: bar) }
         let wellFrames = (wells + [custom]).map { $0.convert($0.bounds, to: bar) }
-        check("style bar: both plates share their left and right edges", sameEdges(bar, plate))
+        check("style bar: the compact second row is centered and matches the primary height",
+              centeredWithinPrimary(bar, plate) && bar.frame.width < plate.frame.width && bar.frame.height == plate.frame.height)
         check("style bar: eleven distinct classic colors and custom color fit in order on one row",
               palette.count == 11 && Set(palette.map(\.hex)).count == 11 && wells.count == palette.count
                 && zip(wellFrames, wellFrames.dropFirst()).allSatisfy { $0.maxX <= $1.minX && $0.midY == $1.midY }
@@ -21860,8 +21861,8 @@ enum OverlaySelfTest {
         let identifiers = ["width", "opacity", "fill", "custom"] + palette.map { "color-" + $0.hex }
         let visibleControls = identifiers.compactMap { control($0, in: compact) }
         let compactFrames = visibleControls.map { $0.convert($0.bounds, to: compact) }
-        check("style bar: every control fits the matching primary width on a 320-point display",
-              overlay.bounds.contains(compactFrame) && sameEdges(compact, plate) && visibleControls.count == identifiers.count
+        check("style bar: every control fits the centered accessory on a 320-point display",
+              overlay.bounds.contains(compactFrame) && centeredWithinPrimary(compact, plate) && visibleControls.count == identifiers.count
                 && compactFrames.allSatisfy(compact.bounds.contains)
                 && compactFrames.indices.allSatisfy { i in compactFrames.dropFirst(i + 1).allSatisfy { !compactFrames[i].intersects($0) } }
                 && sliderLayoutFits(width) && sliderLayoutFits(opacity),
@@ -21898,7 +21899,7 @@ enum OverlaySelfTest {
             check("style bar: " + name + " retains its primary edges and button positions",
                   before.minX == after.minX && before.maxX == after.maxX && before.height == after.height
                     && zip(buttons, centers).allSatisfy { !$0.isHidden && $0.convert($0.bounds, to: canvas).midX == $1 }
-                    && sameEdges(accessory, primary),
+                    && centeredWithinPrimary(accessory, primary),
                   "primary=\(format(before)), expanded=\(format(after))")
             let visibleItems = identifiers.compactMap { control($0, in: accessory) }
             let rowCenters = Set(visibleItems.map { item in
@@ -22193,12 +22194,14 @@ enum OverlaySelfTest {
                 let accessoryMaterial = findSubview(GlassSurfaceContainer.self, in: styleBar)
                 let primary = toolbar.subviews.compactMap { $0 as? CaptureToolbarPlate }.first
                 let secondary = styleBar.subviews.compactMap { $0 as? CaptureToolbarPlate }.first
-                let surfaces = [material, primary?.rim, accessoryMaterial, secondary?.rim].compactMap { $0 }
-                let edges = surfaces.map { $0.convert($0.bounds, to: toolbar) }
-                check("toolbar: both native material surfaces and rims draw to the primary edges",
-                      edges.count == 4 && edges.allSatisfy { rect in
-                          !rect.isEmpty && rect.minX == primary?.frame.minX && rect.maxX == primary?.frame.maxX
-                      })
+                func fillsPlate(_ plate: CaptureToolbarPlate?, _ surface: GlassSurfaceContainer?) -> Bool {
+                    guard let plate, let surface, !plate.bounds.isEmpty else { return false }
+                    return surface.convert(surface.bounds, to: plate) == plate.bounds && plate.rim.frame == plate.bounds
+                }
+                check("toolbar: each material and rim fills its own centered plate",
+                      fillsPlate(primary, material) && fillsPlate(secondary, accessoryMaterial)
+                        && secondary?.frame == styleBar.bounds && styleBar.frame.midX == primary?.frame.midX
+                        && styleBar.frame.width < (primary?.frame.width ?? 0))
                 func hasExtraGlass(_ view: NSView) -> Bool {
                     if view === material || view === accessoryMaterial { return false }
                     return view is NSGlassEffectView || view.subviews.contains(where: hasExtraGlass)
