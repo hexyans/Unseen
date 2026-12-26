@@ -195,6 +195,12 @@ struct ChatAvatarTests {
         let heading = CGRect(x: 215, y: 8, width: 110, height: 18)
         let full = ChatLayout(width: 540, components: [other, reply], lines: [heading]).regions()
         #expect(full.contains(heading))
+        let button = CGRect(x: 202, y: 2, width: 136, height: 32)
+        let bordered = ChatLayout(width: 540, components: [button, other, reply], lines: [heading])
+        #expect(bordered.regions().contains(heading))
+        let cut = CGRect(x: 202, y: 0, width: 136, height: 32)
+        let partial = ChatLayout(width: 540, components: [cut, other, reply], lines: [heading])
+        #expect(partial.regions() == [other])
     }
 
     @Test(arguments: [true, false], [1, 2])
@@ -307,10 +313,13 @@ struct ChatAvatarTests {
         func masks(_ items: [CGRect]) -> [CGRect] {
             ChatLayout(width: 1200, components: icons + items, lines: [], dividers: [84, 396]).regions()
         }
-        let detected = masks(titles + previews)
-        #expect(detected.count == 6)
-        #expect((icons + titles).allSatisfy { box in detected.contains { $0.contains(box) } })
-        #expect(!previews.contains { row in detected.contains { $0.intersects(row) } })
+        let highlight = CGRect(x: 90, y: 164, width: 300, height: 72)
+        for frames in [[], [highlight]] {
+            let detected = masks(titles + previews + frames)
+            #expect(detected.count == 6)
+            #expect((icons + titles).allSatisfy { box in detected.contains { $0.contains(box) } })
+            #expect(!previews.contains { row in detected.contains { $0.intersects(row) } })
+        }
         #expect(masks(titles).isEmpty)
     }
 
@@ -341,17 +350,45 @@ struct ChatAvatarTests {
                            lines: [name, preview], dividers: [84, 396]).regions().isEmpty)
     }
 
-    @Test func consecutiveFileCardsAreNotSelectedContacts() {
-        let avatars = [90, 176].map { CGRect(x: 1134, y: $0, width: 48, height: 48) }
+    @Test(arguments: [false, true])
+    func consecutiveFileCardsAreNotSelectedContacts(incoming: Bool) {
+        // Received files can be close to the pane edge, with an icon larger than the sender.
+        let side = incoming ? 36 : 48
+        let avatars = [90, 176].map { CGRect(x: incoming ? 412 : 1134, y: $0, width: side, height: side) }
+        let x: CGFloat = incoming ? 460 : 864
         var components = avatars, labels = [CGRect]()
         for avatar in avatars {
             let y = avatar.minY
-            components.append(CGRect(x: 864, y: y, width: 256, height: 72))
-            components.append(CGRect(x: 874, y: y + 12, width: 48, height: 48))
-            labels.append(CGRect(x: 936, y: y + 15, width: 96, height: 16))
-            labels.append(CGRect(x: 936, y: y + 43, width: 130, height: 13))
+            components.append(CGRect(x: x, y: y, width: 256, height: 72))
+            components.append(CGRect(x: x + 10, y: y + 12, width: 48, height: 48))
+            labels.append(CGRect(x: x + 72, y: y + 15, width: 96, height: 16))
+            labels.append(CGRect(x: x + 72, y: y + 43, width: 130, height: 13))
         }
-        let masks = ChatLayout(width: 1200, components: components, lines: labels, dividers: [84, 396]).regions()
+        let edges: [CGFloat] = [84, 396, x, x + 256]
+        for dividers in [[84, 396], edges, (edges + [avatars[0].maxX - 1]).sorted()] {
+            // In a shallow crop the card's edges can look like pane dividers.
+            let masks = ChatLayout(width: 1200, components: components, lines: labels, dividers: dividers).regions()
+            #expect(masks == avatars)
+        }
+    }
+
+    @Test func croppedGroupBadgeDoesNotCreateASecondMask() {
+        let tiles = [CGRect(x: 0, y: 178, width: 7, height: 21), CGRect(x: 10, y: 168, width: 31, height: 31),
+                     CGRect(x: 0, y: 202, width: 7, height: 21), CGRect(x: 10, y: 202, width: 21, height: 21)]
+        let contact = CGRect(x: 0, y: 90, width: 33, height: 49)
+        let title = CGRect(x: 44, y: 179, width: 63, height: 16)
+        let preview = CGRect(x: 44, y: 207, width: 132, height: 13)
+        let masks = ChatLayout(width: 1084, components: [contact] + tiles,
+                               lines: [title, preview, title.offsetBy(dx: 0, dy: -86)], dividers: [280]).regions()
+        #expect(masks.filter { $0.contains(CGPoint(x: 24, y: 186)) }.count == 1)
+        #expect(masks.count == 4 && masks.contains(title))
+    }
+
+    @Test func twoMessagesDoNotFormAClippedGroupPortrait() {
+        let avatars = [312, 424].map { CGRect(x: 466, y: $0, width: 70, height: 70) }
+        let bubbles = [318, 430].map { CGRect(x: 564, y: $0, width: 180, height: 74) }
+        let text = [338, 450].map { CGRect(x: 586, y: $0, width: 110, height: 32) }
+        let masks = ChatLayout(width: 1529, components: avatars + bubbles, lines: text, dividers: [433]).regions()
         #expect(masks == avatars)
     }
 
@@ -368,12 +405,21 @@ struct ChatAvatarTests {
                 tiles.append(CGRect(x: 102 + i * step, y: 178 + j * step, width: step - 4, height: step - 4))
             }
         }
-        let masks = ChatLayout(width: 1200, components: [icons[0], icons[2]] + tiles,
-                               lines: titles + previews, dividers: [84, 396]).regions()
-        #expect(masks.count == 6)
-        #expect((icons + titles).allSatisfy { masks.contains($0) })
-        #expect(!previews.contains { row in masks.contains { $0.intersects(row) } })
-        #expect(ChatLayout(width: 1200, components: tiles, lines: [], dividers: [84, 396]).regions().isEmpty)
+        var badged = tiles
+        let corner = (grid - 1) * grid
+        badged[corner] = tiles[corner].union(CGRect(x: 140, y: 168, width: 16, height: 16))
+        for group in [tiles, badged] {
+            for edge: CGFloat in [84, 116] {
+                let bounds = CGRect(x: edge, y: 0, width: 1000, height: 500)
+                let items = ([icons[0], icons[2]] + group).map { $0.intersection(bounds) }.filter { !$0.isEmpty }
+                let masks = ChatLayout(width: 1200, components: items, lines: titles + previews,
+                                       dividers: [edge, 396]).regions()
+                #expect(masks.count == 6)
+                #expect((icons + titles).allSatisfy { masks.contains($0.intersection(bounds)) })
+                #expect(!previews.contains { row in masks.contains { $0.intersects(row) } })
+            }
+            #expect(ChatLayout(width: 1200, components: group, lines: [], dividers: [84, 396]).regions().isEmpty)
+        }
     }
 
     @Test func sliversOfCroppedContactsNeedAlignedNamesAndPreviews() {

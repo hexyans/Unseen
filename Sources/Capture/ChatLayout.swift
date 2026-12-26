@@ -49,41 +49,61 @@ struct ChatLayout {
         }
     }
 
-    // A selected conversation can have an inset background around the whole
-    // row. Other enclosing contours still disqualify details inside a photo.
-    private func isRowHighlight(_ frame: CGRect, around box: CGRect) -> Bool {
-        nearPaneEdge(box, rightward: true) && frame.width > frame.height * 2.5 && frame.height < box.height * 2
-            && box.minX - frame.minX < box.height * 0.6 && abs(frame.midY - box.midY) < box.height * 0.25
-            && hasNameAndPreview(nearbyLabels(beside: box, rightward: true), beside: box)
+    private func hasRowLabels(beside box: CGRect) -> Bool {
+        hasNameAndPreview(nearbyLabels(beside: box, rightward: true), beside: box) || hasTwoGlyphRows(beside: box)
     }
 
-    // A group portrait can be a grid of independent images with no outer
-    // contour. Require the whole grid and an adjacent name/preview pair.
-    private func groupPortraits(minimum: CGFloat) -> [CGRect] {
-        let tiles = components.filter {
-            isSquare($0) && $0.width >= minimum / 5 && $0.width <= width / 8
-                && margin($0, rightward: true) < $0.width * 6
+    // A selected row starts at the pane edge with a small inset. A received
+    // file card leaves space for the sender before its icon and two labels.
+    private func isRowHighlight(_ frame: CGRect, around box: CGRect) -> Bool {
+        guard margin(frame, rightward: true, ignoringOutline: true) < box.height * 0.6,
+              frame.width > frame.height * 2.5, frame.height < box.height * 2,
+              box.minX - frame.minX < box.height * 0.6, abs(frame.midY - box.midY) < box.height * 0.25,
+              hasRowLabels(beside: box) else { return false }
+        // On a shallow crop the sender's own outline can look like a divider.
+        return !components.contains {
+            isSquare($0) && $0.height >= box.height * 0.6 && abs($0.minY - frame.minY) < box.height * 0.6
+                && (0...box.height * 0.8).contains(gap(from: $0, to: frame, rightward: true))
         }
-        guard (4..<450).contains(tiles.count) else { return [] }
+    }
+
+    // A group portrait can be a grid of separate images. The lower-right
+    // tile survives both a crop on the left and a badge on the upper right.
+    private func groupPortraits(minimum: CGFloat) -> [CGRect] {
+        let parts = components.filter {
+            $0.height >= minimum / 5 && $0.height <= width / 8 && $0.width <= width / 8
+                && margin($0, rightward: true) < $0.height * 6
+        }
+        guard (4..<450).contains(parts.count) else { return [] }
         var groups = [CGRect]()
-        for tile in tiles where !groups.contains(where: { $0.contains(tile) }) {
+        for tile in parts where isSquare(tile) && !groups.contains(where: { $0.contains(tile) }) {
             let tolerance = tile.width * 0.25
-            let peers = tiles.filter { abs($0.width - tile.width) <= tolerance && abs($0.height - tile.height) <= tolerance }
-            guard let next = peers.first(where: {
-                abs($0.midY - tile.midY) <= tolerance && (0.9...1.6).contains(($0.midX - tile.midX) / tile.width)
+            guard let above = parts.first(where: {
+                abs($0.minX - tile.minX) <= tolerance && (0.9...1.6).contains((tile.maxY - $0.maxY) / tile.height)
             }) else { continue }
-            let step = next.midX - tile.midX
+            let step = tile.maxY - above.maxY
+            let edge = dividers.last { $0 < tile.minX - tolerance } ?? 0
             for count in [3, 2] {
                 let side = step * CGFloat(count - 1) + tile.width
-                let frame = CGRect(origin: tile.origin, size: CGSize(width: side, height: side))
-                guard side >= minimum, nearPaneEdge(frame, rightward: true),
-                      hasNameAndPreview(nearbyLabels(beside: frame, rightward: true), beside: frame) else { continue }
+                let left = max(edge, tile.maxX - side)
+                let frame = CGRect(x: left, y: tile.maxY - side, width: tile.maxX - left, height: side)
+                // Two consecutive senders also form a column. Require visible
+                // tiles in at least two columns even if the first is clipped.
+                guard side >= minimum, frame.width > step + tolerance,
+                      nearPaneEdge(frame, rightward: true) else { continue }
                 let complete = (0..<(count * count)).allSatisfy { index in
-                    let x = tile.midX + CGFloat(index % count) * step
-                    let y = tile.midY + CGFloat(index / count) * step
-                    return peers.contains { abs($0.midX - x) <= tolerance && abs($0.midY - y) <= tolerance }
+                    let cell = tile.offsetBy(dx: -CGFloat(index % count) * step, dy: -CGFloat(index / count) * step)
+                    if cell.maxX <= edge + tolerance { return true }
+                    return parts.contains { part in
+                        guard abs(part.minX - max(edge, cell.minX)) <= tolerance,
+                              abs(part.maxY - cell.maxY) <= tolerance else { return false }
+                        // A badge can extend only the top-right tile up and to the right.
+                        let badge = index == count * (count - 1) ? side * 0.4 : tolerance
+                        return (-tolerance...badge).contains(part.maxX - cell.maxX)
+                            && (-tolerance...badge).contains(cell.minY - part.minY)
+                    }
                 }
-                if complete { groups.append(frame); break }
+                if complete && hasRowLabels(beside: frame) { groups.append(frame); break }
             }
         }
         return groups
@@ -203,7 +223,7 @@ struct ChatLayout {
             let center = CGPoint(x: box.midX, y: box.midY)
             // A printed Chinese character or an emoji in a bubble also has a square contour.
             return !lines.contains { $0.contains(center) && $0.height >= box.height * 0.72 }
-                && !groups.contains { $0.width > box.width && $0.contains(center) }
+                && !groups.contains { $0.height > box.height && $0.contains(center) }
                 && !components.contains {
                     $0.width > box.width && $0.height > box.height && $0.contains(box)
                         && !isRowHighlight($0, around: box)
@@ -308,7 +328,12 @@ struct ChatLayout {
             // leaving the centered text and lower part of their bubble.
             let insideBubble = components.contains { frame in
                 guard frame.contains(line), frame.height > line.height * 1.25 else { return false }
-                if frame.width - line.width < side * 2 { return true }
+                if frame.width - line.width < side * 2 {
+                    // A complete centered title button may also enclose the text.
+                    let title = frame.minY > 0 && abs(frame.midX - width / 2) < side * 0.2
+                        && abs(frame.midX - line.midX) < side * 0.2
+                    return !title
+                }
                 // A wrapped last line may be much shorter than its bubble.
                 return lines.contains {
                     frame.contains($0) && abs($0.minX - line.minX) < line.height
