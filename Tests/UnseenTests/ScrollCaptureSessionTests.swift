@@ -14,10 +14,15 @@ struct ScrollCaptureSessionTests {
 
     @Test func confirmationDuringCompositionUsesLastActionOnce() throws {
         var state = ScrollConfirmation.collecting(nil)
-        #expect(state.request(.copyClosing) == .stop)
+        #expect(state.request(.copy) == .stop)
         #expect(state.request(.saveAs) == .wait)
-        #expect(state.request(.copyKeeping) == .ignore)
-        #expect(state.request(.cancel) == .ignore)
+        for action in [CaptureToolbarAction.copyKeeping, .cancel, .record, .scroll] {
+            let delivery = CaptureDelivery(action: action) {
+                Issue.record("Only OCR requests may sample the clipboard")
+                return OCRRequest(clipboardRevision: 0, autoCopy: false, frontmostPID: nil)
+            }
+            #expect(state.request(delivery) == .ignore)
+        }
         let shot = try screenshot()
         #expect(state.completed(shot) == .deliver(.saveAs))
         #expect(state.completed(shot) == .ignore)
@@ -26,15 +31,35 @@ struct ScrollCaptureSessionTests {
             return
         }
         #expect(original.image === shot.image && original.scale == shot.scale)
-        #expect(state.request(.ocr) == .deliver(.ocr))
+        let ocr = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 19, autoCopy: true, frontmostPID: 41))
+        #expect(state.request(ocr) == .deliver(ocr))
         #expect(state.request(.pin) == .deliver(.pin))
+    }
+
+    @Test func latestOCRRequestOwnsTheRevisionUntilResumeOrReplacement() throws {
+        var state = ScrollConfirmation.collecting(nil)
+        let first = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 7, autoCopy: true, frontmostPID: 21))
+        let next = CaptureDelivery.ocr(OCRRequest(clipboardRevision: 9, autoCopy: true, frontmostPID: 22))
+        let shot = try screenshot()
+        #expect(state.request(first) == .stop)
+        #expect(state.request(next) == .wait)
+        #expect(state.request(nil) == .ignore)
+        #expect(state.completed(shot) == .deliver(next))
+        state.resume()
+        #expect(state.request(first) == .stop)
+        #expect(state.request(.copy) == .wait)
+        #expect(state.completed(shot) == .deliver(.copy))
+        state.resume()
+        #expect(state.request(next) == .stop)
+        state.resume()
+        #expect(state.completed(shot) == .review)
     }
 
     @Test func ordinaryStopOnlyPresentsAndResumeReleasesTheOldImage() throws {
         var state = ScrollConfirmation.collecting(nil)
         let first = try screenshot()
         #expect(state.completed(first) == .review)
-        #expect(state.request(.copyKeeping) == .ignore)
+        #expect(state.request(nil) == .ignore)
         state.resume()
         #expect(state.request(.save) == .stop)
         let second = try screenshot()
