@@ -5,6 +5,14 @@ import Testing
 struct ChatAvatarTests {
     @Test(arguments: [false, true], [1, 2])
     func desktopChatWithMediaAndNoMessageText(dark: Bool, scale: Int) throws {
+        // Exercise both a near-full-height frame and one separated only by its
+        // translucent edge. The avatar touches the right window edge in each case.
+        for inset: CGFloat in [28, 64] {
+            try checkDesktopChat(dark: dark, scale: scale, inset: inset)
+        }
+    }
+
+    private func checkDesktopChat(dark: Bool, scale: Int, inset: CGFloat) throws {
         let width = 1200, height = 820
         let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -18,11 +26,11 @@ struct ChatAvatarTests {
         }
         let chat = dark ? 0.12 : 0.93
         let ink = dark ? 0.95 : 0.05
-        let window = CGRect(x: 32, y: 28, width: 1136, height: 764)
+        let window = CGRect(x: 32, y: inset, width: 1136, height: CGFloat(height) - 2 * inset)
         c.clip(to: window)
         fill(window, dark ? 0.22 : 0.8)
-        fill(CGRect(x: 32, y: 28, width: 80, height: 764), 0.33)
-        fill(CGRect(x: 422, y: 28, width: 746, height: 764), chat)
+        fill(CGRect(x: 32, y: inset, width: 80, height: window.height), 0.33)
+        fill(CGRect(x: 422, y: inset, width: 746, height: window.height), chat)
         let profile = CGRect(x: 48, y: 96, width: 48, height: 48)
         let incoming = CGRect(x: 448, y: 204, width: 48, height: 48)
         let outgoing = CGRect(x: 1130, y: 448, width: 48, height: 48)
