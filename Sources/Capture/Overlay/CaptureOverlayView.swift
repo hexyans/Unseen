@@ -2844,12 +2844,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // ⌘Z / ⇧⌘Z for the annotation history. Handled before the key-code
         // switch so the text input path never sees it.
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers?.lowercased() == "z" {
-            if event.modifierFlags.contains(.shift) {
-                redoAnnotation()
-            } else {
-                undoAnnotation()
+        if let history = AnnotationHistoryShortcut(event: event) {
+            switch history {
+            case .undo: undoAnnotation()
+            case .redo: redoAnnotation()
             }
             return
         }
