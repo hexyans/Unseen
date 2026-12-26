@@ -148,6 +148,15 @@ struct Annotation: Equatable {
     var opacity: CGFloat
     var isFilled: Bool
     var mosaicBlockSize: CGFloat
+    /// A single undoable set of opaque masks, stored as pairs of opposite corners.
+    var isPrivacyMask = false
+
+    static func privacyMask(_ regions: [CGRect]) -> Annotation {
+        let corners = regions.flatMap { [CGPoint(x: $0.minX, y: $0.minY), CGPoint(x: $0.maxX, y: $0.maxY)] }
+        var mask = Annotation(tool: .mosaic, points: corners, color: .black, lineWidth: 0)
+        mask.isPrivacyMask = true
+        return mask
+    }
 
     /// Stroke width in *points*. The renderer scales it when the target is a
     /// pixel buffer (Retina), so 3 pt stays 3 pt on screen and becomes 6 px at

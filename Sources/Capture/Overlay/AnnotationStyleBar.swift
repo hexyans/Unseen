@@ -5,6 +5,9 @@ import SwiftUI
 final class AnnotationStyleBar: NSView {
     var onChange: ((AnnotationStyle) -> Void)?
 
+    var onPrivacyScan: ((Bool) -> Void)?
+    private let smart = NSButton(title: "智能打码", target: nil, action: nil)
+    private let chat = NSButton(title: "微信打码", target: nil, action: nil)
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
     private let sizeControl = StyleAdjustment()
@@ -36,6 +39,14 @@ final class AnnotationStyleBar: NSView {
             well.action = #selector(chooseColor(_:))
         }
 
+        for button in [smart, chat] {
+            button.target = self
+            button.action = #selector(scan(_:))
+            button.controlSize = .small
+            addSubview(button)
+        }
+        smart.toolTip = "在本机识别敏感文字、人脸和条码"
+        chat.toolTip = "同时查找聊天头像、昵称和会话标题"
         fillButton.setButtonType(.toggle)
         fillButton.isBordered = false
         fillButton.title = "填充"
@@ -89,6 +100,8 @@ final class AnnotationStyleBar: NSView {
                                  range: AnnotationStyle.opacityRange, display: "\(Int((style.opacity * 100).rounded()))%")
         sizeControl.isHidden = !(tool.supportsLineWidth || tool.supportsFontSize)
         opacityControl.isHidden = !tool.supportsOpacity
+        smart.isHidden = tool != .mosaic || onPrivacyScan == nil
+        chat.isHidden = smart.isHidden
         fillButton.isHidden = !tool.supportsFill
         fillButton.state = style.isFilled ? .on : .off
         let hex = AnnotationDefaults.hexString(of: style.nsColor)
@@ -101,6 +114,8 @@ final class AnnotationStyleBar: NSView {
         customWell.toolTip = "自定义颜色 · #" + hex
         needsLayout = true
     }
+
+    @objc private func scan(_ sender: NSButton) { onPrivacyScan?(sender === chat) }
 
     private func commit(_ updated: AnnotationStyle) {
         let updated = updated.clamped(for: tool)
@@ -208,6 +223,8 @@ final class AnnotationStyleBar: NSView {
         let adjustments = [
             Item(view: sizeControl, minWidth: 78, idealWidth: 132, gap: 14),
             Item(view: opacityControl, minWidth: 78, idealWidth: 132, gap: 14),
+            Item(view: smart, minWidth: 76, idealWidth: 82, gap: 10),
+            Item(view: chat, minWidth: 76, idealWidth: 82, gap: 4),
             Item(view: fillButton, minWidth: 48, idealWidth: 48, gap: 12)
         ].filter { !$0.view.isHidden }
         var palette = [Item]()
