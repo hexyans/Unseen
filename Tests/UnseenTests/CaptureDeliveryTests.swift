@@ -3,6 +3,35 @@ import Testing
 @testable import Unseen
 
 @MainActor
+final class CaptureTestPasteboard: CapturePasteboard {
+    var changeCount = 0
+    var acceptsFallback = false
+    var acceptsText = true
+    var replaced = false
+    var attempts = 0
+    var text: String?
+
+    @discardableResult
+    func clearContents() -> Int {
+        changeCount += 1
+        text = nil
+        return changeCount
+    }
+
+    func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
+        attempts += 1
+        if replaced { changeCount += 1 }
+        return acceptsFallback && objects.first is NSImage
+    }
+
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
+        guard acceptsText, type == .string else { return false }
+        text = string
+        return true
+    }
+}
+
+@MainActor
 struct CaptureDeliveryTests {
     private func fixture(
         _ body: @MainActor (AppSettings, CapturedScreenshot, URL) async throws -> Void
@@ -27,25 +56,9 @@ struct CaptureDeliveryTests {
         try await body(settings, CapturedScreenshot(image: image, scale: 2), directory)
     }
 
-    private final class ImageBoard: ClipboardDestination {
-        var changeCount = 0
-        var acceptsFallback = false
-        var replaced = false
-        var attempts = 0
-        func clearContents() -> Int {
-            changeCount += 1
-            return changeCount
-        }
-        func writeObjects(_ objects: [NSPasteboardWriting]) -> Bool {
-            attempts += 1
-            if replaced { changeCount += 1 }
-            return acceptsFallback && objects.first is NSImage
-        }
-    }
-
     @Test func imageFallbackHonoursRejectionAndNewClipboardOwner() async throws {
         try await fixture { settings, shot, _ in
-            let board = ImageBoard()
+            let board = CaptureTestPasteboard()
             let service = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: board) })
             await #expect(throws: ScreenshotCopyFailure.self) {
                 _ = try await service.deliver(shot, as: .copy)
@@ -73,7 +86,7 @@ struct CaptureDeliveryTests {
 
     @Test func rejectedCopyRetainsSavedFileAndReportsOnlyTheCompletedDestination() async throws {
         try await fixture { settings, shot, directory in
-            let board = ImageBoard()
+            let board = CaptureTestPasteboard()
             let service = CaptureDeliveryService(settings: settings, copy: { try $0.copy(to: board) })
             let chosen = directory.appendingPathComponent("chosen.png")
             for action in [CaptureDelivery.save, .saveAs] {

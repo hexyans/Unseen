@@ -1053,7 +1053,7 @@ final class CaptureCoordinator {
             switch outcome {
             case .delivered:
                 overlay = nil
-                // The OCR result card restores focus when it closes.
+                // OCR handles focus when it knows whether a card needs it.
                 if delivery != .ocr { restoreFocusAfterCapture() }
             case .resumed:
                 startKeyDisplaySessionIfEnabled()
@@ -1224,8 +1224,12 @@ final class CaptureCoordinator {
         playCaptureSoundIfEnabled()
     }
 
-    private func showOCRResult(_ items: [RecognizedItem], presentation: OCRPresentation) {
-        let activating = presentation == .active
+    /// Only an active card owns the capture's focus until it closes. A passive
+    /// card can outlive another capture and must never release its session.
+    func prepareOCRResult(
+        _ items: [RecognizedItem], presentation: OCRPresentation,
+        restoreFocus: @escaping @MainActor () -> Void
+    ) -> OCRResultWindowController {
         let controller = OCRResultWindowController(
             items: items, pasteboard: capturePasteboard, copyFailed: presentation == .copyFailed
         )
@@ -1233,11 +1237,16 @@ final class CaptureCoordinator {
             guard let self, let controller, self.ocrWindow === controller else { return }
             self.ocrWindow = nil
             DebugLog.log("ocr: result window closed")
-            // The card kept the capture's activation session alive; closing it
-            // is the end of the capture for focus purposes.
-            self.restoreFocusAfterCapture()
+            if presentation == .active { restoreFocus() }
         }
         ocrWindow = controller
+        if presentation != .active { restoreFocus() }
+        return controller
+    }
+
+    private func showOCRResult(_ items: [RecognizedItem], presentation: OCRPresentation) {
+        let activating = presentation == .active
+        let controller = prepareOCRResult(items, presentation: presentation, restoreFocus: OverlayActivation.restoreIfNeeded)
         // Recognition can outlast an app switch. Keep another application's
         // keyboard focus if the user moved on while Vision was running.
         controller.show(activating: activating)

@@ -2843,6 +2843,14 @@ enum OverlaySelfTest {
             check("capture save: Save As copies only after writing the chosen file",
                   pasteboard.data(forType: .png) == savedAs)
 
+            settings.tools.ocrAutoCopy = true
+            let sample = RecognizedItem(kind: .text, text: "isolated OCR", confidence: 1)
+            await coordinator.startOCR(recognize: { [sample] }) { _, _ in
+                check("ocr copy: accepted text needs no result card", false)
+            }.value
+            check("ocr copy: accepted text reaches the isolated AppKit pasteboard",
+                  pasteboard.string(forType: .string) == sample.text && coordinator.lastErrorMessage == nil)
+
             settings.captureDirectoryPath = folder.path
             try await runRejectedCopyTests(settings: settings, shot: shot)
         } catch {
@@ -2899,17 +2907,26 @@ enum OverlaySelfTest {
         settings.tools.ocrAutoCopy = true
         let fullText = "🔎重试复制"
         let items = [RecognizedItem(kind: .text, text: fullText, confidence: 1)]
+        for presentation in [CaptureCoordinator.OCRPresentation.active, .passive, .copyFailed] {
+            var releases = 0
+            let result = coordinator.prepareOCRResult(items, presentation: presentation) { releases += 1 }
+            check("ocr focus: \(presentation) only an active card defers focus restoration",
+                  releases == (presentation == .active ? 0 : 1))
+            result.close()
+            check("ocr focus: \(presentation) close cannot end a subsequent session", releases == 1)
+        }
         var card: OCRResultWindowController?
         await coordinator.startOCR(recognize: { items }) { result, presentation in
             check("ocr copy: rejection is distinct from a newer clipboard revision", presentation == .copyFailed)
-            card = OCRResultWindowController(items: result, pasteboard: board, copyFailed: presentation == .copyFailed)
+            card = coordinator.prepareOCRResult(result, presentation: presentation, restoreFocus: {})
         }.value
         guard let card else { check("ocr copy: failed automatic write presents the result", false); return }
         card.prepareContentForTesting()
         check("ocr copy: failed automatic write retains the text and reports failure",
               card.text == fullText && card.copyFailed && coordinator.lastMessage == nil && coordinator.lastErrorMessage != nil)
         var closes = 0
-        card.onClose = { closes += 1 }
+        let onClose = card.onClose
+        card.onClose = { onClose?(); closes += 1 }
         check("ocr copy: rejected manual writes leave the card open",
               !card.copy() && !card.copyAndClose() && closes == 0)
         board.acceptsText = true
