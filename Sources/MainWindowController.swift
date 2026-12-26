@@ -95,9 +95,9 @@ enum NavItem: String, CaseIterable, Identifiable, Hashable {
 
     /// The capture-specific tools sit with the workflows they support.
     static let groups: [(String, [NavItem])] = [
+        ("资料库", [.history, .pins, .album]),
         ("截图与录屏", [.capture, .scrollCapture, .annotation, .recording, .camera]),
         ("辅助工具", [.ocr, .colorPicker, .keyDisplay, .windowResize]),
-        ("资料库", [.history, .pins, .album]),
         ("应用设置", [.general, .appearance, .hotkeys, .privacy, .storage, .usage])
     ]
 }

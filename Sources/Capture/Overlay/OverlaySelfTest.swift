@@ -10227,6 +10227,11 @@ enum OverlaySelfTest {
             check("settings: sidebar exposes its native vertical scroll view", false)
             return
         }
+        let rows = NavItem.groups.flatMap(\.1).count
+        let expectedHeight = HomeLayout.columnInset + CGFloat(rows) * HomeLayout.navigationHeight
+        let actualHeight = sidebar.documentView?.bounds.height ?? 0
+        check("settings: accessibility groups leave no extra gap between sidebar rows",
+              abs(actualHeight - expectedHeight) < 1, "height=\(actualHeight) expected=\(expectedHeight)")
         scroll(sidebar, fraction: 0)
         let initial = sidebar.documentVisibleRect.minY
         scroll(sidebar, fraction: 0.5)
@@ -10272,7 +10277,7 @@ enum OverlaySelfTest {
                 check("settings: \(page.title) has a native middle-column scroll view", false)
             }
         }
-        let shortcutRow = GroupRow(symbol: "keyboard", title: "调整窗口大小") {
+        let shortcutRow = GroupRow(symbol: "keyboard", title: HotKeyBindingID.windowPlacement.title) {
             Color.clear.frame(width: HotKeyListMetrics.shortcutColumn + HotKeyListMetrics.controlGap + HotKeyListMetrics.defaultColumn, height: 28)
         }
         .environment(\.usesAdaptiveSettingsRows, true)
@@ -10330,14 +10335,14 @@ enum OverlaySelfTest {
             "rows=\(listedRows.map(\.rawValue))"
         )
         check(
-            "settings: 截图 is the first row in the left column",
-            NavItem.groups.first?.0 == "截图与录屏" && NavItem.groups.first?.1.first == .capture,
+            "settings: 历史记录 opens at the top of the left column",
+            NavItem.groups.first?.0 == "资料库" && listedRows.first == .history,
             "first=\(NavItem.groups.first?.0 ?? "-") "
                 + "rows=\(NavItem.groups.first?.1.map(\.rawValue) ?? [])"
         )
         check(
-            "settings: capture, auxiliary tools, library and application settings have distinct groups",
-            NavItem.groups.map(\.0) == ["截图与录屏", "辅助工具", "资料库", "应用设置"],
+            "settings: library, capture, auxiliary tools and application settings keep their navigation order",
+            NavItem.groups.map(\.0) == ["资料库", "截图与录屏", "辅助工具", "应用设置"],
             "order=\(NavItem.groups.map(\.0))"
         )
         check(

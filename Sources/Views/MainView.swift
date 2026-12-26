@@ -58,7 +58,7 @@ struct MainView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 SettingsScrollView {
-                    VStack(alignment: .leading, spacing: Space.xs) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(NavItem.groups, id: \.0) { header, items in
                             VStack(spacing: 0) {
                                 ForEach(items) { item in

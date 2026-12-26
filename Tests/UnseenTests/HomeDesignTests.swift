@@ -40,8 +40,13 @@ struct HomeDesignTests {
     }
 
     @Test func compactNavigationAndSelection() throws {
+        let item = NavItem.windowResize
+        #expect(item.title == "调整窗口")
+        #expect(SettingsSection.windowResize.title == item.title)
+        #expect(HotKeyBindingID.windowResize.title == item.title)
+        #expect(MenuBarEntry.windowResize.title == item.title)
         let row = HomeNavigationRow(
-            symbol: "doc", title: "调整窗口大小", selected: true, compact: true, action: {}
+            symbol: item.symbol, title: item.title, selected: true, compact: true, action: {}
         ) {}
         let host = NSHostingView(rootView: row.fixedSize())
         #expect(host.fittingSize.width <= MainColumnMetrics.navigation - 2 * HomeLayout.columnInset)
