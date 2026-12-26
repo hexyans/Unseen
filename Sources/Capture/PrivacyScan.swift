@@ -34,14 +34,25 @@ enum PrivacyScan {
         func pixels(_ r: CGRect) -> CGRect {
             CGRect(x: r.minX * width, y: (1 - r.maxY) * height, width: r.width * width, height: r.height * height)
         }
-        let text = VNRecognizeTextRequest()
-        text.recognitionLanguages = TextRecognition.recognitionLanguages
-        text.usesLanguageCorrection = false
-        text.recognitionLevel = .accurate
+        func textRequest() -> VNRecognizeTextRequest {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLanguages = TextRecognition.recognitionLanguages
+            request.usesLanguageCorrection = false
+            request.recognitionLevel = .accurate
+            return request
+        }
+        func fragment(_ candidate: VNRecognizedText, _ frame: CGRect) -> SensitiveTextBounds.Fragment {
+            .init(text: candidate.string, frame: frame) { range in
+                guard let word = try? candidate.boundingBox(for: range) else { return nil }
+                return pixels(word.boundingBox)
+            }
+        }
+        let text = textRequest()
         let faces = VNDetectFaceRectanglesRequest()
         let codes = VNDetectBarcodesRequest()
         let handler = VNImageRequestHandler(cgImage: image)
-        if let light = lightBackgroundCopy(image) {
+        let dark = hasDarkBackground(image)
+        if dark, let light = textCopy(image, invert: true, gray: false) {
             try handler.perform([faces, codes])
             try Task.checkCancellation()
             try VNImageRequestHandler(cgImage: light).perform([text])
@@ -68,14 +79,28 @@ enum PrivacyScan {
                     if time.minX > r.minX + r.height * 0.5 { times.append(time) }
                 }
             }
-            fragments.append(.init(text: value, frame: r) { range in
-                guard let word = try? candidate.boundingBox(for: range) else { return nil }
-                return pixels(word.boundingBox)
-            })
+            fragments.append(fragment(candidate, r))
         }
-        let fields = SensitiveTextBounds.boxes(in: fragments, image: image)
+        let identities = chatRegions(image, lines: fragments.map(\.frame), times: times)
+        regions += identities
         try Task.checkCancellation()
-        regions += chatRegions(image, lines: fragments.map(\.frame), times: times)
+        // A grayscale pass can recover garbled digits. Its layout can be less
+        // accurate, so keep the original names, timestamps and clean observations.
+        let retries = fragments.indices.filter {
+            !times.contains(fragments[$0].frame) && fragments[$0].needsRetry(identities: identities)
+        }
+        if !retries.isEmpty, let gray = textCopy(image, invert: dark, gray: true) {
+            let retry = textRequest()
+            try? VNImageRequestHandler(cgImage: gray).perform([retry])
+            let alternatives = (retry.results ?? []).compactMap { observation in
+                observation.topCandidates(1).first.map { fragment($0, pixels(observation.boundingBox)) }
+            }
+            for i in retries {
+                if let replacement = fragments[i].replacement(in: alternatives) { fragments[i] = replacement }
+            }
+        }
+        try Task.checkCancellation()
+        let fields = SensitiveTextBounds.boxes(in: fragments, image: image)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         // Text fields already stop at the gap between glyphs. Extra padding here
         // would pixelate the next word when there's no space before or after a field.
@@ -99,25 +124,31 @@ enum PrivacyScan {
 
     /// Vision can read small light-on-dark numbers upside down. Correct the
     /// contrast for OCR only, keeping colors and geometry intact for all other scans.
-    private static func lightBackgroundCopy(_ image: CGImage) -> CGImage? {
+    private static func hasDarkBackground(_ image: CGImage) -> Bool {
         let size = 16
         guard let sample = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
             bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
-              let data = sample.data else { return nil }
+              let data = sample.data else { return false }
         let rect = CGRect(x: 0, y: 0, width: size, height: size)
         sample.setFillColor(gray: 1, alpha: 1)
         sample.fill(rect)
         sample.draw(image, in: rect)
         let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: size * size)
-        guard pixels.filter({ $0 < 115 }).count > pixels.count / 2,
-              let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        return withExtendedLifetime(sample) { pixels.filter { $0 < 115 }.count > pixels.count / 2 }
+    }
+
+    private static func textCopy(_ image: CGImage, invert: Bool, gray: Bool) -> CGImage? {
+        let colorSpace = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
+        let alpha: CGImageAlphaInfo = gray ? .none : .premultipliedLast
+        guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: colorSpace, bitmapInfo: alpha.rawValue) else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         ctx.draw(image, in: bounds)
-        ctx.setBlendMode(.difference)
-        ctx.setFillColor(gray: 1, alpha: 1)
-        ctx.fill(bounds)
+        if invert {
+            ctx.setBlendMode(.difference)
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(bounds)
+        }
         return ctx.makeImage()
     }
 

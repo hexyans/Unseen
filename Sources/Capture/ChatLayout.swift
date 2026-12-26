@@ -201,6 +201,22 @@ struct ChatLayout {
         return components.contains { matches(box, $0) || matches($0, box) }
     }
 
+    // In a compact chat Vision can join an entire reply and the portrait
+    // into one observation. Require separate, aligned contours for both.
+    private func mergedReply(beside box: CGRect) -> Bool {
+        let side = box.height
+        let center = CGPoint(x: box.midX, y: box.midY)
+        guard nearPaneEdge(box, rightward: false),
+              let line = lines.first(where: { $0.contains(center) && $0.height >= side * 0.72 }),
+              !components.contains(where: { $0 != box && $0.contains(box) }) else { return false }
+        return components.contains {
+            $0.width > side * 1.22 && (0.78...1.25).contains($0.height / side)
+                && abs($0.midY - box.midY) < side * 0.25
+                && (0...side * 0.8).contains(gap(from: box, to: $0, rightward: false))
+                && line.contains(CGPoint(x: $0.midX, y: $0.midY))
+        }
+    }
+
     // Small, faint and emoji-only labels may have no OCR result. Follow adjacent
     // glyphs in the name row, stopping before a timestamp or a separate pane.
     private func extendName(_ label: CGRect, beside box: CGRect, rightward: Bool, bottom: CGFloat) -> CGRect {
@@ -415,6 +431,11 @@ struct ChatLayout {
             if matched { avatars.append(box) } else { unmatched.append(original) }
         }
         guard !avatars.isEmpty else { return result }
+        let merged = candidates.filter { box in
+            !squares.contains(box) && senders.contains(where: { sameColumn($0, box) }) && mergedReply(beside: box)
+        }
+        avatars += merged
+        senders += merged
         // Propagate a confirmed column to rows with partial OCR and to the
         // visible fragments of portraits at either end of the selection.
         func addRow(_ box: CGRect, visible: CGRect) {

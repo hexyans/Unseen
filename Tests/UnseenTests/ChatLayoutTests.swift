@@ -108,6 +108,25 @@ struct ChatLayoutTests {
         #expect(masks.isEmpty)
     }
 
+    @Test func compactRepliesMergedWithTheirPortraits() {
+        let avatars = [75, 243, 411, 579].map { CGRect(x: 942, y: $0, width: 39, height: 39) }
+        let bubbles = zip(avatars, [748, 769, 796, 715]).map { avatar, x in
+            CGRect(x: CGFloat(x), y: avatar.minY, width: CGFloat(932 - x), height: 42)
+        }
+        // Vision joined the first, third and fourth replies to the avatar.
+        // Only the second row has a cleanly recognized message.
+        let lines = [CGRect(x: 757, y: 75, width: 218, height: 38),
+                     CGRect(x: 775, y: 252, width: 136, height: 23),
+                     CGRect(x: 800, y: 407, width: 184, height: 46),
+                     CGRect(x: 721, y: 574, width: 261, height: 48)]
+        let glyph = CGRect(x: 942, y: 663, width: 39, height: 39)
+        let footer = CGRect(x: 805, y: 661, width: 180, height: 44)
+        let masks = ChatLayout(width: 1000, components: avatars + bubbles + [glyph],
+                               lines: lines + [footer], dividers: [282, 283]).regions()
+        #expect(masks.count == avatars.count && avatars.allSatisfy { masks.contains($0) })
+        #expect(!masks.contains { mask in bubbles.contains { mask.intersects($0) } || mask.intersects(footer) })
+    }
+
     @Test func croppedLastLineDoesNotBecomeATitle() {
         let previous = CGRect(x: 74, y: 0, width: 376, height: 38)
         let last = CGRect(x: 86, y: 8, width: 258, height: 18)

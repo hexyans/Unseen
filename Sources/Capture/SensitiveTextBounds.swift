@@ -7,6 +7,31 @@ enum SensitiveTextBounds {
         let frame: CGRect
         let locate: (Range<String.Index>) -> CGRect?
 
+        // Small text can be read upside down, or a portrait can turn into an
+        // extra digit. Don't retry plain messages, clocks, or clean fields.
+        func needsRetry(identities: [CGRect]) -> Bool {
+            guard text.utf16.count >= 6 else { return false }
+            let address = text.contains("@") || text.contains("®")
+            let digits = text.lazy.filter(\.isNumber).prefix(3).count
+            guard address || digits == 3 else { return false }
+            if identities.contains(where: {
+                frame.width > 1.5 * $0.width && frame.intersects($0)
+                    && $0.height > 0 && (0.7...1.4).contains($0.width / $0.height)
+            }) { return true }
+            let mixed = text.contains { $0.isASCII && $0.isLetter }
+            return (address || mixed) && SensitiveText.ranges(in: text).isEmpty
+        }
+
+        func replacement(in alternatives: [Fragment]) -> Fragment? {
+            let minimum = max(1, SensitiveText.ranges(in: text).count)
+            return alternatives.first {
+                let overlap = frame.intersection($0.frame)
+                return abs(frame.midY - $0.frame.midY) < frame.height * 0.45
+                    && overlap.width >= frame.width * 0.45 && overlap.width >= $0.frame.width * 0.8
+                    && SensitiveText.ranges(in: $0.text).count >= minimum
+            }
+        }
+
         func precedes(_ next: Fragment) -> Bool {
             let h = min(frame.height, next.frame.height)
             return h > 0 && abs(frame.midY - next.frame.midY) < h * 0.32
@@ -130,14 +155,27 @@ enum SensitiveTextBounds {
         func gap(at x: CGFloat, left: Bool, limit: CGFloat) -> CGFloat? {
             let anchor = Int(x.rounded()) - origin
             let direction = left ? -1 : 1
+            let radius = max(1, Int(limit.rounded()))
             var faint: Int?
             var best = 150
-            for distance in 0...Int(limit.rounded()) {
+            for distance in 0...radius {
                 for step in [direction, -direction] {
                     let column = anchor + (step < 0 ? -1 : 0) + distance * step
                     guard columns.indices.contains(column) else { continue }
                     let edge = origin + column + (left ? 0 : 1)
-                    if columns[column] <= 14 { return CGFloat(edge) }
+                    if columns[column] <= 14 {
+                        // Vision may count most of a space as part of a word.
+                        // Trim only verified background. Keep a small margin.
+                        for n in 1...(2 * radius) {
+                            let inside = column - direction * n
+                            guard columns.indices.contains(inside) else { break }
+                            if columns[inside] > 14 {
+                                let trim = max(0, n - max(1, radius / 2))
+                                return CGFloat(edge - direction * trim)
+                            }
+                        }
+                        return CGFloat(edge)
+                    }
                     // At small sizes even the gap can contain antialiasing.
                     // Include its faintest column so a thin stroke stays covered.
                     let outside = column + direction

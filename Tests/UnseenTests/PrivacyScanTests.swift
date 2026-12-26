@@ -63,6 +63,44 @@ struct PrivacyScanTests {
         }
     }
 
+    @Test func secondReadingOnlyRepairsSuspectFieldsOnTheSameRow() {
+        let face = CGRect(x: 280, y: 15, width: 38, height: 38)
+        let wide = CGRect(x: 84, y: 15, width: 230, height: 38)
+        let line = CGRect(x: 84, y: 23, width: 169, height: 22)
+        func sample(_ text: String, _ frame: CGRect) -> SensitiveTextBounds.Fragment {
+            .init(text: text, frame: frame) { _ in nil }
+        }
+        let original = sample("电话：010-123456780•", wide)
+        let garbled = sample("829SD8Z188L", line)
+        let clear = sample("电话：010-12345678", line)
+        let unrelated = sample("13912345678", line.offsetBy(dx: 0, dy: 34))
+        #expect(original.needsRetry(identities: [face]))
+        #expect(garbled.needsRetry(identities: []))
+        #expect(!clear.needsRetry(identities: [face]))
+        #expect(!sample("明天下午见", line).needsRetry(identities: [face]))
+        #expect(!sample("10:25", line).needsRetry(identities: []))
+        #expect(!sample("ok", wide).needsRetry(identities: [face]))
+        #expect(original.replacement(in: [unrelated, clear])?.text == clear.text)
+        #expect(original.replacement(in: [unrelated, sample("明天见", line)]) == nil)
+    }
+
+    @Test func wordBoxIncludingSpacesLeavesRoomAroundConjunction() throws {
+        let c = try context()
+        c.setFillColor(gray: 0, alpha: 1)
+        c.fill(CGRect(x: 100, y: 30, width: 132, height: 20))
+        c.fill(CGRect(x: 242, y: 30, width: 20, height: 20))
+        c.fill(CGRect(x: 272, y: 30, width: 132, height: 20))
+        let image = try #require(c.makeImage())
+        let text = "电话 13812345678 或 13912345678 均可"
+        let line = CGRect(x: 48, y: 26, width: 408, height: 28)
+        let boxes = SensitiveTextBounds.boxes(in: text, line: line, image: image) { range in
+            CGRect(x: text[range] == "13812345678" ? 95 : 267, y: 26, width: 142, height: 28)
+        }
+        try #require(boxes.count == 2)
+        #expect((232...236).contains(boxes[0].maxX))
+        #expect((268...272).contains(boxes[1].minX))
+    }
+
     @Test @MainActor func tightFieldMasksPreserveNeighborPixelsOnExport() throws {
         let c = try context()
         // A phone and an email on one line, with ink from adjoining words two pixels away.

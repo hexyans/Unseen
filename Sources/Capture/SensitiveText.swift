@@ -68,7 +68,7 @@ enum SensitiveText {
         let domain = #"(?:[a-z0-9-]++\.)+[a-z]{2,63}|[a-z0-9-]++\h*\.\h*[a-z]{2,63}"#
         // OCR may detach the @. With a gap, require a handle-like identifier
         // to avoid treating ordinary phrases such as "meet @ noon" as names.
-        let telegram = #"@(?:\h+(?=[a-z]*[0-9_]))?[a-z][a-z0-9_]{3,31}|(?:https?://)?t\.me(?:/[a-z0-9_+-]+)+"#
+        let telegram = #"@(?:\h+(?=[a-z]*[0-9_]))?[a-z](?:[a-z0-9]|\h*_){3,31}|(?:https?://)?t\.me(?:/[a-z0-9_+-]+)+"#
         let qq = #"[1-9][0-9]{4,11}|[1-9][0-9]{2,3}(?:[\h-][0-9]{2,4}){1,2}"#
         let code = #"[0-9]{3}[\h-]+[0-9]{3}|(?=[a-z]{0,7}[0-9])[a-z0-9]{4,8}"#
         let octet = #"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"#
@@ -79,7 +79,7 @@ enum SensitiveText {
             #"(?<![a-z0-9_%+.-]) (\#(local)\h*@\h*(?:\#(domain))) (?![a-z0-9-])"#,
             #"(?<![a-z0-9_]) (\#(telegram)|wxid_[a-z0-9_-]{4,}) (?![a-z0-9_])"#,
             #"(?:微\h*信\h*号|wechat[\h_-]*id)\#(label) ([a-z0-9][a-z0-9_-]{2,})"#,
-            #"(?<![a-z])q\h*q(?:\h*(?:号码?|id))?\#(label) (\#(qq)) (?![0-9]|:[0-9]{2})"#,
+            #"(?<![a-z])(?:q\h*q(?:\h*(?:号码?|id))?|0q\h*号)\#(label) (\#(qq)) (?![0-9]|:[0-9]{2})"#,
             // Vision sometimes reads 证 as 让 at small sizes. Require the rest of the label.
             #"(?:[验驗]\h*[证證让]\h*[码碼]|otp|verification\h+code)\#(label) (\#(code)) (?![a-z0-9])"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,

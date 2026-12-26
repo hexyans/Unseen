@@ -27,6 +27,9 @@ struct SensitiveTextTests {
     @Test func originalIndicesSurviveOCRSpacingWidthAndUnicode() {
         check("Telegram @ sample_demo", ["@ sample_demo"])
         check("我在 @ sample_demo 等你", ["@ sample_demo"])
+        check("@sample _demo 10.20", ["@sample _demo"])
+        check("0Q号：123456789 10.20", ["123456789"])
+        check("0Q 123456789", [])
         check("登录验让码为563872请勿转发", ["563872"])
         check("验让码是563872，有效期5分钟", ["563872"])
         check("驗證碼：563872。", ["563872"])
