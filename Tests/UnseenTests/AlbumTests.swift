@@ -133,7 +133,7 @@ extension AlbumTests {
         #expect(model.lastError != nil)
         #expect(model.history.items.first?.id == id && model.history.items.first?.pinned == true)
         var message: String?
-        model.onRequestShowMessage = { message = $0 }
+        model.album.onRequestShowMessage = { message = $0 }
         model.album.saveToPhotos(item)
         #expect(message?.contains("已经存入") == true)
         #expect(await photos.saves == 1)

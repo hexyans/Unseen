@@ -20,7 +20,7 @@ final class AppModel {
     var lastError: String? { feedback.message }
     var hotKeyRegistrationErrors: [HotKeyConfiguration: String] = [:]
 
-    /// UI callbacks, wired up by `AppDelegate`.
+    /// UI requests routed through `AppCommandRouter` and application callbacks.
     @ObservationIgnored var onRequestPrivacyScreen: (() -> Void)?
     @ObservationIgnored var onRequestClose: (() -> Void)?
     @ObservationIgnored var onRequestMainWindow: (() -> Void)?
@@ -28,7 +28,7 @@ final class AppModel {
     @ObservationIgnored var onHotKeyChanged: (() -> Void)?
     /// Re-apply the Dock/accessory activation policy after the user toggles it.
     @ObservationIgnored var onRequestApplyActivationPolicy: (() -> Void)?
-    /// Start one of the four capture modes. Wired by `AppDelegate` to the
+    /// Start a capture mode. Routed to the
     /// `CaptureCoordinator`, so SwiftUI pages never own a screenshot session.
     @ObservationIgnored var onRequestCapture: ((CaptureMode) -> Void)?
     /// Re-apply the camera picture-in-picture switch / position / size.
@@ -37,12 +37,6 @@ final class AppModel {
     @ObservationIgnored var onRequestOpenPanel: (() -> Void)?
     /// Jump to 设置 → 相册 (used by the album page's "去设置" button).
     @ObservationIgnored var onRequestOpenAlbumSettings: (() -> Void)?
-    /// Show a one-off message (used when saving to 照片 fails, so the click is
-    /// not silent). Wired to an alert by `AppDelegate`.
-    var onRequestShowMessage: ((String) -> Void)? {
-        get { album.onRequestShowMessage }
-        set { album.onRequestShowMessage = newValue }
-    }
 
     /// 钉住 the floating panel: while true, losing key focus (switching apps)
     /// must not close it. Deliberately **not** persisted — `show()` resets it,
