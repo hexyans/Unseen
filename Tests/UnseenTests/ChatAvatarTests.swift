@@ -208,12 +208,14 @@ struct ChatAvatarTests {
         for inset in [0, 56] {
             try checkCroppedList(dark: dark, scale: scale, inset: inset)
         }
+        try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true)
         for left in [-23, 12] {
             try checkCroppedList(dark: dark, scale: scale, inset: 56, left: left, badges: true)
         }
     }
 
-    private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23, badges: Bool = false) throws {
+    private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
+                                  badges: Bool = false, rounded: Bool = false) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -223,7 +225,9 @@ struct ChatAvatarTests {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         c.translateBy(x: CGFloat(inset) * factor, y: (window.height + CGFloat(inset)) * factor)
         c.scaleBy(x: factor, y: -factor)
-        c.clip(to: window)
+        let corner: CGFloat = rounded ? 22 : 0
+        c.addPath(CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        c.clip()
         func fill(_ r: CGRect, _ value: CGFloat, radius: CGFloat = 0) {
             c.setFillColor(gray: value, alpha: 1)
             c.addPath(CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil))
@@ -258,18 +262,25 @@ struct ChatAvatarTests {
         fill(outgoing, 0.84, radius: 9)
         fill(outgoing.insetBy(dx: 14, dy: 14), 0.4, radius: 8)
         fill(reply, 0.6, radius: 11)
+        let first = CGRect(x: 1464, y: -15, width: 70, height: 70)
+        let firstBubble = CGRect(x: 1281, y: -18, width: 160, height: 70)
+        if rounded {
+            fill(first, 0.84, radius: 9)
+            fill(firstBubble, 0.6, radius: 11)
+        }
         let image = try #require(c.makeImage())
         let pixels = CGAffineTransform(scaleX: factor, y: factor).translatedBy(x: CGFloat(inset), y: CGFloat(inset))
         var recognized = names.map { $0.insetBy(dx: badges ? -2 : 0, dy: 0) }
         recognized.remove(at: 2) // The glyph fallback must still cover this name.
         let lines = (recognized + previews + times + [word, time]).map { $0.applying(pixels) }
         let masks = PrivacyScan.chatRegions(image, lines: lines)
-        for box in icons + senders + names + [outgoing] {
+        let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
+        for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
                     "missed identity at \(box.origin)")
         }
-        for box in messages + previews + times + [reply, time] {
+        for box in messages + previews + times + [reply, time, firstBubble] {
             #expect(!masks.contains { $0.intersects(box.applying(pixels)) }, "unexpected mask at \(box.origin)")
         }
     }
@@ -482,23 +493,28 @@ struct ChatAvatarTests {
         c.fill(CGRect(x: 0, y: 0, width: 900, height: 320))
         c.setFillColor(gray: 0.88, alpha: 1)
         var lines = [CGRect](), suffixes = [CGRect]()
-        for y: CGFloat in [42, 172] {
+        for y: CGFloat in [42, 172, 248] {
             c.fill(CGRect(x: 12, y: y, width: 72, height: 72))
             c.fill(CGRect(x: 104, y: y + 6, width: 148, height: 25))
             // A stroke at the top right of the last character is not a badge.
             c.fill(CGRect(x: 258, y: y + 6, width: 20, height: 25))
             c.fill(CGRect(x: 274, y: y + 3, width: 11, height: 7))
-            let height: CGFloat = y == 42 ? 14 : 25
-            c.fill(CGRect(x: 294, y: y + 18 - height / 2, width: 45, height: height))
+            let day = y == 248
+            let height: CGFloat = day ? 19 : (y == 42 ? 14 : 25)
+            let width: CGFloat = day ? 150 : 45
+            c.fill(CGRect(x: 294, y: y + 18 - height / 2, width: width, height: height))
             // OCR reports one line and an approximate subrange for a trailing time.
-            lines.append(CGRect(x: 103, y: y + 3, width: 238, height: 30))
-            suffixes.append(CGRect(x: 291, y: y + 3, width: 50, height: 30))
+            lines.append(CGRect(x: 103, y: y + 3, width: width + 193, height: 30))
+            suffixes.append(CGRect(x: 291, y: y + 3, width: width + 5, height: 30))
         }
         let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: lines, times: suffixes)
         #expect(masks.contains { $0.contains(CGPoint(x: 284, y: 60)) })
         #expect(!masks.contains { $0.intersects(CGRect(x: 294, y: 53, width: 45, height: 14)) })
         // A time-shaped suffix in the same font can be part of the nickname.
         #expect(masks.contains { $0.contains(CGPoint(x: 336, y: 190)) })
+        // A weekday or relative date can have descenders below the clock digits.
+        #expect(masks.contains { $0.contains(CGPoint(x: 284, y: 266)) })
+        #expect(!masks.contains { $0.intersects(CGRect(x: 294, y: 257, width: 150, height: 19)) })
     }
 
     @Test func timeDoesNotTurnAnIsolatedReplyIntoAnAvatar() {
@@ -510,6 +526,9 @@ struct ChatAvatarTests {
         }
         for merged in ["Example 09:20", "示例小组09:20"] {
             #expect(PrivacyScan.chatTimeSuffix(merged) == merged.range(of: "09:20"))
+        }
+        for merged in ["Example…Yesterday 09:20", "Example...Yesterday 09:20"] {
+            #expect(PrivacyScan.chatTimeSuffix(merged) == merged.range(of: "Yesterday 09:20"))
         }
         let reply = CGRect(x: 734, y: 88, width: 82, height: 74)
         let time = CGRect(x: 668, y: 142, width: 54, height: 18)

@@ -249,8 +249,9 @@ struct ChatLayout {
                 isSquare($0) == isSquare(original) && abs($0.midX - original.midX) < $0.width * 0.12
                     && $0.width <= original.width * 1.55
             }.max { $0.width < $1.width } ?? original
-            let box = CGRect(x: peer.minX, y: original.midY - peer.height / 2,
-                             width: peer.width, height: peer.height)
+            // A top-cropped peer of the same width must not shorten a full portrait.
+            let height = max(peer.height, original.height)
+            let box = CGRect(x: peer.minX, y: original.midY - height / 2, width: peer.width, height: height)
             let side = max(box.width, box.height)
             let repeated = squares.contains {
                 sameColumn($0, box) && abs($0.midY - box.midY) > side

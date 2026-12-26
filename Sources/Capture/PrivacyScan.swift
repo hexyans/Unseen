@@ -3,7 +3,7 @@ import Vision
 enum PrivacyScan {
     static func chatTimeSuffix(_ text: String) -> Range<String.Index>? {
         let pattern = #/
-            (?i)(?:^|\s+|\p{Han})
+            (?i)(?:^|\s+|\p{Han}|…|\.{2,})
             (
                 (?:[•·]\s*)?
                 (?:(?:yesterday|today|昨天|今天|上午|下午)\s*)?
@@ -97,8 +97,11 @@ enum PrivacyScan {
             guard line.contains(center) else { continue }
             if time.contains(center) { clock = clock.union(glyph) } else { name = name.union(glyph) }
         }
+        // A date plus a time can have descenders below the digits. Require
+        // smaller lettering and a visible gap even for these longer labels.
+        let heightLimit: CGFloat = time.width > line.height * 3 ? 0.72 : 0.62
         guard !name.isNull, !clock.isNull, clock.width >= time.width * 0.6,
-              clock.height < line.height * 0.62, name.height > clock.height * 1.2,
+              clock.height < line.height * heightLimit, name.height > clock.height * 1.15,
               (0.12...0.85).contains((clock.minX - name.maxX) / line.height) else { return line }
         return CGRect(x: line.minX, y: line.minY, width: name.maxX - line.minX, height: line.height)
     }
@@ -129,29 +132,37 @@ enum PrivacyScan {
         // create a lot of vertical edges, but with gaps between them.
         var runs = [Int](repeating: 0, count: w)
         var verticalSupport = [Int](repeating: 0, count: w)
+        var firstOpaque = h, lastOpaque = -1
         for y in 0..<h {
             if Task.isCancelled { return ([], []) }
             for x in 0..<w {
                 let i = y * w + x
+                if lastOpaque != y && bytes[4*i+3] >= 248 {
+                    firstOpaque = min(firstOpaque, y)
+                    lastOpaque = y
+                }
                 let vertical = x > 0 && different(4*i, 4*i-4)
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
-                active[i] = vertical || horizontal
-                // Cropped portraits interrupt the color edge on every row,
-                // but the window's opacity boundary is continuous.
+                // Keep the opacity edge as pane evidence, but don't join
+                // cropped portraits to the window's rounded corners or shadow.
                 let alphaEdge = x > 0 && abs(Int(bytes[4*i+3]) - Int(bytes[4*i-1])) > 7
+                let alphaRow = y > 0 && abs(Int(bytes[4*i+3]) - Int(bytes[4*(i-w)+3])) > 7
+                active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
                 runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
             }
         }
+        // The divider and a selected row can outline the whole contact
+        // pane. Measure full height without the transparent window padding.
+        let contentHeight = lastOpaque < firstOpaque ? h : lastOpaque - firstOpaque + 1
         let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
         // Detach a clipped avatar from the window frame, preserving interior dividers
         // connected to highlighted rows. In a short crop the avatar itself can span a
-        // third of the image. Only split near-full-height edges or a shadow boundary.
+        // third of the image. Only split near-full-height opaque edges here.
         for x in dividers where x < w / 10 || x > 9 * w / 10 {
             let column = stride(from: x, to: active.count, by: w)
-            let spansFrame = column.lazy.filter { active[$0] }.count >= h * 9 / 10
-            for i in column where spansFrame || abs(Int(bytes[4*i+3]) - Int(bytes[4*i-1])) > 7 {
-                active[i] = false
+            if column.lazy.filter({ active[$0] }).count >= h * 9 / 10 {
+                for i in column { active[i] = false }
             }
         }
         // An unread count can join the portrait outline at its upper right.
@@ -213,7 +224,7 @@ enum PrivacyScan {
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             let dx = x1-x0+1, dy = y1-y0+1
-            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < h * 9 / 10 else { continue }
+            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < contentHeight * 9 / 10 else { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }
