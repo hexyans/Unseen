@@ -2,6 +2,9 @@ import SwiftUI
 import Testing
 @testable import Unseen
 
+// AppKit layout is synchronous. Run these fixtures one at a time and
+// release the main actor between renders so other suites can finish callbacks.
+@Suite(.serialized)
 @MainActor
 struct HomeDesignTests {
     @Test func fourPointGridPreservesDetailWidth() {
@@ -27,10 +30,11 @@ struct HomeDesignTests {
         }
     }
 
-    @Test func filterLabelsFitAtRetentionLimit() {
+    @Test func filterLabelsFitAtRetentionLimit() async {
         let available = MainColumnMetrics.middle - 2 * (HomeLayout.columnInset + Space.unit)
         let share = available / CGFloat(ClipFilter.allCases.count)
         for filter in ClipFilter.allCases {
+            await Task.yield()
             for count in [0, 888, 1000, 8888, 18888, 20000] {
                 let label = HistoryFilterLabel(title: filter.title, count: count, selected: true)
                 let host = NSHostingView(rootView: label.fixedSize())
@@ -39,7 +43,7 @@ struct HomeDesignTests {
         }
     }
 
-    @Test func compactNavigationAndSelection() throws {
+    @Test func compactNavigationAndSelection() async throws {
         let item = NavItem.windowResize
         #expect(item.title == "调整窗口")
         #expect(SettingsSection.windowResize.title == item.title)
@@ -53,6 +57,7 @@ struct HomeDesignTests {
         #expect(host.fittingSize.height == 28)
 
         for scheme in [ColorScheme.light, .dark] {
+            await Task.yield()
             func center(selected: Bool, hovered: Bool) throws -> NSColor {
                 let view = SelectionBackground(selected: selected, hovered: hovered)
                     .frame(width: 100, height: 28)
@@ -79,7 +84,7 @@ struct HomeDesignTests {
         }
     }
 
-    @Test func previewScrollAreaStaysBetweenGlassControls() throws {
+    @Test func previewScrollAreaStaysBetweenGlassControls() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "UnseenTests.preview.\(UUID())"
@@ -100,6 +105,7 @@ struct HomeDesignTests {
         }
         for item in [text, files] {
             for showsActions in [true, false] {
+                await Task.yield()
                 let preview = ClipPreviewView(model: model, item: item, showsActions: showsActions)
                 let host = NSHostingView(rootView: preview)
                 host.frame = CGRect(x: 0, y: 0, width: 376, height: 460)
@@ -113,7 +119,7 @@ struct HomeDesignTests {
         }
     }
 
-    @Test func historyFitsMinimumAndSavedWidths() throws {
+    @Test func historyFitsMinimumAndSavedWidths() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "UnseenTests.home.\(UUID())"
@@ -145,6 +151,7 @@ struct HomeDesignTests {
         #expect(regular.fittingSize.width <= 538)
         for width: CGFloat in [338, 538] {
             for dark in [true, false] {
+                await Task.yield()
                 let view = bar.frame(width: width)
                     .environment(\.colorScheme, dark ? .dark : .light)
                 let renderer = ImageRenderer(content: view)
@@ -159,6 +166,7 @@ struct HomeDesignTests {
 
         let host = NSHostingView(rootView: MainView(model: model, navigation: navigation))
         for width: CGFloat in [820, 1020] {
+            await Task.yield()
             host.frame = CGRect(x: 0, y: 0, width: width, height: 520)
             host.layoutSubtreeIfNeeded()
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
