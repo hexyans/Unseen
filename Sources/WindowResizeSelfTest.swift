@@ -231,8 +231,12 @@ enum WindowResizeSelfTest {
             check("window resize: start Tab editing", false)
             return
         }
-        for (input, expected) in [("", "900 × 600"), ("420", "420 × 600"), (" × 320", "900 × 320"),
-                                  ("４２０＊ ", "420 × 600"), ("0x", nil), ("400x300", nil)] {
+        tabEditor.selectAll(nil)
+        let filled = controller.control(field, textView: tabEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        check("window resize: Tab replaces the selected initial size with the example",
+              filled && tabEditor.string == "400 × 300")
+        for (input, expected) in [("", "400 × 300"), ("420", "420 × 300"), (" × 320", "400 × 320"),
+                                  ("４２０＊ ", "420 × 300"), ("0x", nil), ("510x380", nil)] {
             tabEditor.string = input
             if let expected {
                 tabEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
