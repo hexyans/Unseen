@@ -14091,7 +14091,7 @@ enum OverlaySelfTest {
             AppearanceRuntime.backgroundStyle = background
             let root = ZStack {
                 Color(white: 0.55)
-                Color.clear.background { PreviewActionBarSurface() }
+                Color.clear.background { GlassCapsuleTint() }
             }
             return samples(root)
         }
@@ -14112,7 +14112,7 @@ enum OverlaySelfTest {
                 let host = NSHostingView(
                     rootView: ZStack {
                         Color(white: 0.55)
-                        Color.clear.background { PreviewActionBarSurface() }
+                        Color.clear.background { GlassCapsuleTint() }
                     }.frame(width: size.width, height: size.height)
                 )
                 host.frame = CGRect(origin: .zero, size: size)

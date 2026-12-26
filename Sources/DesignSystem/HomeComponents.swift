@@ -84,3 +84,44 @@ extension View {
             .overlay(surface.shape.strokeBorder(stroke, lineWidth: HomeLayout.line))
     }
 }
+
+/// Shared material for floating controls and readouts on the window canvas.
+struct FloatingGlassCapsule: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let shape = Capsule(style: .continuous)
+
+    func body(content: Content) -> some View {
+        content.background {
+            Group {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
+                    shape.fill(.clear).glassEffect(.regular, in: shape)
+                } else {
+                    shape.fill(.regularMaterial)
+                }
+            }
+            .overlay { GlassCapsuleTint().opacity(0.18).clipShape(shape) }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.38), .primary.opacity(0.08), .white.opacity(0.16)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: HomeLayout.line
+                )
+            }
+            .shadow(color: .black.opacity(0.18), radius: Space.xs, y: Space.unit)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// The shared window color or translucent inset wash under a glass capsule.
+struct GlassCapsuleTint: View {
+    var body: some View {
+        if AppearanceRuntime.backgroundStyle == .solid {
+            Color(nsColor: WindowMaterialTint.solidColor)
+        } else {
+            GlassWash.fill(GlassWash.inset)
+        }
+    }
+}

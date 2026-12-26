@@ -6,7 +6,7 @@ import SwiftUI
 struct ClipPreviewView: View {
     @Bindable var model: AppModel
     let item: ClipItem
-    /// Quick Look keeps the metadata but has no bottom toolbar.
+    /// Hiding the actions gives the entire lower edge back to the content.
     var showsActions: Bool = true
     /// The space preview floats over arbitrary content, so in dark appearance
     /// it carries the same glass body as the clipboard panel — otherwise its
@@ -173,7 +173,7 @@ struct PreviewMetadata: View {
             }
             .padding(.horizontal, Space.sm)
             .frame(height: HomeLayout.capsuleHeight)
-            .modifier(PreviewGlass())
+            .modifier(FloatingGlassCapsule())
 
             Spacer(minLength: 0)
 
@@ -189,7 +189,7 @@ struct PreviewMetadata: View {
             .fixedSize()
             .padding(.horizontal, Space.sm)
             .frame(height: HomeLayout.capsuleHeight)
-            .modifier(PreviewGlass())
+            .modifier(FloatingGlassCapsule())
         }
         .lineLimit(1)
         .padding(HomeLayout.columnInset)
@@ -236,7 +236,7 @@ struct PreviewActionBar: View {
             ) { model.history.togglePin(item) }
         }
         .padding(HomeLayout.plateInset)
-        .modifier(PreviewGlass())
+        .modifier(FloatingGlassCapsule())
         .fixedSize(horizontal: true, vertical: false)
         .padding(HomeLayout.columnInset)
     }
@@ -281,55 +281,8 @@ private struct PreviewActionButton: View {
     }
 }
 
-struct PreviewGlass: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private let shape = Capsule(style: .continuous)
-
-    func body(content: Content) -> some View {
-        content.background {
-            Group {
-                if reduceTransparency {
-                    shape.fill(Color(nsColor: .windowBackgroundColor))
-                } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
-                    shape.fill(.clear).glassEffect(.regular, in: shape)
-                } else {
-                    shape.fill(.regularMaterial)
-                }
-            }
-            .overlay { PreviewActionBarSurface().opacity(0.18).clipShape(shape) }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.38), .primary.opacity(0.08), .white.opacity(0.16)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: HomeLayout.line
-                )
-            }
-            .shadow(color: .black.opacity(0.18), radius: Space.xs, y: Space.unit)
-            .allowsHitTesting(false)
-        }
-    }
-}
-
 extension View {
     func previewPlate(cornerRadius: CGFloat = HomeSurface.plate.radius) -> some View {
-        homePlate(surface: HomeSurface(radius: cornerRadius)) { PreviewPlate() }
-    }
-}
-
-/// A light coat of the preview material keeps the toolbar in the window palette.
-struct PreviewActionBarSurface: View {
-    var body: some View {
-        PreviewPlate()
-    }
-}
-
-/// Backing colour of `previewPlate()`; kept tiny so the two tiers cannot drift.
-struct PreviewPlate: View {
-    var body: some View {
-        if AppearanceRuntime.backgroundStyle == .solid {
-            Color(nsColor: WindowMaterialTint.solidColor)
-        } else {
-            GlassWash.fill(GlassWash.inset)
-        }
+        homePlate(surface: HomeSurface(radius: cornerRadius)) { GlassCapsuleTint() }
     }
 }
