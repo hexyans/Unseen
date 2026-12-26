@@ -225,20 +225,19 @@ struct ScreenSnapshot {
     }
 }
 
-/// Writes the picked colour as text. Split from the controller so the self
-/// test can target a private pasteboard instead of overwriting the user's
-/// clipboard.
+struct ColorCopyFailure: LocalizedError {
+    let text: String
+
+    var errorDescription: String? {
+        "无法复制 \(text)。请重新取色，或在「取色」的「最近颜色」中点击色块复制 HEX 值。"
+    }
+}
+
+@MainActor
 enum ColorPickerClipboard {
-    @discardableResult
-    static func copy(
-        _ color: PickedColor,
-        format: ColorPickFormat,
-        to pasteboard: NSPasteboard = .general
-    ) -> String {
+    static func copy(_ color: PickedColor, format: ColorPickFormat, to pasteboard: any CapturePasteboard) -> String? {
         let text = color.string(for: format)
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        return text
+        return pasteboard.writeText(text) ? text : nil
     }
 }
 
@@ -251,19 +250,24 @@ final class ColorPickerController {
     private(set) var isPresenting = false
     private(set) var initialFormat: ColorPickFormat
     private(set) var lastPicked: PickedColor?
-    private(set) var lastCopiedText: String?
 
-    var onPick: ((PickedColor, String) -> Void)?
+    var onPick: ((PickedColor, ColorPickFormat) -> Void)?
     var onCancel: (() -> Void)?
 
     init(format: ColorPickFormat = .hex) {
         self.initialFormat = format
     }
 
+    /// Start a session before any display or capture work.
+    func beginPresentation() -> Bool {
+        guard !isPresenting else { return false }
+        isPresenting = true
+        return true
+    }
+
     /// Snapshot the screen under the pointer, then present the magnifier.
     func present() {
-        guard !isPresenting else { return }
-        isPresenting = true
+        guard beginPresentation() else { return }
         NSApp.activate(ignoringOtherApps: true)
 
         guard let screen = Self.screenUnderMouse() else {
@@ -342,12 +346,12 @@ final class ColorPickerController {
         )
     }
 
-    private func finishPicked(_ color: PickedColor, format: ColorPickFormat) {
+    func finishPicked(_ color: PickedColor, format: ColorPickFormat) {
+        guard isPresenting else { return }
         lastPicked = color
-        lastCopiedText = ColorPickerClipboard.copy(color, format: format)
+        // The coordinator may need to present a copy error after the magnifier leaves.
         close()
-        onPick?(color, lastCopiedText ?? color.hexString)
-        DebugLog.log("color picker: picked \(color.hexString) rgb=(\(color.rgbString)) copied=\(lastCopiedText ?? "-")")
+        onPick?(color, format)
     }
 
     private func finishCancelled() {
