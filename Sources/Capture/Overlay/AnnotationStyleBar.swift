@@ -254,8 +254,13 @@ final class AnnotationStyleBar: NSView {
     }
 
     func fittingSize(forWidth width: CGFloat) -> CGSize {
-        let count = rows(forWidth: width).count
+        let rows = rows(forWidth: width)
+        let count = rows.count
         let height = count == 1 ? CaptureToolbarView.rowHeight : CGFloat(count) * Self.rowHeight + 8
+        if tool == .mosaic, count == 1, let row = rows.first {
+            let inset = width - contentWidth(width)
+            return CGSize(width: min(width, Self.rowWidth(row, at: \.idealWidth) + inset), height: height)
+        }
         return CGSize(width: width, height: height)
     }
 

@@ -328,7 +328,7 @@ final class CaptureToolbarView: NSView {
         let mainY = accessory.height > 0 ? accessory.height + 5 : 0
         return ToolbarLayout(
             plate: CGRect(x: 0, y: mainY, width: main.width, height: main.height),
-            accessory: CGRect(origin: .zero, size: accessory),
+            accessory: CGRect(x: (main.width - accessory.width) / 2, y: 0, width: accessory.width, height: accessory.height),
             size: CGSize(width: main.width + helpLane, height: mainY + main.height)
         )
     }

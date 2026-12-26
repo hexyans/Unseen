@@ -21825,6 +21825,11 @@ enum OverlaySelfTest {
         check("style bar: text exposes font size and opacity",
               control("font-size", in: bar) != nil && control("opacity", in: bar) != nil && control("fill", in: bar) == nil)
         select(.mosaic)
+        check("mosaic: second row hugs its content and stays centered with clear sides",
+              bar.frame.width < plate.frame.width && abs(bar.frame.midX - plate.frame.midX) < 0.5
+                && !mainToolbar.containsControl(at: CGPoint(x: 2, y: bar.frame.midY))
+                && !mainToolbar.containsControl(at: CGPoint(x: plate.frame.maxX - 2, y: bar.frame.midY))
+                && sliderLayoutFits(width) && sliderLayoutFits(opacity))
         check("mosaic: one smart action beside manual adjustments",
               control("privacy", in: bar) != nil && control("width", in: bar) != nil
                 && overlay.toolbarMoreMenuTitlesForTesting.filter { $0.contains("打码") } == ["智能打码…"])
