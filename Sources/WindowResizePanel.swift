@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor
 final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
+    private static let exampleSize = CGSize(width: 400, height: 300)
     private let service: WindowResizeService
     private let state = ResizeFormState()
     private let field = ResizeSizeField(string: "")
@@ -192,7 +193,11 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             handleReturn(in: textView)
         case #selector(NSResponder.insertTab(_:)):
-            return completeSize(in: textView)
+            guard let current = state.currentSize else { return false }
+            let input = textView.string
+            let selectedInitialSize = input == Self.sizeText(current, rounded: true)
+                && textView.selectedRange() == NSRange(location: 0, length: input.utf16.count)
+            return completeSize(selectedInitialSize ? "" : input, using: Self.exampleSize, in: textView)
         case #selector(NSResponder.cancelOperation(_:)):
             dismiss()
         default:
@@ -205,19 +210,19 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         guard target != nil, !isSubmitting else { return }
         let input = field.currentEditor()?.string ?? field.stringValue
         if WindowResizeService.parseDimension(Self.normalizedInput(input)) != nil,
-           completeSize(in: editor) { return }
+           let current = state.currentSize, completeSize(input, using: current, in: editor) { return }
         submit()
     }
 
-    private func completeSize(in editor: NSTextView) -> Bool {
-        guard target != nil, !isSubmitting, !editor.hasMarkedText(), let current = state.currentSize else {
+    private func completeSize(_ input: String, using size: CGSize, in editor: NSTextView) -> Bool {
+        guard target != nil, !isSubmitting, !editor.hasMarkedText() else {
             return false
         }
-        var parts = Self.sizeParts(field.currentEditor()?.string ?? field.stringValue)
+        var parts = Self.sizeParts(input)
         if parts.count == 1 { parts.append("") }
         guard parts.count == 2, let missing = parts.firstIndex(of: "") else { return false }
         for index in parts.indices where parts[index].isEmpty {
-            let value = index == 0 ? current.width : current.height
+            let value = index == 0 ? size.width : size.height
             guard let dimension = Int32(exactly: value.rounded(.toNearestOrEven)) else { return false }
             parts[index] = String(dimension)
         }
@@ -234,7 +239,7 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private func makePanel() -> ResizeInputPanel {
         field.identifier = NSUserInterfaceItemIdentifier("window-resize-size")
         field.setAccessibilityLabel("长 × 宽（点）")
-        field.placeholderString = "400 × 300"
+        field.placeholderString = Self.sizeText(Self.exampleSize)
         field.font = .monospacedDigitSystemFont(ofSize: 22, weight: .medium)
         field.isBordered = false
         field.drawsBackground = false
