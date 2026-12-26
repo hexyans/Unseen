@@ -14900,7 +14900,7 @@ enum OverlaySelfTest {
 
         check("theme: new and reset preferences default to following macOS",
               AppSettings(defaults: defaults).appearanceTheme == .system && settings.appearanceTheme == .system
-                && AppAppearanceTheme.allCases.map(\.title) == ["跟随系统", "浅色", "深色"])
+                && AppAppearanceTheme.Mode.allCases.map(\.rawValue) == ["跟随系统", "浅色", "深色"])
         settings.appearanceTheme = .light
         check("theme: a live settings change updates AppKit and persists light mode",
               NSApp.appearance?.name == .aqua && AppSettings(defaults: defaults).appearanceTheme == .light
@@ -14922,6 +14922,21 @@ enum OverlaySelfTest {
         }
         settings.glassOpacity = GlassOpacityRuntime.defaultValue
         settings.panelOpacity = GlassOpacityRuntime.panelDefaultValue
+        settings.appearanceTheme = .harborLight
+        let day = materialSample(.solid, over: .clear)
+        check("theme: choose harbor without changing light mode",
+              AppearanceRuntime.harbor?.canvas == HarborColors.day.canvas && NSApp.appearance?.name == .aqua
+                && day?.a == 255 && (235...245).contains(day?.r ?? -1))
+        settings.appearanceTheme = .harborDark
+        let night = materialSample(.solid, over: .clear, scheme: .dark)
+        check("theme: harbor dark persists and renders a distinct dark canvas",
+              NSApp.appearance?.name == .darkAqua && AppSettings(defaults: defaults).appearanceTheme == .harborDark
+                && night?.a == 255 && (10...22).contains(night?.r ?? -1) && (26...38).contains(night?.b ?? -1))
+        settings.appearanceTheme = .harborSystem
+        check("theme: harbor can follow macOS without forcing an appearance",
+              NSApp.appearance == nil && AppearanceRuntime.harbor != nil)
+        settings.appearanceTheme = .light
+        check("theme: returning to the original palette clears the custom colors", AppearanceRuntime.harbor == nil)
         let lightTint = materialSample(.translucent, over: .clear)
         let darkTint = materialSample(.translucent, over: .clear, scheme: .dark)
         check("theme: 0% preserves a dark legibility floor and a lighter aqua wash",
@@ -15015,6 +15030,15 @@ enum OverlaySelfTest {
             return pixel(image, x: image.width * 22 / 100, y: image.height * 90 / 100)?.r
         }
         let forced = mainBackground()
+        let mode = settings.appearanceTheme.mode
+        settings.appearanceTheme.palette = .harbor
+        let harbor = mainBackground()
+        settings.appearanceTheme.palette = .standard
+        check("theme: a live palette change repaints the same sidebar without switching mode",
+              settings.appearanceTheme.mode == mode && mainBackground() == forced
+                && (mode == .dark ? (18...30).contains(harbor ?? -1) : (250...255).contains(harbor ?? -1))
+                && harbor != forced,
+              "standard=\(String(describing: forced)) harbor=\(String(describing: harbor))")
         settings.appearanceTheme = .system
         let inherited = mainBackground()
         check("theme: following macOS clears the application and menu overrides",

@@ -103,7 +103,7 @@ struct MainView: View {
             if let badge = navBadge(item) {
                 Text("\(badge)")
                     .font(HomeFont.badge)
-                    .foregroundStyle(selected ? HomeInk.badge : Color.secondary)
+                    .foregroundStyle(selected ? HomeInk.badge : HomeInk.secondary)
             }
         }
     }

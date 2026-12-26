@@ -7,6 +7,23 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct HomeDesignTests {
+    @Test func palettePreservesModeAndOriginalPreferences() {
+        for theme in AppAppearanceTheme.allCases {
+            #expect(AppAppearanceTheme(mode: theme.mode, palette: theme.palette) == theme)
+            #expect(AppAppearanceTheme(rawValue: theme.rawValue) == theme)
+            var changed = theme
+            changed.palette = .harbor
+            #expect(changed.mode == theme.mode)
+            changed.mode = .dark
+            #expect(changed == .harborDark)
+            changed.palette = .standard
+            #expect(changed == .dark)
+        }
+        #expect(AppAppearanceTheme.Mode.allCases.map {
+            AppAppearanceTheme(mode: $0, palette: .standard).rawValue
+        } == ["system", "light", "dark"])
+    }
+
     @Test func fourPointGridPreservesDetailWidth() {
         for distance in [MainColumnMetrics.outerPadding, MainColumnMetrics.gutter,
                          HomeLayout.columnInset, HomeLayout.plateInset, HomeLayout.rowGap,

@@ -5,7 +5,7 @@ extension SettingsView {
     // MARK: - 外观
 
     var appearanceTab: some View {
-        page("选择外观，调整窗口材质、不透明度和图标配色。") {
+        page("选择明暗模式和配色，调整窗口材质、不透明度和图标。") {
             if isSelected(PageGroupID.theme) { appearanceTopicGroup }
             if isSelected(PageGroupID.iconColour) { iconColourGroup }
         }
@@ -14,7 +14,7 @@ extension SettingsView {
     private var iconColourGroup: some View {
         group(
             "图标",
-            footer: "单色时整个界面只有选中项有颜色；彩色则按功能给图标上色。"
+            footer: "单色图标跟随界面配色，彩色图标按功能区分。"
         ) {
             GroupRow(
                 symbol: "paintbrush.fill",
@@ -38,9 +38,17 @@ extension SettingsView {
         ) {
             GroupRow(symbol: "circle.lefthalf.filled", color: .gray, title: "外观") {
                 NeutralSegmentedControl(
-                    items: AppAppearanceTheme.allCases,
-                    selection: binding(\.appearanceTheme),
-                    title: { $0.title }
+                    items: AppAppearanceTheme.Mode.allCases,
+                    selection: binding(\.appearanceTheme.mode),
+                    title: { $0.rawValue }
+                )
+            }
+            GroupDivider()
+            GroupRow(symbol: "paintpalette", color: .gray, title: "配色") {
+                NeutralSegmentedControl(
+                    items: AppAppearanceTheme.Palette.allCases,
+                    selection: binding(\.appearanceTheme.palette),
+                    title: { $0.rawValue }
                 )
             }
             GroupDivider()
@@ -95,7 +103,7 @@ extension SettingsView {
         }
     }
 
-    /// 风格 == 实色: no glass layer anywhere, so both sliders are meaningless.
+    /// Solid backgrounds and panels ignore opacity sliders.
     private var isSolidBackground: Bool {
         settings.backgroundStyleValue == .solid
     }

@@ -536,7 +536,7 @@ struct HistoryFilterLabel: View {
             if count > 0 {
                 Text(verbatim: String(count))
                     .font(compact ? HomeFont.compactCount : HomeFont.badge)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
             }
         }
         .lineLimit(1)
@@ -575,7 +575,7 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                         // background so the moving pill is exactly one segment
                         // wide, not the width of its label.
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : HomeInk.secondary)
                         .background {
                             if isSelected {
                                 SelectedSurface(shape: Capsule(style: .continuous))
@@ -760,7 +760,7 @@ struct CapsuleSearchField: View {
         HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
                 .font(HomeFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.icon)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(HomeFont.label)
@@ -768,7 +768,7 @@ struct CapsuleSearchField: View {
             if text.isEmpty, let shortcutHint {
                 Text(shortcutHint)
                     .font(HomeFont.badge)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(HomeInk.hint)
             } else if !text.isEmpty {
                 Button {
                     text = ""
@@ -776,7 +776,7 @@ struct CapsuleSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(HomeFont.metadata)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.icon)
                 }
                 .buttonStyle(.plain)
             }
@@ -784,7 +784,7 @@ struct CapsuleSearchField: View {
         .padding(.horizontal, Space.xs)
         .frame(height: HomeLayout.searchHeight)
         .background(
-            Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
+            Capsule(style: .continuous).fill(HomeInk.search)
         )
         .overlay(
             Capsule(style: .continuous).strokeBorder(HomeInk.fieldStroke, lineWidth: HomeLayout.line)

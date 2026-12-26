@@ -53,8 +53,50 @@ enum HomeLayout {
     static let transition = Animation.snappy(duration: 0.2)
 }
 
+struct HarborColors {
+    let canvas: NSColor
+    let panel: NSColor
+    let border: Color
+    let field: Color
+    let icon: Color
+    let secondary: Color
+    let hint: Color
+
+    // Reserve the pale gray for nonessential hints. Metadata needs more
+    // contrast at 11 pt, particularly over the selected row.
+    static let day = HarborColors(
+        canvas: 0xEFEFF3, panel: 0xFFFFFF, border: 0xEAEAEA, field: 0xF4F4F4,
+        icon: 0x9E9E9E, secondary: 0x636366, hint: 0x999999
+    )
+    static let night = HarborColors(
+        canvas: 0x101820, panel: 0x18222D, border: 0x213040, field: 0x213040,
+        icon: 0xB1C3D5, secondary: 0xB1C3D5, hint: 0xB1C3D5
+    )
+
+    private init(canvas: UInt32, panel: UInt32, border: UInt32, field: UInt32,
+                 icon: UInt32, secondary: UInt32, hint: UInt32) {
+        func rgb(_ value: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat(value >> 16) / 255, green: CGFloat(value >> 8 & 255) / 255,
+                    blue: CGFloat(value & 255) / 255, alpha: 1)
+        }
+        self.canvas = rgb(canvas)
+        self.panel = rgb(panel)
+        self.border = Color(nsColor: rgb(border))
+        self.field = Color(nsColor: rgb(field))
+        self.icon = Color(nsColor: rgb(icon))
+        self.secondary = Color(nsColor: rgb(secondary))
+        self.hint = Color(nsColor: rgb(hint))
+    }
+}
+
 enum HomeInk {
-    static let columnStroke = Color.primary.opacity(0.10)
+    @MainActor static var icon: Color { AppearanceRuntime.harbor?.icon ?? .secondary }
+    @MainActor static var hint: AnyShapeStyle {
+        if let colors = AppearanceRuntime.harbor { return AnyShapeStyle(colors.hint) }
+        return AnyShapeStyle(.tertiary)
+    }
+    @MainActor static var secondary: Color { AppearanceRuntime.harbor?.secondary ?? .secondary }
+    @MainActor static var columnStroke: Color { AppearanceRuntime.harbor?.border ?? .primary.opacity(0.10) }
     static let plateStroke = Color.primary.opacity(0.07)
     static let primaryAction = Color.primary.opacity(0.10)
     static let imageStroke = Color.primary.opacity(0.14)
@@ -66,7 +108,8 @@ enum HomeInk {
     static let placeholder = Color.secondary.opacity(0.10)
     static let symbol = Color.secondary.opacity(0.14)
     static let badge = Color.primary.opacity(0.7)
-    static let filter = Color.primary.opacity(0.055)
+    @MainActor static var filter: Color { AppearanceRuntime.harbor?.field ?? .primary.opacity(0.055) }
+    @MainActor static var search: Color { AppearanceRuntime.harbor?.field ?? SelectionStyle.hoverFill }
     static let fieldStroke = Color.primary.opacity(0.05)
 }
 
