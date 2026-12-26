@@ -64,6 +64,8 @@ extension AppDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        recoveryMenu.refresh()
+        guard menu === statusItem?.menu else { return }
         // Resolve the status menu's caller before AppKit dispatches its action.
         let caller = NSWorkspace.shared.frontmostApplication
         for item in menu.items where item.action == #selector(resizeWindowFromMenu(_:)) ||

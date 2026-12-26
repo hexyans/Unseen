@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Unseen
@@ -69,4 +70,30 @@ struct RecordingTests {
         #expect(try Data(contentsOf: original) == Data([1]))
         #expect(!FileManager.default.fileExists(atPath: file.workingURL.path))
     }
+}
+
+@MainActor
+@Test func recordingRecoveryMenus() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    let delegate = AppDelegate()
+    func status() -> NSMenu { AppMenuBuilder.statusMenu(settings: settings, target: delegate) }
+    let menu = status()
+    let action = #selector(AppDelegate.recoverRecordingFromMenu)
+    let item = try #require(menu.items.first { $0.action == action })
+    let capture = try #require(AppMenuBuilder.captureMenu(delegate: delegate).submenu)
+    let other = try #require(capture.items.first { $0.action == action })
+    #expect(item.isHidden && other.isHidden)
+    delegate.recoveryMenu.setAvailable(true)
+    #expect(!item.isHidden && !other.isHidden)
+    let rebuilt = status()
+    let replacement = try #require(rebuilt.items.first { $0.action == action })
+    #expect(!replacement.isHidden)
+    settings.setMenuBarEntry(.recording, hidden: true)
+    #expect(!status().items.contains { $0.action == action })
+    #expect(!other.isHidden)
+    delegate.recoveryMenu.setAvailable(false)
+    #expect(replacement.isHidden && other.isHidden)
 }
