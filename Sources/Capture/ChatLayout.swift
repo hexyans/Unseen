@@ -186,18 +186,16 @@ struct ChatLayout {
                     (0...side * 1.25).contains(distance($0)) && (-0.16...1.6).contains(($0.midY - box.minY) / side)
                         && $0.height < side * 0.74 && $0.height > side * 0.16
                 }
-                // Without a bubble, a clipped avatar needs a repeated left
-                // column or a name and preview aligned like a conversation row.
+                // A single contact can sit inside a pane after the navigation
+                // rail. Require both aligned lines to distinguish it from controls.
+                let paneEdge = margin(box, rightward: rightward) <= side * 1.65
+                let contactRow = rightward && paneEdge && hasNameAndPreview(nearby, beside: box)
                 if !isSquare(box) {
                     guard clipped(box, rightward: rightward),
-                          bubble != nil || (rightward && (repeated || hasNameAndPreview(nearby, beside: box)))
-                    else { continue }
+                          bubble != nil || (rightward && repeated) || contactRow else { continue }
                 }
-                // A pane edge alone is weak evidence for a labeled icon. Require
-                // an adjacent bubble or media item to use an internal divider.
-                let paneEdge = margin(box, rightward: rightward) <= side * 1.65
                 let outerEdge = (rightward ? box.minX : width - box.maxX) <= side * 1.65
-                guard (bubble != nil && (paneEdge || repeated || !nearby.isEmpty))
+                guard contactRow || (bubble != nil && (paneEdge || repeated || !nearby.isEmpty))
                     || (!nearby.isEmpty && (outerEdge || repeated)) else { continue }
                 matched = true
                 // A bubble starting level with the avatar is a direct message, not a name.
@@ -206,7 +204,7 @@ struct ChatLayout {
                 var name = nearby.filter {
                     $0.midY < box.minY + side * 0.35 && $0.maxY <= bottom + side * 0.06
                 }.reduce(CGRect.null) { $0.union($1) }
-                if bubble != nil || repeated {
+                if bubble != nil || repeated || contactRow {
                     name = extendName(name, beside: box, rightward: rightward, bottom: bottom)
                 }
                 if !name.isNull {

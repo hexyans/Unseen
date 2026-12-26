@@ -252,6 +252,20 @@ struct ChatAvatarTests {
         #expect(!masks.contains { $0.intersects(summary) })
     }
 
+    @Test func singleContactAfterNavigationRail() {
+        let contact = CGRect(x: 130, y: 28, width: 48, height: 48)
+        let name = CGRect(x: 198, y: 30, width: 82, height: 13)
+        let preview = CGRect(x: 198, y: 59, width: 110, height: 13)
+        func masks(_ lines: [CGRect]) -> [CGRect] {
+            ChatLayout(width: 900, components: [contact], lines: lines, dividers: [112, 422]).regions()
+        }
+        let detected = masks([name, preview])
+        #expect(detected.contains(contact) && detected.contains(name))
+        #expect(!detected.contains { $0.intersects(preview) })
+        #expect(masks([name]).isEmpty)
+        #expect(masks([name, preview.offsetBy(dx: 28, dy: 0)]).isEmpty)
+    }
+
     @Test func oneCroppedContactAndPaleMessage() throws {
         let c = try #require(CGContext(data: nil, width: 1529, height: 134, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
