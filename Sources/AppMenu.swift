@@ -146,6 +146,32 @@ extension MenuBarEntry {
     }
 }
 
+@MainActor
+final class RecordingRecoveryMenu {
+    private let items = NSHashTable<NSMenuItem>.weakObjects()
+    private var available = false
+    private var scan: Task<Void, Never>?
+
+    func track(_ item: NSMenuItem) {
+        items.add(item)
+        item.isHidden = !available
+    }
+
+    func refresh() {
+        scan?.cancel()
+        scan = Task { [weak self] in
+            let found = await RecordingRecovery.hasPending()
+            guard !Task.isCancelled else { return }
+            self?.setAvailable(found)
+        }
+    }
+
+    func setAvailable(_ value: Bool) {
+        available = value
+        for item in items.allObjects { item.isHidden = !value }
+    }
+}
+
 /// Builds the standard application menu.
 ///
 /// An accessory (menu-bar-only) app can get away with having no main menu, but
@@ -208,7 +234,7 @@ enum AppMenuBuilder {
             let item = addStatusEntry(entry, to: menu, target: target, settings: settings)
             applyShortcut(entry, to: item, settings: settings)
             if entry == .recording, let delegate = target as? AppDelegate {
-                add(to: menu, "恢复上次录屏…", #selector(AppDelegate.recoverRecordingFromMenu), "", target: delegate)
+                addRecordingRecovery(to: menu, delegate: delegate)
             }
         }
 
@@ -474,9 +500,15 @@ enum AppMenuBuilder {
 
     // MARK: - Capture
 
-    private static func captureMenu(delegate: AppDelegate) -> NSMenuItem {
+    private static func addRecordingRecovery(to menu: NSMenu, delegate: AppDelegate) {
+        let item = add(to: menu, "恢复上次录屏…", #selector(AppDelegate.recoverRecordingFromMenu), "", target: delegate)
+        delegate.recoveryMenu.track(item)
+    }
+
+    static func captureMenu(delegate: AppDelegate) -> NSMenuItem {
         let item = NSMenuItem()
         let menu = NSMenu(title: "截图")
+        menu.delegate = delegate
 
         // Configurable shortcuts are handled by the global hotkey registry.
         // Fixed local equivalents would keep firing after a shortcut is cleared.
@@ -513,7 +545,7 @@ enum AppMenuBuilder {
         // One entry: the key opens the region overlay; selecting the whole
         // screen there is the full-screen recording.
         add(to: menu, "开始 / 停止录屏", #selector(AppDelegate.toggleRecordingFromMenu), "", target: delegate)
-        add(to: menu, "恢复上次录屏…", #selector(AppDelegate.recoverRecordingFromMenu), "", target: delegate)
+        addRecordingRecovery(to: menu, delegate: delegate)
         add(to: menu, "取色", #selector(AppDelegate.colorPickerFromMenu), "", target: delegate)
         menu.addItem(.separator())
         add(to: menu, "带壳截图", #selector(AppDelegate.beautifyFromMenu), "", target: delegate)
