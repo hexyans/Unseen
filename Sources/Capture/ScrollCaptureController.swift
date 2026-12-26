@@ -176,8 +176,6 @@ final class ScrollCaptureController {
 
     var frameCount: Int { sampledFrameCount }
     private(set) var isRunning = false
-    /// Final stitched image, kept for the self test and for the preview.
-    private(set) var stitchedImage: CGImage?
     /// Whether the opt-in auto scroll is currently posting wheel events.
     private(set) var isAutoScrolling = false
     /// Pointer position at the last auto-scroll tick. A real move means the user
@@ -222,7 +220,7 @@ final class ScrollCaptureController {
     private let prepareReader: PrepareReader?
     private var frameSignal: AsyncStream<Void>.Continuation?
     private var readFrame: FrameReader?
-    private var generation = UUID()
+    private(set) var generation = UUID()
     private var rejectedFrames = 0
     private var autoStartPending = false
     private var awaitingResumedViewport = false
@@ -747,7 +745,6 @@ final class ScrollCaptureController {
         worker.setBandSize(previewBandSize)
         sampledFrameCount = 0
         stitchedHeight = 0
-        stitchedImage = nil
         pageGrew = false
         reachedHeightLimit = false
         appendedFrameCount = 0
@@ -843,13 +840,14 @@ final class ScrollCaptureController {
                 self.onCancel?("没有抓到画面，请检查屏幕录制权限后重试。")
                 return
             }
-            self.stitchedImage = image
             switch reason {
             case .captureInterrupted: self.hint = "采样中断，已保留捕获的内容。"
             case .heightLimit: self.hint = "已达到长图尺寸上限，可保存当前结果。"
             case .frameLimit: self.hint = "已达到拼接帧数上限，可保存当前结果。"
             case .user, .bottomReached: self.hint = nil
             }
+            // The editor and stitch cache own the result. A controller-held copy
+            // here would keep the entire previous bitmap alive across appends.
             self.onFinish?(image, self.screen.backingScaleFactor, self.sampledFrameCount)
         }
     }
