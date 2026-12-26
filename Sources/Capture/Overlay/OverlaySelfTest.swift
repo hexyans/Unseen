@@ -1768,7 +1768,7 @@ enum OverlaySelfTest {
         let origin = CGPoint(x: 22, y: 24)
         region.mouseDown(with: event(.leftMouseDown, at: origin))
         func dragCorner(_ point: CGPoint) -> CGPoint {
-            region.mouseDragged(with: event(.leftMouseDragged, at: point))
+            region.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: [.option]))
             let rect = region.selectionRectForTesting
             return CGPoint(x: rect.maxX, y: rect.maxY)
         }
@@ -1794,14 +1794,14 @@ enum OverlaySelfTest {
                 && region.crosshairPointForTesting == stillFree)
         _ = dragCorner(acquire)
         let release = CGPoint(x: 143, y: 153)
-        region.mouseUp(with: event(.leftMouseUp, at: release))
+        region.mouseUp(with: event(.leftMouseUp, at: release, modifiers: [.option]))
         check("pointer: mouse-up preserves the live snap, including outside the acquisition threshold",
               region.crosshairPointForTesting == boundary
                 && region.selectionRectForTesting == CGRect(origin: origin,
                                                           size: CGSize(width: boundary.x - origin.x, height: boundary.y - origin.y)))
 
         region.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 280, y: 240)))
-        region.mouseDragged(with: event(.leftMouseDragged, at: approach))
+        region.mouseDragged(with: event(.leftMouseDragged, at: approach, modifiers: [.option]))
         check("pointer: a fresh drag begins without a previously latched edge",
               region.selectionRectForTesting.origin == approach && region.crosshairPointForTesting == approach)
 
@@ -1814,7 +1814,7 @@ enum OverlaySelfTest {
               locked.selectionRectForTesting.size == CGSize(width: 100, height: 100)
                 && locked.crosshairPointForTesting == CGPoint(x: 122, y: 124),
               "box=\(format(locked.selectionRectForTesting)) cross=\(String(describing: locked.crosshairPointForTesting))")
-        locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 146, y: 50)))
+        locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 146, y: 50), modifiers: [.option]))
         check("pointer: the driving axis can snap while the second axis preserves the locked ratio",
               locked.selectionRectForTesting.size == CGSize(width: 128, height: 128)
                 && locked.crosshairPointForTesting == CGPoint(x: 150, y: 152))
