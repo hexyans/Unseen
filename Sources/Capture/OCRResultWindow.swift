@@ -143,7 +143,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
 
     @discardableResult
     private func copy(_ text: String) -> Bool {
-        copyFeedback.failed = !pasteboard.writeOCRText(text)
+        copyFeedback.failed = !pasteboard.writeText(text)
         return !copyFeedback.failed
     }
 
