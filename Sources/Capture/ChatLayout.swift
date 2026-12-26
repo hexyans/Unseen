@@ -9,11 +9,12 @@ struct ChatLayout {
     var times: [CGRect] = []
 
     /// Distance to the edge on the avatar side of the message, including internal panes.
-    private func margin(_ box: CGRect, rightward: Bool) -> CGFloat {
+    private func margin(_ box: CGRect, rightward: Bool, ignoringOutline: Bool = false) -> CGFloat {
+        let inset = ignoringOutline ? box.height * 0.04 : 0
         if rightward {
-            return box.minX - (dividers.last { $0 <= box.minX } ?? 0)
+            return box.minX - (dividers.last { $0 <= box.minX - inset } ?? 0)
         }
-        return (dividers.first { $0 >= box.maxX } ?? width) - box.maxX
+        return (dividers.first { $0 >= box.maxX + inset } ?? width) - box.maxX
     }
 
     private func isSquare(_ box: CGRect) -> Bool {
@@ -28,6 +29,16 @@ struct ChatLayout {
     private func sameColumn(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.midX - b.midX) < b.width * 0.12 && abs(a.width - b.width) < b.width * 0.15
             && abs(a.height - b.height) < b.height * 0.15
+    }
+
+    private func hasNameAndPreview(_ lines: [CGRect], beside box: CGRect) -> Bool {
+        let side = box.height
+        return lines.contains { name in
+            name.midY < box.minY + side * 0.35 && lines.contains { preview in
+                preview.minY > name.maxY && abs(preview.minX - name.minX) < side * 0.25
+                    && (0.6...1.05).contains((preview.midY - box.minY) / side)
+            }
+        }
     }
 
     // In a one-row crop the outlines of the avatar and the bubble can also
@@ -47,15 +58,26 @@ struct ChatLayout {
     private func isShortMessage(_ box: CGRect, beside avatar: CGRect) -> Bool {
         let side = avatar.height
         let rightward = box.midX > avatar.midX
+        let offset = (box.minY - avatar.minY) / side
         guard (0...side * 0.8).contains(gap(from: avatar, to: box, rightward: rightward)),
               (0.78...1.25).contains(box.height / side),
-              (-0.2...0.95).contains((box.minY - avatar.minY) / side),
+              (-0.2...0.95).contains(offset),
               margin(avatar, rightward: rightward) < side else { return false }
-        return lines.contains { line in
+        // On a tight crop both outlines can look like pane edges, and both
+        // tiles can contain text. Only the one nearer the outer edge is an avatar.
+        if margin(box, rightward: !rightward) < box.height {
+            guard margin(avatar, rightward: rightward, ignoringOutline: true)
+                < margin(box, rightward: !rightward, ignoringOutline: true) else { return false }
+        }
+        if lines.contains(where: { line in
             let beyond = rightward ? line.minX - box.maxX : box.minX - line.maxX
             return box.contains(CGPoint(x: line.midX, y: line.midY))
                 || ((0...side * 0.5).contains(beyond) && (box.midY...box.maxY).contains(line.midY))
-        }
+        }) { return true }
+        // Vision can skip a lone glyph or emoji. Require a small, inset mark
+        // and the usual downward offset, not merely two adjacent squares.
+        let center = box.insetBy(dx: box.width * 0.22, dy: box.height * 0.22)
+        return (0.03...0.22).contains(offset) && components.contains { center.contains($0) }
     }
 
     // Small, faint and emoji-only labels may have no OCR result. Follow adjacent
@@ -145,8 +167,9 @@ struct ChatLayout {
             // Search both directions. A left-hand avatar can be right of the screenshot
             // midpoint when capturing the entire app, including a wide conversation list.
             let row = components.filter {
-                $0.width >= side * 0.85 && $0.height >= side * 0.68
+                $0.height >= side * 0.68
                     && $0.minY >= box.minY - side * 0.22 && $0.minY <= box.minY + side * 0.95
+                    && ($0.width >= side * 0.85 || shortMessages.contains($0))
             }
             var matched = false
             for rightward in [true, false] {
@@ -159,14 +182,16 @@ struct ChatLayout {
                     (0...side * 0.8).contains(distance($0))
                         && ($0.width > side * 1.22 || $0.height > side * 1.25 || shortMessages.contains($0))
                 }.min { distance($0) < distance($1) }
-                // A cropped contact has a name and preview, but no bubble.
-                // Require a repeated left column before accepting text alone.
-                if !isSquare(box) {
-                    guard clipped(box, rightward: rightward), bubble != nil || (rightward && repeated) else { continue }
-                }
                 let nearby = labels.filter {
                     (0...side * 1.25).contains(distance($0)) && (-0.16...1.6).contains(($0.midY - box.minY) / side)
                         && $0.height < side * 0.74 && $0.height > side * 0.16
+                }
+                // Without a bubble, a clipped avatar needs a repeated left
+                // column or a name and preview aligned like a conversation row.
+                if !isSquare(box) {
+                    guard clipped(box, rightward: rightward),
+                          bubble != nil || (rightward && (repeated || hasNameAndPreview(nearby, beside: box)))
+                    else { continue }
                 }
                 // A pane edge alone is weak evidence for a labeled icon. Require
                 // an adjacent bubble or media item to use an internal divider.

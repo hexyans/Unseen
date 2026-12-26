@@ -80,11 +80,12 @@ enum PrivacyScan {
         ctx.interpolationQuality = .low
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = data.assumingMemoryBound(to: UInt8.self)
-        // Allow for low-contrast avatar outlines softened by scaling.
+        // A white bubble on a pale background can differ by just 13 levels,
+        // split across two anti-aliased pixels.
         func different(_ i: Int, _ j: Int) -> Bool {
-            abs(Int(bytes[i]) - Int(bytes[j])) > 7
-                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 7
-                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 7
+            abs(Int(bytes[i]) - Int(bytes[j])) > 6
+                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 6
+                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 6
         }
         var active = [Bool](repeating: false, count: w * h)
         // Only continuous edges distinguish panes. Repeated aligned thumbnails also
