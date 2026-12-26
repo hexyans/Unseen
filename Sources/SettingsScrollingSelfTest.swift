@@ -115,7 +115,54 @@ enum SettingsScrollingSelfTest {
             navigation.item = .history
             window.setContentSize(CGSize(width: MainColumnMetrics.middle, height: detailHeight))
             host.rootView = AnyView(MainView(model: model, navigation: navigation).middleColumn)
-            _ = await reachBottom("clipboard history")
+            func simulateDeviceChange(_ scroll: NSScrollView) async {
+                scroll.scrollerStyle = .legacy
+                NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+                await settle()
+            }
+            if let history = await reachBottom("clipboard history") {
+                await simulateDeviceChange(history)
+                check("clipboard history: device changes keep the full width", usesOverlay(history))
+            }
+
+            // Exercise the real keyboard-selection observer in the full-size quick panel.
+            var layout = PanelActionBarLayout()
+            window.setContentSize(HistoryPanel.size)
+            host.rootView = AnyView(HistoryPanel(model: model, onActionBarLayout: { layout = $0 }))
+            if let panel = await reachBottom("quick clipboard") {
+                check("quick clipboard: vertical scroller floats over the list", usesOverlay(panel))
+                await simulateDeviceChange(panel)
+                check("quick clipboard: device changes never reserve a track",
+                      usesOverlay(panel) && abs(panel.contentSize.width - host.bounds.width) < 1)
+                model.selection.moveSelection(by: 1)
+                func nearStart() -> Bool {
+                    guard let doc = panel.documentView else { return false }
+                    let visible = panel.documentVisibleRect
+                    let gap = doc.isFlipped ? visible.minY - doc.bounds.minY : doc.bounds.maxY - visible.maxY
+                    return abs(gap) < 2
+                }
+                for _ in 0..<20 where !nearStart() { await settle() }
+                check("quick clipboard: the list follows keyboard selection back to row two",
+                      model.selection.selectedIndex == 1 && nearStart())
+            }
+            let drag = layout.dragArea
+            check("quick clipboard: four buttons fit with symmetric edge insets",
+                  layout.buttonGroup.width == 4 * HomeLayout.actionHeight + 3 * Space.unit + 2 * HomeLayout.plateInset
+                    && layout.countCapsule.minX == Space.sm && layout.buttonGroup.maxX == host.bounds.width - Space.sm
+                    && layout.buttonGroup.minY == Space.xs && layout.countCapsule.minY == Space.xs)
+            check("quick clipboard: equal height glass capsules leave a clear drag area",
+                  layout.countCapsule.height == HomeLayout.capsuleHeight
+                    && layout.buttonGroup.height == HomeLayout.capsuleHeight
+                    && drag.width > 0 && drag.height == HomeLayout.capsuleHeight
+                    && !drag.intersects(layout.countCapsule) && !drag.intersects(layout.buttonGroup))
+            var crowded = layout
+            crowded.countCapsule.size.width += drag.width
+            check("quick clipboard: incomplete or crowded layouts disable dragging",
+                  PanelActionBarLayout(buttonGroup: layout.buttonGroup).dragArea.isEmpty && crowded.dragArea.isEmpty)
+            model.panelPinned = true
+            await settle()
+            check("quick clipboard: pinning does not move the drag area", layout.dragArea == drag)
+            model.panelPinned = false
         } catch { check("settings scroll: populate the private history", false) }
 
         let navigation = NavigationState()

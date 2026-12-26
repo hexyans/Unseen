@@ -11,12 +11,20 @@ import SwiftUI
 struct PanelActionBarLayout: Equatable {
     var countCapsule: CGRect = .zero
     var buttonGroup: CGRect = .zero
+
+    /// Keep the AppKit drag strip between the two measured groups.
+    var dragArea: CGRect {
+        let left = countCapsule.maxX + Space.xs
+        let right = buttonGroup.minX - Space.xs
+        let top = max(countCapsule.minY, buttonGroup.minY)
+        let bottom = min(countCapsule.maxY, buttonGroup.maxY)
+        guard right > left, bottom > top else { return .zero }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
 }
 
 struct HistoryPanel: View {
-    /// Matches `MainWindowChrome.cornerRadius`; the two surfaces share the
-    /// system's 12 pt rounded-window corner.
-    private static let cornerRadius: CGFloat = 12
+    static let size = CGSize(width: 420, height: 560)
     /// Named space used to report the action row's geometry.
     private static let actionBarSpace = "clipboard-panel-action-bar"
 
@@ -32,31 +40,29 @@ struct HistoryPanel: View {
     @FocusState private var searchFocused: Bool
 
     @State private var countCapsuleFrame: CGRect = .zero
-    @State private var countHovering = false
     @State private var buttonGroupFrame: CGRect = .zero
     @State private var hoveredRowItemID: Int64?
 
     var body: some View {
         VStack(spacing: 0) {
             actionBar
-            Divider()
             searchBar
             Divider()
             content
             Divider()
             footer
         }
-        .frame(width: 420, height: 560)
+        .frame(width: Self.size.width, height: Self.size.height)
         .background {
             AppBackground(style: model.settings.backgroundStyleValue)
-                .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
                 .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .clipShape(HomeSurface.window.shape)
         .overlay {
             if model.settings.backgroundStyleValue == .solid {
-                RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-                    .strokeBorder(SelectionStyle.stroke, lineWidth: 1)
+                HomeSurface.window.shape
+                    .strokeBorder(SelectionStyle.stroke, lineWidth: HomeLayout.line)
+                    .allowsHitTesting(false)
             }
         }
         .onAppear { searchFocused = true }
@@ -74,13 +80,8 @@ struct HistoryPanel: View {
 
     // MARK: - Actions
 
-    /// The panel is a launcher, not just a clipboard list.
-    ///
-    /// Left: the entry count in the same capsule the buttons use, so it reads
-    /// as part of the control row instead of loose text. Middle: blank, used as
-    /// the panel's drag strip. Right: 钉住 plus the three window actions.
     private var actionBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.unit) {
             countCapsule
                 .background {
                     ActionBarFrameReader(space: Self.actionBarSpace) { frame in
@@ -90,31 +91,28 @@ struct HistoryPanel: View {
                     }
                 }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: Space.xs)
 
-            HStack(spacing: 6) {
-                // 钉住面板: first in the action group so the screenshot /
-                // main-window / quit trio keeps its established right-hand
-                // positions. The icon fills and the capsule lifts while pinned.
-                CapsuleToolbarButton(
+            HStack(spacing: Space.unit) {
+                PanelActionButton(
                     symbol: model.panelPinned ? "pin.fill" : "pin",
-                    help: model.panelPinned
-                        ? "取消钉住（失焦后自动关闭）"
-                        : "钉住面板（切换 App 时不关闭）",
-                    isActive: model.panelPinned
+                    help: model.panelPinned ? "取消钉住（失焦后自动关闭）" : "钉住面板（切换 App 时不关闭）",
+                    active: model.panelPinned
                 ) {
                     model.panelPinned.toggle()
                 }
-                CapsuleToolbarButton(symbol: "camera.viewfinder", help: "截图（区域）") {
+                PanelActionButton(symbol: "camera.viewfinder", help: "截图（区域）") {
                     model.onRequestCapture?(.region)
                 }
-                CapsuleToolbarButton(symbol: "macwindow", help: "打开主窗口") {
+                PanelActionButton(symbol: "macwindow", help: "打开主窗口") {
                     model.onRequestMainWindow?()
                 }
-                CapsuleToolbarButton(symbol: "power", help: "退出") {
+                PanelActionButton(symbol: "power", help: "退出") {
                     model.onRequestQuit?()
                 }
             }
+            .padding(HomeLayout.plateInset)
+            .modifier(FloatingGlassCapsule())
             .background {
                 ActionBarFrameReader(space: Self.actionBarSpace) { frame in
                     guard frame != buttonGroupFrame else { return }
@@ -123,49 +121,25 @@ struct HistoryPanel: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 9)
-        .padding(.bottom, 8)
-        .frame(height: 47)
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs)
         .coordinateSpace(.named(Self.actionBarSpace))
         // The blank stretches of this row drag the panel; the buttons on top
         // still receive their own clicks.
         .background(WindowDragArea())
     }
 
-    /// The count, restyled into the same capsule as the buttons to its right.
-    ///
-    /// This is a read-out, not a control: no Button, gesture, hover state or
-    /// keyboard focus. A plain SwiftUI view still claims its own clicks, so
-    /// they do not fall through to the drag strip behind the row.
-    ///
-    /// The construction is the buttons' construction line for line — same
-    /// `capsuleControlSurface`, same fill/hairline/height/padding, same
-    /// `Color.primary` label ink — so the two cannot drift apart in *recipe*.
-    /// What still differs on screen is only the ground under them: the wash is
-    /// brighter at the top-leading corner than at the right-hand button group.
     private var countCapsule: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.xs) {
             Text("剪贴板")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.primary)
+                .font(HomeFont.label.weight(.semibold))
             Text("\(model.history.totalCount) 条")
-                .font(.system(size: 11))
+                .font(HomeFont.metadata.monospacedDigit())
                 .foregroundStyle(.primary)
         }
-        .padding(.horizontal, CapsuleControlStyle.horizontalPadding)
-        .frame(height: CapsuleControlStyle.height)
-        // Reads like the buttons beside it — it *is* the buttons' surface: the
-        // same hover tier, no extra matte or dark floor of its own.
-        .capsuleControlSurface(isHovering: countHovering)
-        .animation(.easeOut(duration: 0.12), value: countHovering)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active: countHovering = true
-            case .ended: countHovering = false
-            }
-        }
-        .contentShape(Capsule(style: .continuous))
+        .padding(.horizontal, Space.sm)
+        .frame(height: HomeLayout.capsuleHeight)
+        .modifier(FloatingGlassCapsule())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("剪贴板 \(model.history.totalCount) 条")
     }
@@ -194,7 +168,7 @@ struct HistoryPanel: View {
 
     private var searchBar: some View {
         @Bindable var selection = model.selection
-        return HStack(spacing: 8) {
+        return HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
             TextField("搜索历史…", text: $selection.searchText)
@@ -211,8 +185,8 @@ struct HistoryPanel: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs)
     }
 
     @ViewBuilder
@@ -221,7 +195,7 @@ struct HistoryPanel: View {
             emptyState
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
+                SettingsScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
                             ClipRowView(
@@ -235,7 +209,9 @@ struct HistoryPanel: View {
                                 }
                             )
                             .id(item.id)
-                            Divider().padding(.leading, 12)
+                            if index < model.selection.filteredItems.count - 1 {
+                                Divider().padding(.leading, HomeLayout.historyTextStart)
+                            }
                         }
                     }
                 }
@@ -250,7 +226,7 @@ struct HistoryPanel: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.xs) {
             Spacer()
             Image(systemName: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                 .font(.system(size: 28))
@@ -263,7 +239,7 @@ struct HistoryPanel: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.xs) {
             Text("\(model.history.totalCount) 条")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -282,8 +258,36 @@ struct HistoryPanel: View {
             Spacer()
 
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs)
+    }
+}
+
+private struct PanelActionButton: View {
+    let symbol: String
+    let help: String
+    var active = false
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(HomeFont.body.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(width: HomeLayout.actionHeight, height: HomeLayout.actionHeight)
+                .background(SelectionBackground(selected: active, hovered: hovering,
+                                                cornerRadius: HomeLayout.actionHeight / 2))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(SelectionStyle.hoverAnimation) { hovering = inside }
+        }
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
