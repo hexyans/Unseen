@@ -244,20 +244,35 @@ struct ChatLayout {
         return name
     }
 
-    // A repeated heading in another incoming bubble helps distinguish a
-    // nickname from a short first line. For names of different lengths,
-    // require the same arrangement in at least two other bubbles.
-    private func repeatedHeading(_ name: CGRect, in bubble: CGRect, side: CGFloat) -> Bool {
-        var peers = 0
+    // Compare like with like. An OCR box includes padding that the contour
+    // doesn't, so a missing contour in one row must affect both measurements.
+    private func rowHeights(_ first: CGRect, _ second: CGRect, side: CGFloat) -> (CGFloat, CGFloat) {
+        func ink(_ line: CGRect) -> CGRect {
+            components.filter {
+                $0.height <= side * 0.6 && line.contains(CGPoint(x: $0.midX, y: $0.midY))
+            }.reduce(CGRect.null) { $0.union($1) }
+        }
+        let top = ink(first), bottom = ink(second)
+        if top.height < side * 0.15 || bottom.height < side * 0.15 { return (first.height, second.height) }
+        return (top.height, bottom.height)
+    }
+
+    // Two ordinary messages can have identical line breaks. Only use a
+    // neighboring bubble as evidence if its own heading is smaller than its body.
+    private func hasLabeledPeer(_ name: CGRect, in bubble: CGRect, side: CGFloat) -> Bool {
         for frame in components where abs(frame.minX - bubble.minX) < side * 0.15
-            && abs(frame.minY - bubble.minY) > side && frame.height > side * 1.2 {
+            && abs(frame.minY - bubble.minY) > side && frame.height > side * 1.2 && frame.width > side * 1.8 {
             guard let other = lines.first(where: {
                 abs(name.minX - $0.minX) < side * 0.15 && abs(name.height - $0.height) < side * 0.15
                     && frame.contains(CGPoint(x: $0.midX, y: $0.midY))
                     && abs(($0.midY - frame.minY) - (name.midY - bubble.minY)) < side * 0.15
+            }), let body = lines.first(where: {
+                $0.height < side * 0.7 && $0.minY > other.maxY && abs(other.minX - $0.minX) < side * 0.2
+                    && (0.5...0.95).contains(($0.midY - other.midY) / side)
+                    && frame.contains(CGPoint(x: $0.midX, y: $0.midY))
             }) else { continue }
-            peers += 1
-            if abs(name.width - other.width) < side * 0.2 || peers >= 2 { return true }
+            let (top, bottom) = rowHeights(other, body, side: side)
+            if other.height < body.height * 0.9 || top < bottom * 0.95 { return true }
         }
         return false
     }
@@ -281,17 +296,11 @@ struct ChatLayout {
             let spacing = body.midY - name.midY
             // OCR pads small glyphs unevenly. A short first line alone is
             // ambiguous, so check the separation relative to the printed rows.
-            func inkHeight(_ line: CGRect) -> CGFloat {
-                let ink = components.filter {
-                    $0.height <= side * 0.6 && line.contains(CGPoint(x: $0.midX, y: $0.midY))
-                }.reduce(CGRect.null) { $0.union($1) }
-                return ink.isNull ? line.height : ink.height
-            }
-            let headingInk = inkHeight(name), bodyInk = inkHeight(body)
+            let (headingInk, bodyInk) = rowHeights(name, body, side: side)
             let smaller = name.height < body.height * 0.9 && spacing > body.height
             guard smaller || (spacing > side * 0.56 && bubble.maxX - name.maxX > side * 0.6
                 && spacing > (headingInk + bodyInk) * 0.77
-                && (headingInk < bodyInk * 0.95 || repeatedHeading(name, in: bubble, side: side))) else { return nil }
+                && (headingInk < bodyInk * 0.95 || hasLabeledPeer(name, in: bubble, side: side))) else { return nil }
         } else {
             // An unreadable short reply can still leave a distinct second row.
             guard components.contains(where: {

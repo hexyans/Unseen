@@ -61,11 +61,21 @@ struct ChatLayoutTests {
         #expect(wide == [sender])
         // A manual line break can leave a short first line without a sender label.
         let firstLine = CGRect(x: 458, y: 96, width: 150, height: 27)
-        let bothRows = glyphs + glyphs.map { $0.offsetBy(dx: 0, dy: 34) }
-        for ink in [[], bothRows] {
+        let lowerGlyphs = glyphs.map { $0.offsetBy(dx: 0, dy: 34) }
+        let bothRows = glyphs + lowerGlyphs
+        for ink in [[], glyphs, lowerGlyphs, bothRows] {
             let manual = ChatLayout(width: 1200, components: [sender, bubble] + ink,
                                     lines: [firstLine, body, clock], dividers: [350], times: [clock]).regions()
             #expect(manual == [sender])
+        }
+        for count in [2, 3] {
+            func copies(_ items: [CGRect]) -> [CGRect] {
+                (0..<count).flatMap { row in items.map { $0.offsetBy(dx: 0, dy: 110 * CGFloat(row)) } }
+            }
+            let identical = ChatLayout(width: 1200, components: copies([sender, bubble] + bothRows),
+                                       lines: copies([firstLine, body, clock]), dividers: [350],
+                                       times: copies([clock])).regions()
+            #expect(identical == copies([sender]))
         }
         // The same heading on a second, clearly labelled bubble supplies
         // evidence that a first row with ambiguous font metrics is a name.
