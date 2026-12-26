@@ -4,6 +4,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var app: AppContainer!
     var commands: AppCommandRouter!
+    let recoveryMenu = RecordingRecoveryMenu()
     var statusItem: NSStatusItem!
     private(set) var statusIcon: NSImage?
 
@@ -18,13 +19,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onHotKeyChanged = { [weak self] in self?.applyHotKeys() }
         model.onRequestApplyActivationPolicy = { [weak self] in self?.applyActivationPolicy() }
         app.onMenuChanged = { [weak self] in self?.refreshStatusMenu() }
+        app.onRecoveryChanged = { [weak self] in self?.recoveryMenu.refresh() }
         app.capture.onRecordingChanged = { [weak self] state, elapsedText in
+            if state == .idle || state == .finished { self?.recoveryMenu.refresh() }
             self?.updateRecordingStatus(state: state, elapsedText: elapsedText)
         }
 
         setUpStatusItem()
         applyHotKeys()
         AppMenuBuilder.install(appName: "Unseen", delegate: self)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(recordingStorageAvailable),
+            name: NSWorkspace.didMountNotification, object: nil
+        )
+        recordingStorageAvailable()
         applyActivationPolicy()
         model.permissions.refreshAccessibilityStatus()
         DebugLog.log("accessibility trusted at launch: \(model.permissions.accessibilityTrusted)")
@@ -54,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ProcessInfo.processInfo.environment["UNSEEN_DEBUG"] != nil {
             scheduleDebugProbe()
         }
+    }
+
+    @objc private func recordingStorageAvailable() {
+        RecordingRecovery.retryDiscarded()
+        recoveryMenu.refresh()
     }
 
     @objc private func applicationBecameActive() {
