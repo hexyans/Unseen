@@ -94,13 +94,13 @@ enum SettingsScrollingSelfTest {
               descendants(HotKeyListColumnMarkerView.self, in: host).filter { $0.column == .shortcut }.count == HotKeyGroup.tools.members.count)
 
         do {
-            let database = try Database(path: model.storageURL.path)
+            let database = try Database(path: model.history.storageURL.path)
             for i in 0..<24 {
                 let payload = ClipPayload(kind: .text, text: "Clip \(i)", imagePNG: nil, thumbnailPNG: nil,
                                           fileURLs: [], sourceApp: nil, bundleID: nil)
                 _ = try database.upsert(hash: "scroll-fixture-\(i)", payload: payload)
             }
-            model.reload()
+            model.history.reload()
             host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: PageGroupID.usageHeatmap))
             await settle()
             check("settings scroll: usage has a floating vertical scroller", scrollView().map(usesOverlay) == true)

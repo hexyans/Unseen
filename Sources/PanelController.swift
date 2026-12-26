@@ -360,9 +360,9 @@ final class PanelController: NSObject {
     /// Wraps `process` so an open preview follows the selection, including when
     /// the selection moves because the user kept typing in the search field.
     private func handle(_ event: NSEvent) -> Bool {
-        let previous = model.selectedItem?.id
+        let previous = model.selection.selectedItem?.id
         let consumed = process(event)
-        if quickLook.isVisible, model.selectedItem?.id != previous, let item = model.selectedItem {
+        if quickLook.isVisible, model.selection.selectedItem?.id != previous, let item = model.selection.selectedItem {
             quickLook.show(for: item, beside: panel.frame)
         }
         return consumed
@@ -379,11 +379,11 @@ final class PanelController: NSObject {
             return true
 
         case kVK_UpArrow:
-            model.moveSelection(by: -1)
+            model.selection.moveSelection(by: -1)
             return true
 
         case kVK_DownArrow:
-            model.moveSelection(by: 1)
+            model.selection.moveSelection(by: 1)
             return true
 
         case kVK_Return, kVK_ANSI_KeypadEnter:
@@ -393,7 +393,7 @@ final class PanelController: NSObject {
         case kVK_Space:
             // A space is a meaningful character in a search query, so only
             // claim it when there is nothing being typed.
-            if isEditingText, !model.searchText.isEmpty { return false }
+            if isEditingText, !model.selection.searchText.isEmpty { return false }
             togglePreview()
             return true
 
@@ -430,14 +430,14 @@ final class PanelController: NSObject {
               (1...9).contains(number)
         else { return false }
 
-        if isEditingText, !model.searchText.isEmpty { return false }
+        if isEditingText, !model.selection.searchText.isEmpty { return false }
 
         let index = number - 1
         // Past the end of the list: swallow the key so it does not quietly turn
         // into the first character of a search query, but take no action.
-        guard model.filteredItems.indices.contains(index) else { return true }
+        guard model.selection.filteredItems.indices.contains(index) else { return true }
 
-        let item = model.filteredItems[index]
+        let item = model.selection.filteredItems[index]
         if commandOnly {
             model.copy(item, paste: true)
         } else {
@@ -454,14 +454,14 @@ final class PanelController: NSObject {
     private func togglePreview() {
         if quickLook.isVisible {
             quickLook.hide()
-        } else if let item = model.selectedItem {
+        } else if let item = model.selection.selectedItem {
             quickLook.show(for: item, beside: panel.frame)
         }
     }
 
     /// ⌘P: pin the selected row.
     private func pinSelected() {
-        guard let item = model.selectedItem, item.hasImage else { return }
+        guard let item = model.selection.selectedItem, item.hasImage else { return }
         pin(item)
     }
 
@@ -480,12 +480,12 @@ final class PanelController: NSObject {
         lastPinShortcutTime = now
 
         let hovered = hoveredRowItemID.flatMap { id in
-            model.filteredItems.first { $0.id == id }
+            model.selection.filteredItems.first { $0.id == id }
         }
-        guard let item = hovered ?? model.selectedItem, item.hasImage else { return }
+        guard let item = hovered ?? model.selection.selectedItem, item.hasImage else { return }
         DebugLog.log(
             "pinHoveredOrSelected: hovered=\(hoveredRowItemID.map(String.init) ?? "nil") "
-                + "target=\(item.id) selected=\(model.selectedItem?.id ?? -1)"
+                + "target=\(item.id) selected=\(model.selection.selectedItem?.id ?? -1)"
         )
         pin(item)
     }

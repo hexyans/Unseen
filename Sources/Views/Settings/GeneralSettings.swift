@@ -200,7 +200,7 @@ extension SettingsView {
                 symbol: "arrow.down.doc",
                 color: .green,
                 title: "选中后自动粘贴",
-                subtitle: model.accessibilityTrusted
+                subtitle: model.permissions.accessibilityTrusted
                     ? "已授权辅助功能，回车会直接粘贴到原来的 App"
                     : "需要辅助功能权限；未授权时只复制"
             ) {
