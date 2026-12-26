@@ -224,7 +224,7 @@ struct SettingsTests {
             #expect(settings.retentionDays == 0)
             #expect(!settings.autoImportEnabled)
             #expect(settings.autoImportKeepOriginal)
-            #expect(model.items.map(\.id) == [id])
+            #expect(model.history.items.map(\.id) == [id])
             #expect(try db.item(id: id)?.text == "preserve")
 
             let backup = root.appendingPathComponent("recovered.plist")

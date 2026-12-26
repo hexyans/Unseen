@@ -118,7 +118,7 @@ final class FolderWatcher {
         // appear *after* watching starts.
         let source = WatchedFolder(directory: URL(fileURLWithPath: path, isDirectory: true),
                                    recursive: model.settings.autoImportRespectSubfolders,
-                                   album: model.albumStore.directory)
+                                   album: model.album.store.directory)
         self.folder = source
         baselinePaths = Set(source.paths())
 
@@ -248,7 +248,7 @@ final class FolderWatcher {
         guard self.generation == generation else { return false }
         switch outcome {
         case .added(let assetID):
-            if let png, !model.recordPhotoImport(png, sourceName: url.lastPathComponent,
+            if let png, !model.album.recordPhotoImport(png, sourceName: url.lastPathComponent,
                                                  sourceFolder: url.deletingLastPathComponent().path,
                                                  photoAssetID: assetID) {
                 // The external write succeeded. A retry would duplicate the asset.

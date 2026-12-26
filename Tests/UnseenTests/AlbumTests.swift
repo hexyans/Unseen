@@ -91,23 +91,52 @@ extension AlbumTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let photos = TestPhotos()
         let model = AppModel(settings: AppSettings(defaults: defaults), photos: photos, storageDirectory: root)
-        let db = try Database(path: model.storageURL.path)
+        let db = try Database(path: model.history.storageURL.path)
         let payload = ClipPayload(kind: .mixed, text: "caption", imagePNG: Data([3]),
                                   fileURLs: ["/tmp/abc.png"], sourceApp: "Preview")
         let id = try db.upsert(payload: payload)
-        model.reload()
-        let item = try #require(model.items.first)
-        model.saveToPhotos(item)
-        model.saveToPhotos(item)
+        model.history.reload()
+        let item = try #require(model.history.items.first)
+        model.album.saveToPhotos(item)
+        model.album.saveToPhotos(item)
         let deadline = ContinuousClock.now + .seconds(2)
-        while !model.isSavedToPhotos(item), ContinuousClock.now < deadline {
+        while !model.album.isSavedToPhotos(item), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await photos.saves == 1)
-        #expect(model.album.map(\.itemID) == [id])
-        #expect(model.isSavedToPhotos(item))
-        #expect(model.items.count == 1 && model.items.first?.pinned == true)
-        #expect(model.items.first?.sourceApp == "Preview")
+        #expect(model.album.records.map(\.itemID) == [id])
+        #expect(model.album.isSavedToPhotos(item))
+        #expect(model.history.items.count == 1 && model.history.items.first?.pinned == true)
+        #expect(model.history.items.first?.sourceApp == "Preview")
+    }
+
+    @Test func acceptedPhotoIsNotRetriedWhenAlbumIndexCannotBeWritten() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.album.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let photos = TestPhotos()
+        let model = AppModel(settings: AppSettings(defaults: defaults), photos: photos, storageDirectory: root)
+        try FileManager.default.createDirectory(at: model.album.store.indexURL, withIntermediateDirectories: true)
+        let payload = ClipPayload(kind: .image, text: nil, imagePNG: Data([7]), fileURLs: [])
+        let id = try #require(model.history.store(payload))
+        let item = try #require(model.history.items.first)
+        model.album.saveToPhotos(item)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !model.album.isSavedToPhotos(item), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        model.album.reload()
+        #expect(model.album.records.isEmpty)
+        #expect(model.album.isSavedToPhotos(item))
+        #expect(model.lastError != nil)
+        #expect(model.history.items.first?.id == id && model.history.items.first?.pinned == true)
+        var message: String?
+        model.onRequestShowMessage = { message = $0 }
+        model.album.saveToPhotos(item)
+        #expect(message?.contains("已经存入") == true)
+        #expect(await photos.saves == 1)
     }
 
     @Test func stoppedWatcherNeverDeletesSourceAfterAsyncImport() async throws {

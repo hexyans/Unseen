@@ -13974,7 +13974,7 @@ enum OverlaySelfTest {
         let fileNew = watched.appendingPathComponent("shot-new.png")
         try? png.write(to: fileNew)
         let deadline = ContinuousClock.now + .seconds(FolderWatcher.scanInterval * 2)
-        while ContinuousClock.now < deadline, model.album.isEmpty {
+        while ContinuousClock.now < deadline, model.album.records.isEmpty {
             try? await Task.sleep(for: .milliseconds(25))
         }
         let savedAfterNew = await fake.savedCount
@@ -13991,16 +13991,16 @@ enum OverlaySelfTest {
         )
         check(
             "photos: the import is recorded so the 相册 page can show it",
-            model.album.count == 1
-                && model.album.first?.sourceName == "shot-new.png"
-                && (model.album.first?.photoAssetID?.hasPrefix("fake-") ?? false),
-            "records=\(model.album.count) asset=\(model.album.first?.photoAssetID ?? "-")"
+            model.album.records.count == 1
+                && model.album.records.first?.sourceName == "shot-new.png"
+                && (model.album.records.first?.photoAssetID?.hasPrefix("fake-") ?? false),
+            "records=\(model.album.records.count) asset=\(model.album.records.first?.photoAssetID ?? "-")"
         )
         check(
             "photos: the record points at a real history row",
-            (model.album.first.map { $0.itemID > 0 } ?? false)
-                && model.items.contains { $0.id == model.album.first?.itemID && $0.hasImage },
-            "itemID=\(model.album.first?.itemID ?? -1)"
+            (model.album.records.first.map { $0.itemID > 0 } ?? false)
+                && model.history.items.contains { $0.id == model.album.records.first?.itemID && $0.hasImage },
+            "itemID=\(model.album.records.first?.itemID ?? -1)"
         )
 
         // 3. Rescanning the same file must not import it twice.
@@ -14008,8 +14008,8 @@ enum OverlaySelfTest {
         let savedAfterRescan = await fake.savedCount
         check(
             "photos: rescanning the same file does not duplicate it",
-            savedAfterRescan == 1 && model.album.count == 1,
-            "saved=\(savedAfterRescan) records=\(model.album.count)"
+            savedAfterRescan == 1 && model.album.records.count == 1,
+            "saved=\(savedAfterRescan) records=\(model.album.records.count)"
         )
 
         // 4. keepOriginal = false → delete the source, but only after 照片 took it.
@@ -14021,8 +14021,8 @@ enum OverlaySelfTest {
         let savedAfterMove = await fake.savedCount
         check(
             "photos: 保留原文件=off removes the source after 照片 accepted it",
-            !fm.fileExists(atPath: fileMove.path) && savedAfterMove == 2 && model.album.count == 2,
-            "exists=\(fm.fileExists(atPath: fileMove.path)) saved=\(savedAfterMove) records=\(model.album.count)"
+            !fm.fileExists(atPath: fileMove.path) && savedAfterMove == 2 && model.album.records.count == 2,
+            "exists=\(fm.fileExists(atPath: fileMove.path)) saved=\(savedAfterMove) records=\(model.album.records.count)"
         )
 
         // 5. 照片 denies access → nothing recorded, source untouched, clear error.
@@ -14034,9 +14034,9 @@ enum OverlaySelfTest {
         check(
             "photos: a denied permission keeps the file and records nothing",
             fm.fileExists(atPath: fileDenied.path)
-                && model.album.count == 2
+                && model.album.records.count == 2
                 && (model.folderWatcher.lastError?.contains("照片") ?? false),
-            "exists=\(fm.fileExists(atPath: fileDenied.path)) records=\(model.album.count) "
+            "exists=\(fm.fileExists(atPath: fileDenied.path)) records=\(model.album.records.count) "
                 + "error=\(model.folderWatcher.lastError ?? "-")"
         )
 
@@ -14049,9 +14049,9 @@ enum OverlaySelfTest {
         check(
             "photos: a failed write keeps the file and reports the reason",
             fm.fileExists(atPath: fileFail.path)
-                && model.album.count == 2
+                && model.album.records.count == 2
                 && (model.folderWatcher.lastError?.contains("boom") ?? false),
-            "exists=\(fm.fileExists(atPath: fileFail.path)) records=\(model.album.count) "
+            "exists=\(fm.fileExists(atPath: fileFail.path)) records=\(model.album.records.count) "
                 + "error=\(model.folderWatcher.lastError ?? "-")"
         )
 
@@ -14063,35 +14063,35 @@ enum OverlaySelfTest {
         await model.folderWatcher.scanNowAndWait()
         check(
             "photos: non-image files are ignored",
-            model.album.count == 2 && fm.fileExists(atPath: notImage.path),
-            "records=\(model.album.count)"
+            model.album.records.count == 2 && fm.fileExists(atPath: notImage.path),
+            "records=\(model.album.records.count)"
         )
 
         // 8. The record index is what tells 历史记录 "already in 照片"; dropping it
         //    by hand must not touch the history row it points at.
-        if let first = model.album.last {
-            let historyCountBefore = model.totalCount
+        if let first = model.album.records.last {
+            let historyCountBefore = model.history.totalCount
             AlbumStore.delete(first)
-            model.reloadAlbum()
+            model.album.reload()
             check(
                 "photos: forgetting a record leaves 照片 and history alone",
-                model.album.count == 1 && model.totalCount == historyCountBefore,
-                "records=\(model.album.count) history=\(model.totalCount)/\(historyCountBefore)"
+                model.album.records.count == 1 && model.history.totalCount == historyCountBefore,
+                "records=\(model.album.records.count) history=\(model.history.totalCount)/\(historyCountBefore)"
             )
         }
 
         // 9. The on-disk index survives a reload.
         check(
             "photos: the on-disk index matches what the model shows",
-            AlbumStore.load().count == model.album.count,
-            "disk=\(AlbumStore.load().count) model=\(model.album.count)"
+            AlbumStore.load().count == model.album.records.count,
+            "disk=\(AlbumStore.load().count) model=\(model.album.records.count)"
         )
 
         // 10. The manual path (历史记录 → 存入「照片」) uses the same writer.
         await fake.reset()
-        model.reload()
-        if let imageRow = model.items.first(where: { $0.hasImage && !model.isSavedToPhotos($0) }) {
-            model.saveToPhotos(imageRow)
+        model.history.reload()
+        if let imageRow = model.history.items.first(where: { $0.hasImage && !model.album.isSavedToPhotos($0) }) {
+            model.album.saveToPhotos(imageRow)
             // Let the task run and the Photos callback land.
             var savedByMenu = await fake.savedCount
             for _ in 0..<40 where savedByMenu == 0 {
@@ -14100,8 +14100,8 @@ enum OverlaySelfTest {
             }
             check(
                 "photos: 存入「照片」 from 历史记录 writes one image and records it",
-                savedByMenu == 1 && model.isSavedToPhotos(imageRow),
-                "saved=\(savedByMenu) recorded=\(model.isSavedToPhotos(imageRow))"
+                savedByMenu == 1 && model.album.isSavedToPhotos(imageRow),
+                "saved=\(savedByMenu) recorded=\(model.album.isSavedToPhotos(imageRow))"
             )
         } else {
             check("photos: 存入「照片」 has an image row to test with", false, "no image row")

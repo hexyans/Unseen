@@ -45,8 +45,8 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 | --- | --- |
 | 启动、全局动作和菜单 | `AppDelegate.swift`、`AppMenu.swift`、`Settings/ShortcutProfile.swift` |
 | 偏好及设置界面 | `AppSettings.swift`、`Settings/`、`Views/Settings/` |
-| 剪贴板与历史 | `PasteboardMonitor.swift`、`PasteboardWriter.swift`、`AppModel.swift`、`Database.swift`、`History/` |
-| 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
+| 剪贴板与历史 | `PasteboardMonitor.swift`、`PasteboardWriter.swift`、`AppModel.swift`、`History/ClipboardStore.swift`、`History/HistorySelection.swift`、`Database.swift`、`Permissions/PermissionState.swift` |
+| 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`Album/AlbumModel.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
 | 采集、窗口和标注 | `Capture/CaptureCoordinator.swift`、`Capture/ScreenCapture.swift`、`Capture/WindowPicker.swift`、`Capture/AnnotationRenderer.swift` |
 | 文件导出与录屏恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/` |
 | 多屏坐标和窗口放置 | `DisplayCoordinates.swift`、`Capture/WindowList.swift`、`WindowPlacementLayout.swift`、`WindowResizeService.swift` |

@@ -177,13 +177,13 @@ extension SettingsView {
     private var storageDatabaseGroup: some View {
         group(
             "数据库",
-            footer: "当前共 \(model.totalCount) 条记录，\(model.pinboard.count) 张钉图。"
+            footer: "当前共 \(model.history.totalCount) 条记录，\(model.pinboard.count) 张钉图。"
         ) {
             // `.textSelection` so the path can still be copied out by hand —
             // GroupRow has no dedicated selectable slot.
-            GroupRow(symbol: "internaldrive.fill", color: .gray, title: "位置", value: model.storageURL.path)
+            GroupRow(symbol: "internaldrive.fill", color: .gray, title: "位置", value: model.history.storageURL.path)
                 .textSelection(.enabled)
-                .help(model.storageURL.path)
+                .help(model.history.storageURL.path)
 
             GroupDivider()
 
@@ -205,7 +205,7 @@ extension SettingsView {
                     ink: .red,
                     help: "删掉历史记录，保留固定项和钉图"
                 ) {
-                    model.clearHistory(keepingPinned: true)
+                    model.history.clearHistory(keepingPinned: true)
                 }
             }
 
@@ -217,7 +217,7 @@ extension SettingsView {
                     ink: .red,
                     help: "连固定项和钉图一起删掉"
                 ) {
-                    model.clearHistory(keepingPinned: false)
+                    model.history.clearHistory(keepingPinned: false)
                 }
             }
         }

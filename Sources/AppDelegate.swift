@@ -182,8 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyHotKeys()
         AppMenuBuilder.install(appName: "Unseen", delegate: self)
         applyActivationPolicy()
-        model.refreshAccessibilityStatus()
-        DebugLog.log("accessibility trusted at launch: \(model.accessibilityTrusted)")
+        model.permissions.refreshAccessibilityStatus()
+        DebugLog.log("accessibility trusted at launch: \(model.permissions.accessibilityTrusted)")
 
         // The user leaves for System Settings to grant Accessibility access and
         // comes back through this notification; nothing else would refresh it.
@@ -286,8 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applicationBecameActive() {
-        model.refreshAccessibilityStatus()
-        if model.settings.windowPlacementHotKeyConfiguration.isControlOnly, model.accessibilityTrusted,
+        model.permissions.refreshAccessibilityStatus()
+        if model.settings.windowPlacementHotKeyConfiguration.isControlOnly, model.permissions.accessibilityTrusted,
            GlobalHotKeyCenter.shared.lastErrors[.windowPlacement] != nil {
             applyHotKeys()
         }
@@ -956,7 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Reuses the exact ⌘P path — `PanelController.pinSelected` also ends in
     /// `AppModel.pinToScreen` — so both entry points share one implementation.
     private func pinLastImage() {
-        let newest = model.items
+        let newest = model.history.items
             .filter { $0.hasImage }
             .max { $0.updatedAt < $1.updatedAt }
 
@@ -1065,11 +1065,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         step(after: 5.0) { self.probeState("after hotkey") }
 
         // A space must remain typeable while a multi-word query is in progress.
-        step(after: 5.5) { self.model.searchText = "seeded" }
+        step(after: 5.5) { self.model.selection.searchText = "seeded" }
         step(after: 6.0) { self.probeKey(49, "space while searching") }
         step(after: 6.5) { self.probePreview("space during search (want preview=false)") }
 
-        step(after: 7.0) { self.model.searchText = "" }
+        step(after: 7.0) { self.model.selection.searchText = "" }
         step(after: 7.5) { self.probeKey(49, "space with empty search") }
         step(after: 8.0) { self.probePreview("space with empty search (want preview=true)") }
 
@@ -1116,11 +1116,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func probeState(_ label: String) {
         panelController.debugHitTest()
-        DebugLog.log("\(label): db=\(model.storageURL.path) panel=\(panelController.isVisible) items=\(model.items.count) rows=\(model.filteredItems.count) total=\(model.totalCount) selected=\(model.selectedIndex) q=\"\(model.searchText)\" error=\(model.lastError ?? "none") first=\(model.selectedItem?.preview.prefix(18) ?? "-")")
+        DebugLog.log("\(label): db=\(model.history.storageURL.path) panel=\(panelController.isVisible) items=\(model.history.items.count) rows=\(model.selection.filteredItems.count) total=\(model.history.totalCount) selected=\(model.selection.selectedIndex) q=\"\(model.selection.searchText)\" error=\(model.lastError ?? "none") first=\(model.selection.selectedItem?.preview.prefix(18) ?? "-")")
     }
 
     private func probePreview(_ label: String) {
-        DebugLog.log("\(label): preview=\(quickLook.isVisible) selected=\(model.selectedItem?.kind.rawValue ?? "-")")
+        DebugLog.log("\(label): preview=\(quickLook.isVisible) selected=\(model.selection.selectedItem?.kind.rawValue ?? "-")")
     }
 
     private func probePinState(_ label: String) {
