@@ -230,6 +230,9 @@ enum AnnotationRenderer {
             context.saveGState()
             context.interpolationQuality = .none
             context.clip(to: destination)
+            // A tile can straddle an avatar and a translucent window shadow. Replace
+            // the source pixels so the averaged alpha never reveals the original detail.
+            if annotation.isPrivacyMask { context.setBlendMode(.copy) }
             // CGImage rows start at the top; the annotation context already
             // runs downward. Flip the raster locally, keeping its crop in place.
             context.translateBy(x: destination.minX, y: destination.maxY)

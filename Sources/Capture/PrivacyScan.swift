@@ -56,39 +56,56 @@ enum PrivacyScan {
     }
 
     static func chatRegions(_ image: CGImage, lines: [CGRect]) -> [CGRect] {
-        ChatLayout(width: CGFloat(image.width), components: contours(image), lines: lines).regions()
+        let (components, dividers) = contours(image)
+        return ChatLayout(width: CGFloat(image.width), components: components, lines: lines,
+                          dividers: dividers).regions()
     }
 
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
     /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
-    private static func contours(_ image: CGImage) -> [CGRect] {
+    private static func contours(_ image: CGImage) -> (components: [CGRect], dividers: [CGFloat]) {
         let scale = min(1, 1600 / CGFloat(max(image.width, image.height)))
         let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
             bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-            let data = ctx.data else { return [] }
+            let data = ctx.data else { return ([], []) }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         let bytes = data.assumingMemoryBound(to: UInt8.self)
+        // Allow for low-contrast avatar outlines softened by scaling.
         func different(_ i: Int, _ j: Int) -> Bool {
-            abs(Int(bytes[i]) - Int(bytes[j])) > 9
-                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 9
-                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 9
+            abs(Int(bytes[i]) - Int(bytes[j])) > 7
+                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 7
+                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 7
         }
         var active = [Bool](repeating: false, count: w * h)
+        // Only continuous edges distinguish panes. Repeated aligned thumbnails also
+        // create a lot of vertical edges, but with gaps between them.
+        var runs = [Int](repeating: 0, count: w)
+        var verticalSupport = [Int](repeating: 0, count: w)
         for y in 0..<h {
-            if Task.isCancelled { return [] }
+            if Task.isCancelled { return ([], []) }
             for x in 0..<w {
                 let i = y * w + x
-                active[i] = (x > 0 && different(4*i, 4*i-4))
-                    || (y > 0 && different(4*i, 4*(i-w)))
+                let vertical = x > 0 && different(4*i, 4*i-4)
+                let horizontal = y > 0 && different(4*i, 4*(i-w))
+                active[i] = vertical || horizontal
+                runs[x] = vertical && !horizontal ? runs[x] + 1 : 0
+                verticalSupport[x] = max(verticalSupport[x], runs[x])
             }
+        }
+        // Detach window edges before flood fill to keep cropped avatars separate from
+        // the frame. Keep interior dividers connected to highlighted rows, otherwise a
+        // row's outline can look like a photo enclosing the contact thumbnail.
+        let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
+        for x in dividers where x < w / 10 || x > 9 * w / 10 {
+            for y in 0..<h { active[y * w + x] = false }
         }
         var boxes: [CGRect] = []
         var stack: [Int] = []
         for start in active.indices where active[start] {
-            if Task.isCancelled { return [] }
+            if Task.isCancelled { return ([], []) }
             stack.append(start)
             active[start] = false
             var x0 = w, x1 = 0, y0 = h, y1 = 0, count = 0
@@ -118,6 +135,6 @@ enum PrivacyScan {
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }
-        return boxes
+        return (boxes, dividers.map { CGFloat($0) / scale })
     }
 }
