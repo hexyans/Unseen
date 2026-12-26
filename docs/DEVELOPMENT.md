@@ -50,7 +50,7 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 | 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`Album/AlbumModel.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
 | 采集、窗口和标注 | `Capture/CaptureCoordinator.swift`、`Capture/ScreenCapture.swift`、`Capture/WindowPicker.swift`、`Capture/AnnotationRenderer.swift` |
 | 即时截图与截图交付 | `Capture/InstantCaptureSession.swift`、`Capture/CaptureDeliveryService.swift` |
-| 文件导出与录屏恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/` |
+| 文件导出与录屏会话、恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/RecordingSession.swift`、`Capture/Recorder/RecordingRecovery.swift` |
 | 多屏坐标和窗口放置 | `DisplayCoordinates.swift`、`Capture/WindowList.swift`、`WindowPlacementLayout.swift`、`WindowResizeService.swift` |
 
 各业务设置组由 `AppSettings` 持有。新增偏好时同步维护分组的初始化及 `reload()`，导入与重置必须原地更新，保持已有绑定和回调有效。
