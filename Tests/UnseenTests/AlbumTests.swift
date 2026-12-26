@@ -139,6 +139,38 @@ extension AlbumTests {
         #expect(await photos.saves == 1)
     }
 
+    @Test func failedImportIndexKeepsSourceAndSuppressesDuplicatePhoto() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.import.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let photos = TestPhotos()
+        let model = AppModel(settings: AppSettings(defaults: defaults), photos: photos, storageDirectory: root)
+        let input = root.appendingPathComponent("inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: model.album.store.indexURL, withIntermediateDirectories: true)
+        model.settings.album.autoImportKeepOriginal = false
+        model.settings.album.autoImportOpenPanel = true
+        var opened = false
+        model.onRequestOpenPanel = { opened = true }
+        let watcher = model.folderWatcher
+        watcher.restart(watching: input.path)
+        defer { watcher.stop() }
+
+        let url = input.appendingPathComponent("sample.png")
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        try png.write(to: url)
+        await watcher.scanNowAndWait()
+        #expect(watcher.lastError?.contains("已保留原文件") == true)
+        #expect(try Data(contentsOf: url) == png)
+        #expect(model.history.items.count == 1 && model.album.records.isEmpty)
+        await watcher.scanNowAndWait()
+        #expect(await photos.saves == 1)
+        #expect(watcher.importedCount == 1 && !opened)
+        #expect(try Data(contentsOf: url) == png)
+    }
+
     @Test func stoppedWatcherNeverDeletesSourceAfterAsyncImport() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

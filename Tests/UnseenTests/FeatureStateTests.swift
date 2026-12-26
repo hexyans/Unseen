@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import Testing
 @testable import Unseen
 
@@ -27,6 +28,37 @@ struct FeatureStateTests {
         state.replaceItems([])
         state.moveSelection(by: -1)
         #expect(state.selectedItem == nil && state.selectedIndex == 0)
+    }
+
+    @Test func committedCopyRemainsVisibleWhenRetentionFails() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.retention.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.clipboard.maxItems = 1
+        var errors: [String] = []
+        let history = ClipboardStore(directory: root, settings: settings.clipboard) { errors.append($0) }
+        let previous = try #require(history.store(ClipPayload(kind: .text, text: "first", fileURLs: [])))
+        var db: OpaquePointer?
+        try #require(sqlite3_open(history.storageURL.path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let trigger = """
+            CREATE TRIGGER reject_trim BEFORE DELETE ON items
+            BEGIN SELECT RAISE(ABORT, 'synthetic retention failure'); END;
+            """
+        try #require(sqlite3_exec(db, trigger, nil, nil, nil) == SQLITE_OK)
+
+        let committed = try #require(history.store(ClipPayload(kind: .text, text: "second", fileURLs: [])))
+        #expect(errors.count == 1 && errors.first?.contains("synthetic retention failure") == true)
+        #expect(history.totalCount == 2 && history.items.map(\.id) == [committed, previous])
+        #expect(history.selection.selectedItem?.id == committed)
+
+        try #require(sqlite3_exec(db, "DROP TRIGGER reject_trim", nil, nil, nil) == SQLITE_OK)
+        history.refreshRetention()
+        #expect(history.totalCount == 1 && history.items.map(\.id) == [committed])
+        #expect(history.selection.selectedItem?.id == committed && errors.count == 1)
     }
 
     @Test func cachedImagesFollowHistoryIdentityAndDeletion() throws {
