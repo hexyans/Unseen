@@ -106,22 +106,6 @@ enum PrivacyScan {
         return CGRect(x: line.minX, y: line.minY, width: name.maxX - line.minX, height: line.height)
     }
 
-    // A shadow fades across many alpha levels. If a low nonzero level
-    // covers a substantial area, it can be a translucent pane itself.
-    private static func contentAlpha(_ bytes: UnsafePointer<UInt8>, width: Int, height: Int) -> UInt8 {
-        var histogram = [Int](repeating: 0, count: 128)
-        var samples = 0
-        for y in stride(from: 0, to: height, by: 8) {
-            for x in stride(from: 0, to: width, by: 8) {
-                let alpha = Int(bytes[(y * width + x) * 4 + 3])
-                if alpha > 7 && alpha < histogram.count { histogram[alpha] += 1 }
-                samples += 1
-            }
-        }
-        let common = histogram.firstIndex { $0 >= max(4, samples / 16) }
-        return UInt8(common ?? histogram.count)
-    }
-
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
     /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
@@ -149,24 +133,30 @@ enum PrivacyScan {
         // create a lot of vertical edges, but with gaps between them.
         var runs = [Int](repeating: 0, count: w)
         var verticalSupport = [Int](repeating: 0, count: w)
-        let alphaFloor = contentAlpha(bytes, width: w, height: h)
+        // Translucent panes can have the same opacity as a window shadow.
+        // Look for black pixels fading away from this edge, along its normal.
+        func fades(_ i: Int, toward step: Int, available: Int) -> Bool {
+            let p = 4 * i
+            let alpha = Int(bytes[p+3])
+            if alpha < 8 { return true }
+            guard alpha < 128, bytes[p] == 0, bytes[p+1] == 0, bytes[p+2] == 0 else { return false }
+            let sample = i + step * min(16, available)
+            return alpha - Int(bytes[4*sample+3]) > 5
+        }
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
-            guard offset > 0 else { return false }
-            let a = bytes[4*i+3], b = bytes[4*(i-step)+3]
-            guard abs(Int(a) - Int(b)) > 7 else { return false }
-            if min(a, b) < alphaFloor { return true }
+            guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A rounded edge can span two samples after downscaling.
-            // Check one pixel farther on the more transparent side.
-            if a < b { return offset + 1 < length && bytes[4*(i+step)+3] < alphaFloor }
-            return offset > 1 && bytes[4*(i-2*step)+3] < alphaFloor
+            let after = length - 1 - offset
+            return fades(i, toward: step, available: after) || fades(i-step, toward: -step, available: offset-1)
+                || (after > 0 && fades(i+step, toward: step, available: after-1))
+                || (offset > 1 && fades(i-2*step, toward: -step, available: offset-2))
         }
         var firstVisible = h, lastVisible = -1
         for y in 0..<h {
             if Task.isCancelled { return ([], []) }
             for x in 0..<w {
                 let i = y * w + x
-                let alpha = bytes[4*i+3]
-                if lastVisible != y && alpha >= alphaFloor {
+                if lastVisible != y && !fades(i, toward: y < h / 2 ? -w : w, available: min(y, h-1-y)) {
                     firstVisible = min(firstVisible, y)
                     lastVisible = y
                 }

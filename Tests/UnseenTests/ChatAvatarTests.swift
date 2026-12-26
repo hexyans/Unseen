@@ -209,13 +209,17 @@ struct ChatAvatarTests {
             try checkCroppedList(dark: dark, scale: scale, inset: inset)
         }
         try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true)
+        for opacity: CGFloat in [1, 0.25] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true, shadow: true, opacity: opacity)
+        }
         for left in [-23, 12] {
             try checkCroppedList(dark: dark, scale: scale, inset: 56, left: left, badges: true)
         }
     }
 
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
-                                  badges: Bool = false, rounded: Bool = false) throws {
+                                  badges: Bool = false, rounded: Bool = false, shadow: Bool = false,
+                                  opacity: CGFloat = 1) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -226,7 +230,15 @@ struct ChatAvatarTests {
         c.translateBy(x: CGFloat(inset) * factor, y: (window.height + CGFloat(inset)) * factor)
         c.scaleBy(x: factor, y: -factor)
         let corner: CGFloat = rounded ? 22 : 0
-        c.addPath(CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        if shadow {
+            c.saveGState()
+            c.setShadow(offset: CGSize(width: 0, height: -4), blur: 64, color: CGColor(gray: 0, alpha: 0.26))
+            c.addPath(outline)
+            c.fillPath()
+            c.restoreGState()
+        }
+        c.addPath(outline)
         c.clip()
         func fill(_ r: CGRect, _ value: CGFloat, radius: CGFloat = 0) {
             c.setFillColor(gray: value, alpha: 1)
@@ -235,7 +247,10 @@ struct ChatAvatarTests {
         }
         let ink: CGFloat = dark ? 0.92 : 0.08
         fill(window, dark ? 0.12 : 0.95)
-        fill(CGRect(x: 0, y: 0, width: 433, height: window.height), dark ? 0.21 : 0.87)
+        let sidebar = CGRect(x: 0, y: 0, width: 433, height: window.height)
+        if opacity < 1 { c.clear(sidebar) }
+        c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
+        c.fill(sidebar)
         let icons = [45, 175, 305, 435, 565].map { CGRect(x: left, y: $0, width: 72, height: 72) }
         let names = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 6, width: 102, height: 24) }
         let previews = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 48, width: 175, height: 20) }
@@ -409,12 +424,20 @@ struct ChatAvatarTests {
 
     @Test(arguments: [false, true], [0.12, 0.25, 0.4, 0.6, 0.8, 0.95])
     func translucentPaneRetainsOpaqueAvatars(single: Bool, alpha: Double) throws {
+        try checkTranslucentPane(single: single, alpha: alpha, gradient: false)
+        try checkTranslucentPane(single: single, alpha: alpha, gradient: true)
+    }
+
+    private func checkTranslucentPane(single: Bool, alpha: CGFloat, gradient: Bool) throws {
         let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         c.translateBy(x: 0, y: 320)
         c.scaleBy(x: 1, y: -1)
-        c.setFillColor(gray: alpha < 0.5 ? 0.8 : 0.2, alpha: alpha)
-        c.fill(CGRect(x: 0, y: 0, width: 800, height: 320))
+        let gray: CGFloat = alpha < 0.5 ? 0.8 : 0.2
+        let colors = [CGColor(gray: gray, alpha: alpha),
+                      CGColor(gray: gray, alpha: gradient ? min(1, alpha + 0.14) : alpha)]
+        let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1]))
+        c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: 320), options: [])
         if !single {
             c.setFillColor(gray: 0.93, alpha: 1)
             c.fill(CGRect(x: 300, y: 0, width: 500, height: 320))
