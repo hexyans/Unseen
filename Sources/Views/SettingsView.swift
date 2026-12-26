@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+/// A previous timer can fire during a retry, even for identical messages.
+struct SettingsToast {
+    private(set) var message: String?
+    private var revision = 0
+
+    mutating func show(_ message: String) -> Int {
+        revision &+= 1
+        self.message = message
+        return revision
+    }
+
+    mutating func dismiss(ifCurrent revision: Int) {
+        if revision == self.revision { message = nil }
+    }
+}
+
 /// Vertical rhythm of a settings page header.
 ///
 /// Every settings page draws the same big title / subtitle block, so the
@@ -45,7 +61,7 @@ struct SettingsView: View {
     var groupID: String = PageGroupID.none
     @State var newBundleID = ""
     @State private(set) var shortcutLayoutRevision = 0
-    @State private var toast: String?
+    @State private var toast = SettingsToast()
     @State private(set) var screenRecordingGranted = ScreenCapture.hasScreenRecordingPermission
     @State private(set) var keyDisplayTrusted = KeyDisplayPermission.current.isGranted
     @State var cameraPermission = CameraPermission.current
@@ -157,8 +173,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var toastView: some View {
-        if let toast {
-            Text(toast)
+        if let message = toast.message {
+            Text(message)
                 .font(.system(size: 12))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
@@ -169,9 +185,9 @@ struct SettingsView: View {
     }
 
     func flash(_ message: String) {
-        withAnimation { toast = message }
+        let revision = withAnimation { toast.show(message) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            withAnimation { toast = nil }
+            withAnimation { toast.dismiss(ifCurrent: revision) }
         }
     }
 
