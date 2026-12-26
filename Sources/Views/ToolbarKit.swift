@@ -604,23 +604,10 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
     }
 }
 
-/// The ink ladder the app's two floating toolbars share.
-///
-/// The pinned-image toolbar (`PinToolbarSurface`) and the clipboard panel's
-/// action row (`CapsuleControlStyle`) are different surfaces: the pin is one
-/// solid dark plate with bare glyphs, the panel is a row of capsules on glass.
-/// So they cannot share a literal fill — the plate's 13 % white would be a grey
-/// slab on the panel's light appearance. What they *can* share, and now do, is
-/// the strength of the two states a control can be in: "this is a control" and
-/// "this is the one under the pointer". Both enums read these numbers; neither
-/// restates one.
-///
-/// Every value is relative to `Color.primary` — white on a dark ground, black on
-/// a light one — which is what lets one ladder work in both appearances: the
-/// pin toolbar forces dark, the panel follows the system.
+/// The ink ladder used by standalone toolbar capsules. Floating glass
+/// groups use `FloatingGlassCapsule` and draw highlights only on active items.
 enum ToolbarInk {
-    /// Pointer-over fill and hairline of a glyph-sized control. The pin's icons
-    /// and the panel's capsule buttons sit on exactly this tier.
+    /// Pointer-over fill and hairline of a glyph-sized control.
     static let hoverFill: Double = 0.20
     static let hoverStroke: Double = 0.10
     /// A text chip is the same tier one notch stronger, so a `%` readout carries
@@ -628,13 +615,10 @@ enum ToolbarInk {
     static let chipHoverFill: Double = 0.22
     static let chipHoverStroke: Double = 0.10
 
-    /// The panel has no plate: every capsule *is* its own ground, so it keeps a
-    /// resting ink as well. Half the hover tier is the point where a capsule
-    /// reads as a button at a glance without competing with the hovered one;
-    /// the previous 0.07 / 0.05 sat just under it and read as loose glyphs.
+    /// A standalone capsule needs its own background even when idle.
     static let capsuleRestingFill: Double = hoverFill * 0.5
     static let capsuleRestingStroke: Double = hoverStroke * 0.8
-    /// Latched (钉住面板): a step above resting and still under hover, with a
+    /// Latched: a step above resting and still under hover, with a
     /// much stronger hairline — "on" should be a different signature from
     /// "pointed at", not just the same wash one notch darker.
     static let capsuleActiveFill: Double = hoverFill * 0.8
@@ -643,19 +627,13 @@ enum ToolbarInk {
     static let capsuleActiveHoverFill: Double = hoverFill * 1.2
 }
 
-/// The one capsule recipe shared by every toolbar capsule.
-///
-/// The clipboard panel now shows a read-only "剪贴板 N 条" capsule directly next
-/// to its icon buttons, so the two must read as one family. The fill, hairline,
-/// height and padding live here instead of being repeated as literals at each
-/// call site. The inks themselves come from `ToolbarInk`, the same ladder the
-/// pinned toolbar reads, so the two toolbars cannot drift apart again.
+/// Metrics for compact, individually surfaced toolbar buttons.
 enum CapsuleControlStyle {
     /// Resting fill of an idle capsule.
     static let restingFill: Double = ToolbarInk.capsuleRestingFill
     /// Fill while the pointer is over an idle capsule.
     static let hoverFill: Double = ToolbarInk.hoverFill
-    /// Fill of a latched capsule (e.g. 钉住面板 while pinned).
+    /// Fill of a latched capsule.
     static let activeFill: Double = ToolbarInk.capsuleActiveFill
     /// Hovered latched capsule.
     static let activeHoverFill: Double = ToolbarInk.capsuleActiveHoverFill
@@ -665,18 +643,11 @@ enum CapsuleControlStyle {
     static let horizontalPadding: CGFloat = 8
     /// Horizontal padding when the capsule carries a label.
     static let titledHorizontalPadding: CGFloat = 11
-    /// Fixed interior height, so an icon capsule and the text capsule are
-    /// exactly the same tall in the panel's action row.
     static let height: CGFloat = 26
 }
 
 extension View {
     /// The shared resting / hover / latched capsule surface.
-    ///
-    /// `CapsuleToolbarButton` and the panel's read-only count capsule both use
-    /// this, so "same background as the buttons" is literally one
-    /// implementation: the read-out has no surface of its own, not even a
-    /// matte layer.
     func capsuleControlSurface(
         isActive: Bool = false,
         isHovering: Bool = false
@@ -710,7 +681,7 @@ struct CapsuleToolbarButton: View {
     var showsChevron: Bool = false
     var tint: Color?
     var help: String?
-    /// Latched state (e.g. 钉住面板). Sits between resting and hover and adds a
+    /// Latched state. Sits between resting and hover and adds a
     /// stronger hairline, so "this is on" is obvious without becoming a
     /// coloured slab.
     var isActive: Bool = false
