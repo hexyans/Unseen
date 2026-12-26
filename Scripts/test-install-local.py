@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise local installation in temporary directories without macOS tools."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import filecmp
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
@@ -130,6 +130,76 @@ class InstallTests(unittest.TestCase):
 
         with patch.object(install, "fingerprint", verify):
             self.assert_preserves_current(swapped=True)
+
+    def simulate_install(self, instance="123:456", *, fail_deploy=False, fail_restart=False):
+        sha = "a" * 40
+        source = Path(__file__).resolve().parents[1]
+        signed = ("identity", (source / "Resources/Info.plist").read_bytes(), "digest")
+        self.events = []
+        self.output = StringIO()
+
+        def simulate_git(*args):
+            if args[0] == "remote":
+                return "https://github.com/hexyans/Unseen.git"
+            return sha
+
+        def simulate_deploy(*args):
+            self.events.append("deploy")
+            if fail_deploy:
+                raise RuntimeError("verification failed")
+
+        def identify(args, **kwargs):
+            self.assertEqual(list(args[1:]), ["identify", self.current])
+            self.events.append("identify")
+            return instance + "\n"
+
+        def simulate_restart(args, **kwargs):
+            self.assertEqual(list(args[1:]), ["restart", self.current, instance])
+            self.assertTrue(kwargs["check"])
+            self.assertGreater(kwargs["timeout"], 0)
+            self.events.append("restart")
+            if fail_restart:
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.multiple(install, APP=self.current, BACKUPS=self.backups, git=simulate_git,
+                            snapshot=Mock(), run=Mock(), build=Mock(return_value=signed), deploy=simulate_deploy), \
+                patch.object(sys, "platform", "darwin"), patch.dict(os.environ, CI=""), \
+                patch.object(os, "chown"), patch.object(subprocess, "check_output", identify), \
+                patch.object(subprocess, "run", simulate_restart), redirect_stdout(self.output):
+            install.install(sha)
+
+    def test_installed_copy_restarts_only_after_verified_deploy(self):
+        self.simulate_install()
+        self.assertEqual(self.events, ["identify", "deploy", "restart"])
+
+    def test_closed_app_stays_closed(self):
+        self.simulate_install(instance="")
+        self.assertEqual(self.events, ["identify", "deploy"])
+
+    def test_install_failure_never_restarts(self):
+        with self.assertRaisesRegex(RuntimeError, "verification failed"):
+            self.simulate_install(fail_deploy=True)
+        self.assertEqual(self.events, ["identify", "deploy"])
+
+    def test_restart_failure_preserves_successful_install(self):
+        with self.assertRaises(install.RestartError):
+            self.simulate_install(fail_restart=True)
+        self.assertIn("Installed ", self.output.getvalue())
+        self.assertEqual(self.events, ["identify", "deploy", "restart"])
+
+    def test_cleanup_warning_does_not_mask_restart_failure(self):
+        remove = shutil.rmtree
+
+        def fail_stage_cleanup(path, *args, **kwargs):
+            if Path(path).parent == self.backups and Path(path).name.startswith(".stage-"):
+                raise OSError("cleanup failed")
+            remove(path, *args, **kwargs)
+
+        errors = StringIO()
+        with patch.object(shutil, "rmtree", fail_stage_cleanup), redirect_stderr(errors):
+            with self.assertRaises(install.RestartError):
+                self.simulate_install(fail_restart=True)
+        self.assertIn("cleanup failed", errors.getvalue())
 
     def test_snapshot_uses_requested_commit_and_excludes_local_edits(self):
         repo = self.root / "repo"
