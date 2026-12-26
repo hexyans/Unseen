@@ -806,14 +806,24 @@ final class CaptureCoordinator {
             return
         }
         guard ensureScreenAccess() else { return }
+        let controller = prepareColorPicker { [weak self] in self?.playCaptureSoundIfEnabled() }
+        controller.present()
+    }
+
+    func prepareColorPicker(playSuccessSound: @escaping () -> Void) -> ColorPickerController {
         let controller = ColorPickerController(format: settings.tools.colorPickFormat)
-        controller.onPick = { [weak self] color, text in
+        controller.onPick = { [weak self] color, format in
             guard let self else { return }
             self.colorPicker = nil
+            let text = ColorPickerClipboard.copy(color, format: format, to: self.capturePasteboard)
             self.lastErrorMessage = nil
             self.settings.tools.recordPickedColor(color.hex)
+            guard let text else {
+                self.report(ColorCopyFailure(text: color.string(for: format)), title: "颜色复制失败")
+                return
+            }
             self.lastMessage = "已复制 \(text)（\(color.rgbString) · \(color.hslString)）"
-            self.playCaptureSoundIfEnabled()
+            playSuccessSound()
             DebugLog.log(
                 "color picker: picked \(color.hexString) text=\(text) "
                 + "rgb=(\(color.rgbString)) hsl=\(color.hslString)"
@@ -821,11 +831,12 @@ final class CaptureCoordinator {
         }
         controller.onCancel = { [weak self] in
             self?.colorPicker = nil
+            self?.lastErrorMessage = nil
             self?.lastMessage = "已取消取色"
             DebugLog.log("color picker: cancelled")
         }
         colorPicker = controller
-        controller.present()
+        return controller
     }
 
     // Return must be available to system authentication while the screen is covered.
@@ -1202,7 +1213,7 @@ final class CaptureCoordinator {
         let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
         if let autoCopyRevision, capturePasteboard.changeCount == autoCopyRevision {
-            guard capturePasteboard.writeOCRText(model.text) else {
+            guard capturePasteboard.writeText(model.text) else {
                 lastMessage = nil
                 lastErrorMessage = "识别结果复制失败，请重试。"
                 showResult(items, .copyFailed)
