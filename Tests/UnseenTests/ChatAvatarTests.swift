@@ -153,14 +153,48 @@ struct ChatAvatarTests {
         #expect(ChatLayout(width: 900, components: rows, lines: [], dividers: [332]).regions().isEmpty)
     }
 
-    @Test func repeatedShortBubblesDoNotFormAnAvatarColumn() {
+    @Test(arguments: [28, 68])
+    func repeatedShortBubblesDoNotFormAnAvatarColumn(margin: Int) {
         let avatars = [40, 160, 280].map { CGRect(x: 360, y: $0, width: 60, height: 60) }
+        let initials = avatars.map { $0.insetBy(dx: 17, dy: 19) }
         let bubbles = avatars.map { CGRect(x: 434, y: $0.minY + 4, width: 70, height: 62) }
         let body = bubbles.map { CGRect(x: 452, y: $0.minY + 20, width: 30, height: 22) }
         let times = bubbles.map { CGRect(x: 516, y: $0.maxY - 20, width: 42, height: 16) }
-        let masks = ChatLayout(width: 900, components: avatars + bubbles, lines: body + times, dividers: [332]).regions()
+        let masks = ChatLayout(width: 900, components: avatars + bubbles, lines: body + times + initials,
+                               dividers: [360 - CGFloat(margin)]).regions()
         #expect(avatars.allSatisfy { masks.contains($0) })
         #expect(!masks.contains { mask in (bubbles + times).contains { mask.intersects($0) } })
+    }
+
+    @Test(arguments: [true, false])
+    func stickerBesideNextRowText(incoming: Bool) {
+        func mirror(_ r: CGRect) -> CGRect {
+            incoming ? r : CGRect(x: 540 - r.maxX, y: r.minY, width: r.width, height: r.height)
+        }
+        let avatar = CGRect(x: 16, y: 40, width: 44, height: 44)
+        let sticker = CGRect(x: 74, y: 40, width: 96, height: 96)
+        let other = CGRect(x: 480, y: 156, width: 44, height: 44)
+        let reply = CGRect(x: 219, y: 158, width: 247, height: 44)
+        let body = CGRect(x: 231, y: 171, width: 223, height: 18)
+        let masks = ChatLayout(width: 540, components: [avatar, sticker, other, reply].map(mirror),
+                               lines: [mirror(body)]).regions()
+        #expect(masks.count == 2 && masks.contains(mirror(avatar)) && masks.contains(mirror(other)))
+    }
+
+    @Test func croppedMessageAtTopIsNotAChatTitle() {
+        let clipped = CGRect(x: 74, y: 0, width: 324, height: 38)
+        let body = CGRect(x: 86, y: 8, width: 300, height: 18)
+        let other = CGRect(x: 480, y: 156, width: 44, height: 44)
+        let reply = CGRect(x: 219, y: 158, width: 247, height: 44)
+        let masks = ChatLayout(width: 540, components: [clipped, other, reply], lines: [body]).regions()
+        #expect(masks == [other])
+        let wrapped = CGRect(x: 74, y: 0, width: 376, height: 62)
+        let last = CGRect(x: 86, y: 32, width: 256, height: 18)
+        let multi = ChatLayout(width: 540, components: [wrapped, other, reply], lines: [body, last])
+        #expect(multi.regions() == [other])
+        let heading = CGRect(x: 215, y: 8, width: 110, height: 18)
+        let full = ChatLayout(width: 540, components: [other, reply], lines: [heading]).regions()
+        #expect(full.contains(heading))
     }
 
     @Test(arguments: [true, false], [1, 2])
@@ -168,9 +202,12 @@ struct ChatAvatarTests {
         for inset in [0, 56] {
             try checkCroppedList(dark: dark, scale: scale, inset: inset)
         }
+        for left in [-23, 12] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, left: left, badges: true)
+        }
     }
 
-    private func checkCroppedList(dark: Bool, scale: Int, inset: Int) throws {
+    private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23, badges: Bool = false) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -189,13 +226,19 @@ struct ChatAvatarTests {
         let ink: CGFloat = dark ? 0.92 : 0.08
         fill(window, dark ? 0.12 : 0.95)
         fill(CGRect(x: 0, y: 0, width: 433, height: window.height), dark ? 0.21 : 0.87)
-        let icons = [45, 175, 305, 435, 565].map { CGRect(x: -23, y: $0, width: 72, height: 72) }
-        let names = icons.map { CGRect(x: 69, y: $0.minY + 6, width: 102, height: 24) }
-        let previews = icons.map { CGRect(x: 69, y: $0.minY + 48, width: 175, height: 20) }
+        let icons = [45, 175, 305, 435, 565].map { CGRect(x: left, y: $0, width: 72, height: 72) }
+        let names = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 6, width: 102, height: 24) }
+        let previews = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 48, width: 175, height: 20) }
         let times = icons.map { CGRect(x: 345, y: $0.minY + 7, width: 64, height: 20) }
         for icon in icons { fill(icon, ink, radius: 12) }
+        if badges {
+            // A wide unread count protrudes from the upper right of the portrait.
+            for icon in [icons[0], icons[2], icons[3]] {
+                fill(CGRect(x: icon.maxX - 19, y: icon.minY - 11, width: 38, height: 26), 0.5, radius: 13)
+            }
+        }
         for name in names {
-            for i in 0..<4 { fill(CGRect(x: 69 + i * 26, y: Int(name.minY), width: 24, height: 24), ink) }
+            for i in 0..<4 { fill(CGRect(x: left + 92 + i * 26, y: Int(name.minY), width: 24, height: 24), ink) }
         }
         // Some timestamps align with the other side of the first chat column.
         let senders = [1, 2].map { CGRect(x: 455, y: icons[$0].minY, width: 70, height: 70) }
@@ -211,7 +254,7 @@ struct ChatAvatarTests {
         fill(reply, 0.6, radius: 11)
         let image = try #require(c.makeImage())
         let pixels = CGAffineTransform(scaleX: factor, y: factor).translatedBy(x: CGFloat(inset), y: CGFloat(inset))
-        var recognized = names
+        var recognized = names.map { $0.insetBy(dx: badges ? -2 : 0, dy: 0) }
         recognized.remove(at: 2) // The glyph fallback must still cover this name.
         let lines = (recognized + previews + times + [word, time]).map { $0.applying(pixels) }
         let masks = PrivacyScan.chatRegions(image, lines: lines)
@@ -252,6 +295,25 @@ struct ChatAvatarTests {
         #expect(!masks.contains { $0.intersects(summary) })
     }
 
+    @Test func listWithNoRecognizedTextNeedsTwoRowsOfGlyphs() {
+        let icons = [90, 176, 262].map { CGRect(x: 100, y: $0, width: 48, height: 48) }
+        var titles = [CGRect](), previews = [CGRect]()
+        for icon in icons {
+            for i in 0..<5 {
+                titles.append(CGRect(x: 160 + CGFloat(i * 13), y: icon.minY + 3, width: 11, height: 16))
+                previews.append(CGRect(x: 160 + CGFloat(i * 12), y: icon.minY + 31, width: 10, height: 13))
+            }
+        }
+        func masks(_ items: [CGRect]) -> [CGRect] {
+            ChatLayout(width: 1200, components: icons + items, lines: [], dividers: [84, 396]).regions()
+        }
+        let detected = masks(titles + previews)
+        #expect(detected.count == 6)
+        #expect((icons + titles).allSatisfy { box in detected.contains { $0.contains(box) } })
+        #expect(!previews.contains { row in detected.contains { $0.intersects(row) } })
+        #expect(masks(titles).isEmpty)
+    }
+
     @Test func singleContactAfterNavigationRail() {
         let contact = CGRect(x: 130, y: 28, width: 48, height: 48)
         let name = CGRect(x: 198, y: 30, width: 82, height: 13)
@@ -264,6 +326,78 @@ struct ChatAvatarTests {
         #expect(!detected.contains { $0.intersects(preview) })
         #expect(masks([name]).isEmpty)
         #expect(masks([name, preview.offsetBy(dx: 28, dy: 0)]).isEmpty)
+    }
+
+    @Test func selectedContactInsideRoundedHighlight() {
+        let contact = CGRect(x: 100, y: 176, width: 48, height: 48)
+        let name = CGRect(x: 160, y: 179, width: 63, height: 16)
+        let preview = CGRect(x: 160, y: 207, width: 132, height: 13)
+        let highlight = CGRect(x: 90, y: 164, width: 300, height: 72)
+        let masks = ChatLayout(width: 1200, components: [highlight, contact], lines: [name, preview],
+                               dividers: [84, 396]).regions()
+        #expect(masks.count == 2 && masks.contains(contact) && masks.contains(name))
+        let photo = CGRect(x: 90, y: 112, width: 300, height: 232)
+        #expect(ChatLayout(width: 1200, components: [photo, contact],
+                           lines: [name, preview], dividers: [84, 396]).regions().isEmpty)
+    }
+
+    @Test func consecutiveFileCardsAreNotSelectedContacts() {
+        let avatars = [90, 176].map { CGRect(x: 1134, y: $0, width: 48, height: 48) }
+        var components = avatars, labels = [CGRect]()
+        for avatar in avatars {
+            let y = avatar.minY
+            components.append(CGRect(x: 864, y: y, width: 256, height: 72))
+            components.append(CGRect(x: 874, y: y + 12, width: 48, height: 48))
+            labels.append(CGRect(x: 936, y: y + 15, width: 96, height: 16))
+            labels.append(CGRect(x: 936, y: y + 43, width: 130, height: 13))
+        }
+        let masks = ChatLayout(width: 1200, components: components, lines: labels, dividers: [84, 396]).regions()
+        #expect(masks == avatars)
+    }
+
+    @Test(arguments: [2, 3])
+    func groupPortraitWithoutBackingPlate(grid: Int) {
+        let rows = [90, 176, 262]
+        let icons = rows.map { CGRect(x: 100, y: $0, width: 48, height: 48) }
+        let titles = rows.map { CGRect(x: 160, y: $0 + 3, width: 63, height: 16) }
+        let previews = rows.map { CGRect(x: 160, y: $0 + 31, width: 132, height: 13) }
+        let step = 48 / grid
+        var tiles = [CGRect]()
+        for i in 0..<grid {
+            for j in 0..<grid {
+                tiles.append(CGRect(x: 102 + i * step, y: 178 + j * step, width: step - 4, height: step - 4))
+            }
+        }
+        let masks = ChatLayout(width: 1200, components: [icons[0], icons[2]] + tiles,
+                               lines: titles + previews, dividers: [84, 396]).regions()
+        #expect(masks.count == 6)
+        #expect((icons + titles).allSatisfy { masks.contains($0) })
+        #expect(!previews.contains { row in masks.contains { $0.intersects(row) } })
+        #expect(ChatLayout(width: 1200, components: tiles, lines: [], dividers: [84, 396]).regions().isEmpty)
+    }
+
+    @Test func sliversOfCroppedContactsNeedAlignedNamesAndPreviews() {
+        let portraits = [56, 186, 316].map { CGRect(x: 0, y: $0, width: 12, height: 72) }
+        let names = portraits.map { CGRect(x: 32, y: $0.minY + 4, width: 98, height: 24) }
+        let previews = portraits.map { CGRect(x: 32, y: $0.minY + 47, width: 150, height: 20) }
+        func masks(_ lines: [CGRect]) -> [CGRect] {
+            ChatLayout(width: 900, components: portraits, lines: lines, dividers: [365]).regions()
+        }
+        let detected = masks(names + previews)
+        #expect((portraits + names).allSatisfy { detected.contains($0) })
+        #expect(!previews.contains { row in detected.contains { $0.intersects(row) } })
+        #expect(masks(names).isEmpty)
+    }
+
+    @Test func topContactDoesNotAlsoBecomeAChatHeader() {
+        let contact = CGRect(x: 0, y: 45, width: 22, height: 72)
+        let name = CGRect(x: 42, y: 51, width: 100, height: 25)
+        let preview = CGRect(x: 42, y: 92, width: 180, height: 21)
+        let avatar = CGRect(x: 466, y: 84, width: 70, height: 70)
+        let message = CGRect(x: 564, y: 90, width: 180, height: 74)
+        let regions = ChatLayout(width: 1500, components: [contact, avatar, message],
+                                 lines: [name, preview], dividers: [433]).regions()
+        #expect(regions.filter { $0.intersects(name) }.count == 1)
     }
 
     @Test func oneCroppedContactAndPaleMessage() throws {
@@ -293,12 +427,43 @@ struct ChatAvatarTests {
         #expect(!masks.contains { $0.intersects(preview) || $0.intersects(bubble) })
     }
 
-    @Test func timeDoesNotTurnAnIsolatedReplyIntoAnAvatar() {
-        for value in ["01:17", "9：08", "Yesterday 20:17", "下午 1:07", "9:30 PM"] {
-            #expect(PrivacyScan.isChatTime(value))
+    @Test func mergedContactNameAndTimeRequireSmallerClockDigits() throws {
+        let c = try #require(CGContext(data: nil, width: 900, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: 320)
+        c.scaleBy(x: 1, y: -1)
+        c.setFillColor(gray: 0.18, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 900, height: 320))
+        c.setFillColor(gray: 0.88, alpha: 1)
+        var lines = [CGRect](), suffixes = [CGRect]()
+        for y: CGFloat in [42, 172] {
+            c.fill(CGRect(x: 12, y: y, width: 72, height: 72))
+            c.fill(CGRect(x: 104, y: y + 6, width: 148, height: 25))
+            // A stroke at the top right of the last character is not a badge.
+            c.fill(CGRect(x: 258, y: y + 6, width: 20, height: 25))
+            c.fill(CGRect(x: 274, y: y + 3, width: 11, height: 7))
+            let height: CGFloat = y == 42 ? 14 : 25
+            c.fill(CGRect(x: 294, y: y + 18 - height / 2, width: 45, height: height))
+            // OCR reports one line and an approximate subrange for a trailing time.
+            lines.append(CGRect(x: 103, y: y + 3, width: 238, height: 30))
+            suffixes.append(CGRect(x: 291, y: y + 3, width: 50, height: 30))
         }
-        for value in ["ok", "12:67", "Example 09:20", "1:02 notes"] {
-            #expect(!PrivacyScan.isChatTime(value))
+        let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: lines, times: suffixes)
+        #expect(masks.contains { $0.contains(CGPoint(x: 284, y: 60)) })
+        #expect(!masks.contains { $0.intersects(CGRect(x: 294, y: 53, width: 45, height: 14)) })
+        // A time-shaped suffix in the same font can be part of the nickname.
+        #expect(masks.contains { $0.contains(CGPoint(x: 336, y: 190)) })
+    }
+
+    @Test func timeDoesNotTurnAnIsolatedReplyIntoAnAvatar() {
+        for value in ["01:17", "9：08", "Yesterday 20:17", "下午 1:07", "9:30 PM", "•10:35"] {
+            #expect(PrivacyScan.chatTimeSuffix(value) == value.startIndex..<value.endIndex)
+        }
+        for value in ["ok", "12:67", "Example09:20", "1:02 notes"] {
+            #expect(PrivacyScan.chatTimeSuffix(value) == nil)
+        }
+        for merged in ["Example 09:20", "示例小组09:20"] {
+            #expect(PrivacyScan.chatTimeSuffix(merged) == merged.range(of: "09:20"))
         }
         let reply = CGRect(x: 734, y: 88, width: 82, height: 74)
         let time = CGRect(x: 668, y: 142, width: 54, height: 18)

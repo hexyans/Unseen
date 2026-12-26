@@ -1,8 +1,17 @@
 import Vision
 
 enum PrivacyScan {
-    static func isChatTime(_ text: String) -> Bool {
-        text.wholeMatch(of: /(?i)\s*(?:yesterday|today|昨天|今天|上午|下午)?\s*(?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?\s*(?:am|pm)?\s*/) != nil
+    static func chatTimeSuffix(_ text: String) -> Range<String.Index>? {
+        let pattern = #/
+            (?i)(?:^|\s+|\p{Han})
+            (
+                (?:[•·]\s*)?
+                (?:(?:yesterday|today|昨天|今天|上午|下午)\s*)?
+                (?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?\s*(?:am|pm)?
+            )\s*$
+            /#
+        guard let match = text.firstMatch(of: pattern) else { return nil }
+        return match.1.startIndex..<match.1.endIndex
     }
 
     static func sensitive(_ line: String) -> Bool {
@@ -39,9 +48,17 @@ enum PrivacyScan {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let r = pixels(observation.boundingBox)
             lines.append(r)
-            if isChatTime(candidate.string) { times.append(r) }
+            let value = candidate.string
+            if let range = chatTimeSuffix(value) {
+                if value[..<range.lowerBound].allSatisfy(\.isWhitespace) {
+                    times.append(r)
+                } else if let word = try? candidate.boundingBox(for: range) {
+                    let time = pixels(word.boundingBox)
+                    if time.minX > r.minX + r.height * 0.5 { times.append(time) }
+                }
+            }
             // Cover the whole line even when OCR cannot locate individual characters reliably.
-            if sensitive(candidate.string) { regions.append(r) }
+            if sensitive(value) { regions.append(r) }
         }
         regions += chatRegions(image, lines: lines, times: times)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -61,15 +78,35 @@ enum PrivacyScan {
     }
 
     static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = []) -> [CGRect] {
-        let (components, dividers) = contours(image)
-        return ChatLayout(width: CGFloat(image.width), components: components, lines: lines,
+        let (components, dividers) = contours(image, lines: lines)
+        let labels = lines.map { line in
+            guard let time = times.first(where: { $0.minX > line.minX && abs($0.maxX - line.maxX) < line.height * 0.3
+                && abs($0.midY - line.midY) < line.height * 0.3 }) else { return line }
+            return beforeTimestamp(line, time: time, components: components)
+        }
+        return ChatLayout(width: CGFloat(image.width), components: components, lines: labels,
                           dividers: dividers, times: times).regions()
+    }
+
+    // Vision may group a name and timestamp into one line. Its word box is
+    // approximate, so only split at a visible gap before smaller glyphs.
+    private static func beforeTimestamp(_ line: CGRect, time: CGRect, components: [CGRect]) -> CGRect {
+        var name = CGRect.null, clock = CGRect.null
+        for glyph in components {
+            let center = CGPoint(x: glyph.midX, y: glyph.midY)
+            guard line.contains(center) else { continue }
+            if time.contains(center) { clock = clock.union(glyph) } else { name = name.union(glyph) }
+        }
+        guard !name.isNull, !clock.isNull, clock.width >= time.width * 0.6,
+              clock.height < line.height * 0.62, name.height > clock.height * 1.2,
+              (0.12...0.85).contains((clock.minX - name.maxX) / line.height) else { return line }
+        return CGRect(x: line.minX, y: line.minY, width: name.maxX - line.minX, height: line.height)
     }
 
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
     /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
-    private static func contours(_ image: CGImage) -> (components: [CGRect], dividers: [CGFloat]) {
+    private static func contours(_ image: CGImage, lines: [CGRect]) -> (components: [CGRect], dividers: [CGFloat]) {
         let scale = min(1, 1600 / CGFloat(max(image.width, image.height)))
         let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -117,6 +154,35 @@ enum PrivacyScan {
                 active[i] = false
             }
         }
+        // An unread count can join the portrait outline at its upper right.
+        // Recover the two straight sides away from that corner, including
+        // when the opposite side of the portrait is outside the crop.
+        let edges = active
+        func portraitCorner(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) -> (Int, Int) {
+            let height = y1 - y0 + 1
+            guard height >= 15, (height / 3...height * 6).contains(x1 - x0),
+                  let right = (x0...x1).last(where: { edges[(y0 + height * 2 / 3) * w + $0] }),
+                  x1 - right >= 2, edges[(y0 + height * 3 / 4) * w + right],
+                  let top = (y0...y1).first(where: { edges[$0 * w + (x0 + right) / 2] }),
+                  (2...height / 4).contains(top - y0),
+                  (height / 4...y1 - top + 3).contains(right - x0),
+                  edges[top * w + x0 + (right - x0) / 3],
+                  (right...min(x1, right + height / 6)).contains(where: { edges[y0 * w + $0] })
+            else { return (x1, y0) }
+            // A character's strokes can have the same silhouette at small sizes.
+            let center = CGPoint(x: CGFloat(x0 + right) / (2 * scale), y: CGFloat(top + y1) / (2 * scale))
+            if lines.contains(where: { $0.contains(center) && $0.height * scale >= CGFloat(height) * 0.72 }) {
+                return (x1, y0)
+            }
+            // Downsampling can join the badge to the first letters. Retrace
+            // those pixels independently, below the peak we just visited.
+            if x1 - right > height / 3 {
+                for y in top...y1 {
+                    for x in (right + 2)...x1 where edges[y * w + x] { active[y * w + x] = true }
+                }
+            }
+            return (right, top)
+        }
         var boxes: [CGRect] = []
         var stack: [Int] = []
         for start in active.indices where active[start] {
@@ -145,6 +211,7 @@ enum PrivacyScan {
                     if x+1 < w { visit(i+w+1) }
                 }
             }
+            (x1, y0) = portraitCorner(x0, y0, x1, y1)
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < h * 9 / 10 else { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
