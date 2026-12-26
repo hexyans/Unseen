@@ -148,7 +148,7 @@ final class AppModel {
             monitor.start()
             return
         }
-        let monitor = PasteboardMonitor(settings: settings)
+        let monitor = PasteboardMonitor(settings: settings.clipboard)
         monitor.onCapture = { [weak self] payload in
             self?.store(payload)
         }
@@ -191,8 +191,8 @@ final class AppModel {
 
     private func applyRetention(to database: Database) {
         do {
-            try database.prune(olderThanDays: settings.retentionDays)
-            try database.trim(maxItems: settings.maxItems)
+            try database.prune(olderThanDays: settings.clipboard.retentionDays)
+            try database.trim(maxItems: settings.clipboard.maxItems)
         } catch {
             lastError = error.localizedDescription
         }
@@ -207,7 +207,7 @@ final class AppModel {
             thumbnailCache.removeObject(forKey: key)
             previewCache.removeObject(forKey: key)
             // A failed retention pass must not hide an already committed item.
-            do { try database.trim(maxItems: settings.maxItems) }
+            do { try database.trim(maxItems: settings.clipboard.maxItems) }
             catch { lastError = error.localizedDescription }
             reload()
             return id
@@ -222,7 +222,7 @@ final class AppModel {
     func reload() {
         guard let database else { return }
         do {
-            let fetched = try database.fetch(limit: 500, retentionDays: settings.retentionDays)
+            let fetched = try database.fetch(limit: 500, retentionDays: settings.clipboard.retentionDays)
             let count = try database.count()
             items = fetched
             totalCount = count
@@ -325,7 +325,7 @@ final class AppModel {
     /// Put an entry back on the clipboard, and (optionally) paste it into the
     /// app the user was in before opening the panel.
     func activate(_ item: ClipItem) {
-        copy(item, paste: settings.autoPaste)
+        copy(item, paste: settings.clipboard.autoPaste)
     }
 
     func copy(_ item: ClipItem, paste: Bool) {
@@ -516,11 +516,11 @@ final class AppModel {
 
     func ignoreApp(bundleID: String) {
         guard !bundleID.isEmpty else { return }
-        settings.ignoredBundleIDs.insert(bundleID)
+        settings.clipboard.ignoredBundleIDs.insert(bundleID)
     }
 
     func unignoreApp(bundleID: String) {
-        settings.ignoredBundleIDs.remove(bundleID)
+        settings.clipboard.ignoredBundleIDs.remove(bundleID)
     }
 
     func revealStorageInFinder() {
@@ -536,7 +536,7 @@ final class AppModel {
     /// Re-apply everything after a preference import / reset.
     func preferencesDidChange() {
         settingsDidChange()
-        folderWatcher.restart(watching: settings.autoImportEnabled ? settings.watchedFolderPath : nil)
+        folderWatcher.restart(watching: settings.album.autoImportEnabled ? settings.album.watchedFolderPath : nil)
         onHotKeyChanged?()
         onRequestApplyActivationPolicy?()
     }
@@ -560,7 +560,7 @@ final class AppModel {
 
     func setAlbumWatching(_ enabled: Bool, chooseFolder: () -> URL?) {
         if enabled {
-            let path = (settings.watchedFolderPath as NSString).expandingTildeInPath
+            let path = (settings.album.watchedFolderPath as NSString).expandingTildeInPath
             var isDirectory: ObjCBool = false
             if path.isEmpty || !FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
                 || !isDirectory.boolValue {
@@ -568,13 +568,13 @@ final class AppModel {
                 return
             }
         }
-        settings.autoImportEnabled = enabled
+        settings.album.autoImportEnabled = enabled
         albumSettingsDidChange()
     }
 
     func watchAlbumFolder(_ folder: URL) {
-        settings.watchedFolderPath = (folder.path as NSString).abbreviatingWithTildeInPath
-        settings.autoImportEnabled = true
+        settings.album.watchedFolderPath = (folder.path as NSString).abbreviatingWithTildeInPath
+        settings.album.autoImportEnabled = true
         albumSettingsDidChange()
     }
 
@@ -582,11 +582,11 @@ final class AppModel {
     /// a new folder, a new recursion flag or the master switch immediately
     /// instead of on the next launch.
     func albumSettingsDidChange() {
-        guard settings.autoImportEnabled, !settings.watchedFolderPath.isEmpty else {
+        guard settings.album.autoImportEnabled, !settings.album.watchedFolderPath.isEmpty else {
             folderWatcher.stop()
             return
         }
-        folderWatcher.restart(watching: settings.watchedFolderPath)
+        folderWatcher.restart(watching: settings.album.watchedFolderPath)
         // Turning the feature on is the moment to ask 照片 for add-only access:
         // doing it here means the prompt appears while the user is looking at
         // the switch, not silently on the first screenshot hours later.

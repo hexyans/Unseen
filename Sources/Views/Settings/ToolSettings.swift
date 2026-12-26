@@ -24,7 +24,7 @@ extension SettingsView {
             ) {
                 NeutralSegmentedControl(
                     items: Self.ocrLanguageOptions.map(\.value),
-                    selection: binding(\.ocrLanguage),
+                    selection: binding(\.tools.ocrLanguage),
                     title: { value in
                         Self.ocrLanguageOptions.first { $0.value == value }?.title ?? value
                     }
@@ -41,9 +41,9 @@ extension SettingsView {
                 subtitle: "关掉后只从菜单「截图 → 识别文字」触发"
             ) {
                 toggle(Binding(
-                    get: { settings.ocrHotKeyEnabled },
+                    get: { settings.shortcuts.ocrHotKeyEnabled },
                     set: {
-                        settings.ocrHotKeyEnabled = $0
+                        settings.shortcuts.ocrHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -73,7 +73,7 @@ extension SettingsView {
                 title: "同时识别条码 / 二维码",
                 subtitle: "QR、Code128、EAN 等常见码制"
             ) {
-                toggle(binding(\.ocrDetectBarcodes))
+                toggle(binding(\.tools.ocrDetectBarcodes))
             }
 
             GroupDivider()
@@ -84,7 +84,7 @@ extension SettingsView {
                 title: "识别后直接复制并关闭",
                 subtitle: "跳过结果窗口；适合只想要文字的场景"
             ) {
-                toggle(binding(\.ocrAutoCopy))
+                toggle(binding(\.tools.ocrAutoCopy))
             }
 
             GroupDivider()
@@ -116,15 +116,15 @@ extension SettingsView {
                 symbol: "eyedropper.halffull",
                 color: .pink,
                 title: "默认格式",
-                subtitle: settings.colorPickFormat == .hsl
+                subtitle: settings.tools.colorPickFormat == .hsl
                     ? "HSL，例如 hsl(30, 100%, 50%)"
-                    : (settings.colorPickFormat == .hex ? "HEX（#RRGGBB）" : "RGB（rgb(r, g, b)）")
+                    : (settings.tools.colorPickFormat == .hex ? "HEX（#RRGGBB）" : "RGB（rgb(r, g, b)）")
             ) {
                 NeutralSegmentedControl(
                     items: ColorPickFormat.allCases,
                     selection: Binding(
-                        get: { settings.colorPickFormat },
-                        set: { settings.colorPickerFormat = $0.rawValue }
+                        get: { settings.tools.colorPickFormat },
+                        set: { settings.tools.colorPickerFormat = $0.rawValue }
                     ),
                     title: { $0.title }
                 )
@@ -140,9 +140,9 @@ extension SettingsView {
                 subtitle: "关掉后只从菜单打开放大镜"
             ) {
                 toggle(Binding(
-                    get: { settings.colorPickerHotKeyEnabled },
+                    get: { settings.shortcuts.colorPickerHotKeyEnabled },
                     set: {
-                        settings.colorPickerHotKeyEnabled = $0
+                        settings.shortcuts.colorPickerHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -174,7 +174,7 @@ extension SettingsView {
         VStack(alignment: .leading, spacing: 0) {
             GroupHeader("最近颜色")
             GroupSlab(footer: "点击色块复制 HEX；最多保留 \(AppSettings.recentPickedColorsLimit) 个。") {
-                if settings.recentPickedColors.isEmpty {
+                if settings.tools.recentPickedColors.isEmpty {
                     GroupRow(
                         symbol: "swatchpalette",
                         color: .gray,
@@ -183,7 +183,7 @@ extension SettingsView {
                     )
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 40), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(settings.recentPickedColors, id: \.self) { hex in
+                        ForEach(settings.tools.recentPickedColors, id: \.self) { hex in
                             Button {
                                 copyRecentColor(hex)
                             } label: {
@@ -218,7 +218,7 @@ extension SettingsView {
                             ink: .red,
                             help: "清空最近拾取的颜色"
                         ) {
-                            settings.recentPickedColors = []
+                            settings.tools.recentPickedColors = []
                         }
                     }
                 }
@@ -277,7 +277,7 @@ extension SettingsView {
                 color: .blue,
                 title: "显示按下的按键"
             ) {
-                toggle(binding(\.keyDisplayEnabled))
+                toggle(binding(\.tools.keyDisplayEnabled))
             }
 
             GroupDivider()
@@ -289,9 +289,9 @@ extension SettingsView {
                 subtitle: "用一个全局键快速切换按键提示"
             ) {
                 toggle(Binding(
-                    get: { settings.keyDisplayHotKeyEnabled },
+                    get: { settings.shortcuts.keyDisplayHotKeyEnabled },
                     set: {
-                        settings.keyDisplayHotKeyEnabled = $0
+                        settings.shortcuts.keyDisplayHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -345,7 +345,7 @@ extension SettingsView {
             GroupRow(symbol: "rectangle.bottomthird.inset.filled", color: .indigo, title: "显示位置") {
                 NeutralCapsuleMenu(
                     items: KeyDisplayPosition.allCases.map(\.rawValue),
-                    selection: binding(\.keyDisplayPosition),
+                    selection: binding(\.tools.keyDisplayPosition),
                     title: { KeyDisplayPosition(rawValue: $0)?.title ?? $0 },
                     width: 110,
                     help: "选择按键提示出现在屏幕的哪一处"
@@ -358,11 +358,11 @@ extension SettingsView {
                 symbol: "timer",
                 color: .orange,
                 title: "停留时长",
-                subtitle: String(format: "%.0f 秒后淡出", settings.keyDisplayDuration)
+                subtitle: String(format: "%.0f 秒后淡出", settings.tools.keyDisplayDuration)
             ) {
                 NeutralCapsuleMenu(
                     items: [1.0, 2.0, 3.0, 5.0],
-                    selection: binding(\.keyDisplayDuration),
+                    selection: binding(\.tools.keyDisplayDuration),
                     title: { String(format: "%.0f 秒", $0) },
                     width: 92,
                     help: "选择按键提示停留多久后淡出"
@@ -392,9 +392,9 @@ extension SettingsView {
                 subtitle: "开始录屏时自动出现在角落，停止时关闭；菜单里也可手动开关"
             ) {
                 toggle(Binding(
-                    get: { settings.cameraOverlayEnabled },
+                    get: { settings.tools.cameraOverlayEnabled },
                     set: { enabled in
-                        settings.cameraOverlayEnabled = enabled
+                        settings.tools.cameraOverlayEnabled = enabled
                         model.onCameraSettingsChanged?()
                     }
                 ))
@@ -455,9 +455,9 @@ extension SettingsView {
                 NeutralCapsuleMenu(
                     items: CameraPosition.allCases.map(\.rawValue),
                     selection: Binding(
-                        get: { settings.cameraOverlayPosition },
+                        get: { settings.tools.cameraOverlayPosition },
                         set: { raw in
-                            settings.cameraOverlayPosition = raw
+                            settings.tools.cameraOverlayPosition = raw
                             model.onCameraSettingsChanged?()
                         }
                     ),
@@ -473,15 +473,15 @@ extension SettingsView {
                 symbol: "arrow.up.left.and.arrow.down.right",
                 color: .purple,
                 title: "尺寸",
-                subtitle: "\(Int(settings.cameraOverlaySizeValue.size.width)) × "
-                    + "\(Int(settings.cameraOverlaySizeValue.size.height)) pt"
+                subtitle: "\(Int(settings.tools.cameraOverlaySizeValue.size.width)) × "
+                    + "\(Int(settings.tools.cameraOverlaySizeValue.size.height)) pt"
             ) {
                 NeutralSegmentedControl(
                     items: CameraSize.allCases.map(\.rawValue),
                     selection: Binding(
-                        get: { settings.cameraOverlaySize },
+                        get: { settings.tools.cameraOverlaySize },
                         set: { raw in
-                            settings.cameraOverlaySize = raw
+                            settings.tools.cameraOverlaySize = raw
                             model.onCameraSettingsChanged?()
                         }
                     ),

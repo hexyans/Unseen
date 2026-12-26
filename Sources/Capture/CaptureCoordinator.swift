@@ -359,10 +359,10 @@ final class CaptureCoordinator {
                     + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
                 )
                 if let id = target.isolatedWindowID {
-                    shot = try await ScreenCapture.captureWindow(id, includeCursor: settings.captureCursor)
+                    shot = try await ScreenCapture.captureWindow(id, includeCursor: settings.capture.cursor)
                 } else {
                     guard let screen = Self.screen(under: point) else { throw CaptureError.noDisplay }
-                    shot = try await ScreenCapture.captureArea(target.rect, on: screen, includeCursor: settings.captureCursor)
+                    shot = try await ScreenCapture.captureArea(target.rect, on: screen, includeCursor: settings.capture.cursor)
                 }
                 windowNumber = target.candidate.windowNumber
                 windowFrame = target.rect
@@ -373,7 +373,7 @@ final class CaptureCoordinator {
                 }
                 shot = try await ScreenCapture.captureFullScreen(
                     screen,
-                    includeCursor: settings.captureCursor
+                    includeCursor: settings.capture.cursor
                 )
             }
         } catch {
@@ -402,11 +402,11 @@ final class CaptureCoordinator {
         clipboard.copy(to: capturePasteboard)
 
         var saved: URL?
-        if settings.instantCaptureAlsoSave {
+        if settings.capture.instantCaptureAlsoSave {
             do {
                 // A dark shadow already has an opaque backdrop, even on the clipboard.
                 let format = screenshotFormat
-                let needsWhite = format == .jpg && !settings.screenshotDecoration.usesDarkBackground
+                let needsWhite = format == .jpg && !settings.capture.screenshotDecoration.usesDarkBackground
                 let export = needsWhite ? ScreenshotExport(decorated(shot, opaqueBackground: .white)) : clipboard
                 saved = try export.saveNew(in: settings.captureDirectory, format: format)
             } catch {
@@ -415,7 +415,7 @@ final class CaptureCoordinator {
             }
         }
 
-        if settings.instantCaptureSound {
+        if settings.capture.instantCaptureSound {
             if let sound = NSSound(named: NSSound.Name("Grab")) {
                 sound.play()
             } else {
@@ -423,7 +423,7 @@ final class CaptureCoordinator {
             }
         }
 
-        if settings.instantCaptureVisualCue, let screen = Self.screen(under: point) {
+        if settings.capture.instantCaptureVisualCue, let screen = Self.screen(under: point) {
             let cue = InstantCaptureCueController()
             cue.show(at: point, on: screen, windowFrame: windowFrame)
             instantCue = cue
@@ -529,7 +529,7 @@ final class CaptureCoordinator {
                 let shot = try await ScreenCapture.captureArea(
                     rect,
                     on: screen,
-                    includeCursor: self.settings.captureCursor
+                    includeCursor: self.settings.capture.cursor
                 )
                 self.presentBeautify(shot)
             } catch {
@@ -589,8 +589,8 @@ final class CaptureCoordinator {
 
         let controller = CameraOverlayController()
         let started = controller.start(
-            position: settings.cameraOverlayPositionValue,
-            size: settings.cameraOverlaySizeValue,
+            position: settings.tools.cameraOverlayPositionValue,
+            size: settings.tools.cameraOverlaySizeValue,
             visibleFrame: screen.visibleFrame
         )
         guard started else {
@@ -611,15 +611,15 @@ final class CaptureCoordinator {
 
     /// Settings page hook: the switch/position/size changed.
     func applyCameraSettings() {
-        if !settings.cameraOverlayEnabled {
+        if !settings.tools.cameraOverlayEnabled {
             if cameraOverlay != nil { stopCameraOverlay() }
             return
         }
         if let cameraOverlay {
             guard let screen = cameraOverlay.panel?.screen ?? Self.screenUnderMouse() else { return }
             cameraOverlay.updatePlacement(
-                position: settings.cameraOverlayPositionValue,
-                size: settings.cameraOverlaySizeValue,
+                position: settings.tools.cameraOverlayPositionValue,
+                size: settings.tools.cameraOverlaySizeValue,
                 visibleFrame: screen.visibleFrame
             )
         } else if recordingState.isActive {
@@ -681,11 +681,11 @@ final class CaptureCoordinator {
         let controller = ScrollCaptureController(
             region: rect,
             screen: screen,
-            interval: settings.scrollCaptureInterval > 0
-                ? settings.scrollCaptureInterval
+            interval: settings.capture.scrollCaptureInterval > 0
+                ? settings.capture.scrollCaptureInterval
                 : ScrollCaptureController.defaultInterval,
             includeCursor: false,
-            maxFrames: settings.scrollCaptureMaxFrames
+            maxFrames: settings.capture.scrollCaptureMaxFrames
         )
         // The overlay is click-through for the whole scrolling session, so the
         // page keeps the wheel; the viewfinder's own window stays clickable.
@@ -1004,7 +1004,7 @@ final class CaptureCoordinator {
 
         let screen = Self.screenUnderMouse()
         let controller = DelayCountdownController(
-            seconds: settings.timeOfDelayScreenshots,
+            seconds: settings.capture.timeOfDelayScreenshots,
             screen: screen
         )
         controller.onComplete = { [weak self] in
@@ -1049,7 +1049,7 @@ final class CaptureCoordinator {
             report(CaptureError.noDisplay)
             return
         }
-        let rect = PresetSelection.rect(for: settings.presetCaptureSize, on: screen.frame, scale: screen.backingScaleFactor)
+        let rect = PresetSelection.rect(for: settings.capture.presetCaptureSize, on: screen.frame, scale: screen.backingScaleFactor)
         DebugLog.log(
             "capture: preset \(Int(rect.width))×\(Int(rect.height)) at \(NSStringFromRect(rect))"
         )
@@ -1144,7 +1144,7 @@ final class CaptureCoordinator {
         recordingState = .recording
         recordingElapsedText = "00:00"
 
-        let configuration = settings.recordingConfiguration
+        let configuration = settings.recording.configuration
         captureInProgress = true
         recordingStartTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1178,7 +1178,7 @@ final class CaptureCoordinator {
                 self.applyRecordingState(.recording)
                 self.startKeyDisplaySessionIfEnabled()
                 self.startRecordingTicker()
-                if self.settings.cameraOverlayEnabled {
+                if self.settings.tools.cameraOverlayEnabled {
                     _ = self.startCameraOverlay(auto: true)
                 }
                 if let warning = recorder.warning {
@@ -1401,12 +1401,12 @@ final class CaptureCoordinator {
             return
         }
         guard ensureScreenAccess() else { return }
-        let controller = ColorPickerController(format: settings.colorPickFormat)
+        let controller = ColorPickerController(format: settings.tools.colorPickFormat)
         controller.onPick = { [weak self] color, text in
             guard let self else { return }
             self.colorPicker = nil
             self.lastErrorMessage = nil
-            self.settings.recordPickedColor(color.hex)
+            self.settings.tools.recordPickedColor(color.hex)
             self.lastMessage = "已复制 \(text)（\(color.rgbString) · \(color.hslString)）"
             self.playCaptureSoundIfEnabled()
             DebugLog.log(
@@ -1447,12 +1447,12 @@ final class CaptureCoordinator {
     /// Best-effort overlay: without Accessibility permission the controller
     /// reports `false` and nothing is shown, with no prompt and no crash.
     private func startKeyDisplaySessionIfEnabled() {
-        guard !privacyScreenActive, settings.keyDisplayEnabled else { return }
+        guard !privacyScreenActive, settings.tools.keyDisplayEnabled else { return }
         guard keyDisplay == nil else { return }
         let controller = KeyDisplayController()
         let installed = controller.start(
-            position: settings.keyDisplayPositionValue,
-            duration: settings.keyDisplayDuration
+            position: settings.tools.keyDisplayPositionValue,
+            duration: settings.tools.keyDisplayDuration
         )
         keyDisplay = controller
         if !installed {
@@ -1484,9 +1484,9 @@ final class CaptureCoordinator {
         let controller = CaptureOverlayController(
             mode: mode,
             prefilledSelection: prefill,
-            showCrosshair: settings.showCrosshair,
+            showCrosshair: settings.capture.showCrosshair,
             preferredScreen: screen,
-            includeCursor: settings.captureCursor,
+            includeCursor: settings.capture.cursor,
             settings: settings,
             autoConfirmOnSelectionEnd: autoConfirmOnSelectionEnd,
             autoConfirmAsScroll: autoConfirmAsScroll,
@@ -1724,7 +1724,7 @@ final class CaptureCoordinator {
             do {
                 let shot = try await ScreenCapture.captureFullScreen(
                     screen,
-                    includeCursor: settings.captureCursor
+                    includeCursor: settings.capture.cursor
                 )
                 try deliver(shot, as: .copy, pinFrame: screen.frame)
                 restoreFocusAfterCapture()
@@ -1747,7 +1747,7 @@ final class CaptureCoordinator {
                 if let snapshot {
                     shot = snapshot
                 } else {
-                    shot = try await ScreenCapture.captureWindow(windowID, includeCursor: settings.captureCursor)
+                    shot = try await ScreenCapture.captureWindow(windowID, includeCursor: settings.capture.cursor)
                 }
                 DebugLog.log(
                     "window-pick: captured window \(windowID) "
@@ -1775,7 +1775,7 @@ final class CaptureCoordinator {
                 // Let the overlay panels leave the compositor first.
                 try await Task.sleep(nanoseconds: 140_000_000)
 
-                let includeCursor = settings.captureCursor
+                let includeCursor = settings.capture.cursor
                 let result = try await MultiWindowComposer.capture(selection) { windowID in
                     if let snapshot, let frame = selection.first(where: { $0.0 == windowID })?.1,
                        let shot = snapshot.image(for: windowID, in: frame) {
@@ -1801,7 +1801,7 @@ final class CaptureCoordinator {
     // MARK: Export decoration (截图圆角 / 截图阴影)
 
     private var screenshotFormat: ScreenshotFormat {
-        ScreenshotFormat(setting: settings.captureFormat)
+        ScreenshotFormat(setting: settings.capture.format)
     }
 
     /// Applies the user's corner/shadow settings to one export copy of `shot`.
@@ -1810,7 +1810,7 @@ final class CaptureCoordinator {
         _ shot: CapturedScreenshot,
         opaqueBackground: NSColor? = nil
     ) -> CapturedScreenshot {
-        let decoration = ScreenshotDecorator.exportStyle(settings.screenshotDecoration, for: shot.contour)
+        let decoration = ScreenshotDecorator.exportStyle(settings.capture.screenshotDecoration, for: shot.contour)
         guard decoration.isActive else { return shot }
         let image = ScreenshotDecorator.render(
             shot.image,
@@ -1874,7 +1874,7 @@ final class CaptureCoordinator {
                 try export.write(to: selected, format: format)
                 url = selected
             }
-            if settings.captureSaveAlsoCopy {
+            if settings.capture.saveAlsoCopy {
                 export.copy(to: capturePasteboard)
                 lastMessage = "已保存到 \(url.lastPathComponent)，并拷贝到剪贴板"
             } else {
@@ -1911,10 +1911,10 @@ final class CaptureCoordinator {
         ocrWindow?.onClose = nil
         ocrWindow?.close()
         ocrWindow = nil
-        let autoCopy = settings.ocrAutoCopy
+        let autoCopy = settings.tools.ocrAutoCopy
         let originalFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let languages = TextRecognition.languages(for: settings.ocrLanguage)
-        let barcodes = settings.ocrDetectBarcodes
+        let languages = TextRecognition.languages(for: settings.tools.ocrLanguage)
+        let barcodes = settings.tools.ocrDetectBarcodes
         let image = shot.image
         lastMessage = "正在识别文字…"
         let worker = Task.detached(priority: .userInitiated) {
@@ -2018,7 +2018,7 @@ final class CaptureCoordinator {
     }
 
     private func playCaptureSoundIfEnabled() {
-        guard settings.captureSound else { return }
+        guard settings.capture.sound else { return }
         if let sound = NSSound(named: NSSound.Name("Grab")) {
             sound.play()
         } else {

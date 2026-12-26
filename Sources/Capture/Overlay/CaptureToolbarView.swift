@@ -66,7 +66,7 @@ enum CaptureToolbarShadowLevel: Int, CaseIterable {
         }
     }
 
-    /// Points handed to `AppSettings.captureShadowSize`.
+    /// Points handed to `AppSettings.capture.shadowSize`.
     var size: Double {
         switch self {
         case .none: 0
@@ -134,7 +134,7 @@ final class CaptureToolbarView: NSView {
     private let recordingSystemAudio = RecordingAudioButton(symbol: "speaker.wave.2", offSymbol: "speaker.slash", label: "录制系统声音")
     private let recordingMicrophone = RecordingAudioButton(symbol: "mic", offSymbol: "mic.slash", label: "录制麦克风")
     private let recordingDevice = NSTextField(labelWithString: "")
-    private weak var recordingSettings: AppSettings?
+    private weak var recordingSettings: RecordingPreferences?
 
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
@@ -239,7 +239,7 @@ final class CaptureToolbarView: NSView {
         }
     }
 
-    func setRecordingAudioSettings(_ settings: AppSettings?) {
+    func setRecordingAudioSettings(_ settings: RecordingPreferences?) {
         recordingSettings = settings
         for button in [recordingSystemAudio, recordingMicrophone] { addSubview(button) }
         recordingDevice.font = .systemFont(ofSize: 10.5, weight: .medium)
@@ -257,11 +257,11 @@ final class CaptureToolbarView: NSView {
         }
         addSubview(recordingDevice)
         recordingSystemAudio.onTap = { [weak self] in
-            self?.recordingSettings?.recordingSystemAudio.toggle()
+            self?.recordingSettings?.systemAudio.toggle()
             self?.refreshRecordingAudio()
         }
         recordingMicrophone.onTap = { [weak self] in
-            self?.recordingSettings?.recordingMicrophone.toggle()
+            self?.recordingSettings?.microphone.toggle()
             self?.refreshRecordingAudio()
         }
         if #unavailable(macOS 15.0) {
@@ -272,8 +272,8 @@ final class CaptureToolbarView: NSView {
     }
 
     private func refreshRecordingAudio() {
-        recordingSystemAudio.isSelected = recordingSettings?.recordingSystemAudio == true
-        recordingMicrophone.isSelected = recordingMicrophone.isEnabled && recordingSettings?.recordingMicrophone == true
+        recordingSystemAudio.isSelected = recordingSettings?.systemAudio == true
+        recordingMicrophone.isSelected = recordingMicrophone.isEnabled && recordingSettings?.microphone == true
     }
 
     func setHistoryState(canUndo: Bool, canRedo: Bool) {

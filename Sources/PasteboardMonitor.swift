@@ -11,7 +11,7 @@ final class PasteboardMonitor: NSObject {
     private var timer: Timer?
     private var lastChangeCount: Int
 
-    private let settings: AppSettings
+    private let settings: ClipboardPreferences
 
     /// Called for every new, non-ignored pasteboard payload.
     var onCapture: ((ClipPayload) -> Void)?
@@ -20,7 +20,7 @@ final class PasteboardMonitor: NSObject {
     /// frontmost, e.g. while the history panel is open.
     var fallbackSource: (() -> (String?, String?))?
 
-    init(settings: AppSettings) {
+    init(settings: ClipboardPreferences) {
         self.settings = settings
         self.lastChangeCount = NSPasteboard.general.changeCount
         super.init()

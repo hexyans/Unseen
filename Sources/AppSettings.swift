@@ -75,290 +75,23 @@ final class AppSettings {
 
     @ObservationIgnored let defaults: UserDefaults
 
-    var pollInterval: Double {
-        didSet { defaults.set(pollInterval, forKey: Key.pollInterval) }
-    }
-    var maxItems: Int {
-        didSet { defaults.set(maxItems, forKey: Key.maxItems) }
-    }
-    var retentionDays: Int {
-        didSet { defaults.set(retentionDays, forKey: Key.retentionDays) }
-    }
-    var ignoreConcealed: Bool {
-        didSet { defaults.set(ignoreConcealed, forKey: Key.ignoreConcealed) }
-    }
-    var ignorePasswordManagers: Bool {
-        didSet { defaults.set(ignorePasswordManagers, forKey: Key.ignorePasswordManagers) }
-    }
-    @ObservationIgnored var onPrivacyWallpaperChange: (() -> Void)?
-    var privacyWallpaper: PrivacyWallpaper {
-        didSet {
-            defaults.set(privacyWallpaper.rawValue, forKey: Key.privacyWallpaper)
-            if oldValue != privacyWallpaper { onPrivacyWallpaperChange?() }
-        }
-    }
-    var privacyRequiresAuthentication: Bool {
-        didSet { defaults.set(privacyRequiresAuthentication, forKey: Key.privacyRequiresAuthentication) }
-    }
-    var privacyHidesCursor: Bool {
-        didSet { defaults.set(privacyHidesCursor, forKey: Key.privacyHidesCursor) }
-    }
-    var privacyPreventsSleep: Bool {
-        didSet { defaults.set(privacyPreventsSleep, forKey: Key.privacyPreventsSleep) }
-    }
-    var privacyKeepsDisplayAwake: Bool {
-        didSet { defaults.set(privacyKeepsDisplayAwake, forKey: Key.privacyKeepsDisplayAwake) }
-    }
-    var captureImages: Bool {
-        didSet { defaults.set(captureImages, forKey: Key.captureImages) }
-    }
-    var maxImageBytes: Int {
-        didSet { defaults.set(maxImageBytes, forKey: Key.maxImageBytes) }
-    }
-    var autoPaste: Bool {
-        didSet { defaults.set(autoPaste, forKey: Key.autoPaste) }
-    }
-    var ignoredBundleIDs: Set<String> {
-        didSet { defaults.set(Array(ignoredBundleIDs).sorted(), forKey: Key.ignoredBundleIDs) }
-    }
+    // Keep references stable across imports and resets so bindings and observers
+    // held by open windows remain connected to the same preference objects.
+    let clipboard: ClipboardPreferences
+    let privacy: PrivacyPreferences
+    let shortcuts: ShortcutPreferences
+    let album: AlbumPreferences
+    let recording: RecordingPreferences
+    let tools: ToolPreferences
+    let capture: CapturePreferences
+    let annotation: AnnotationPreferences
+    let pinboard: PinboardPreferences
+
     var launchAtLogin: Bool {
         didSet {
             guard launchAtLogin != oldValue else { return }
             applyLaunchAtLogin()
         }
-    }
-    // One observable table for the global profile. Individual persisted keys remain unchanged.
-    var shortcutValues: [String: Int]
-    var hotKeyEnabled: Bool {
-        didSet { defaults.set(hotKeyEnabled, forKey: Key.hotKeyEnabled) }
-    }
-    var pinHotKeyEnabled: Bool {
-        didSet { defaults.set(pinHotKeyEnabled, forKey: Key.pinHotKeyEnabled) }
-    }
-    var screenshotHotKeyEnabled: Bool {
-        didSet { defaults.set(screenshotHotKeyEnabled, forKey: Key.screenshotHotKeyEnabled) }
-    }
-    var ocrHotKeyEnabled: Bool {
-        didSet { defaults.set(ocrHotKeyEnabled, forKey: Key.ocrHotKeyEnabled) }
-    }
-    var scrollHotKeyEnabled: Bool {
-        didSet { defaults.set(scrollHotKeyEnabled, forKey: Key.scrollHotKeyEnabled) }
-    }
-    var recordHotKeyEnabled: Bool {
-        didSet { defaults.set(recordHotKeyEnabled, forKey: Key.recordHotKeyEnabled) }
-    }
-    var colorPickerHotKeyEnabled: Bool {
-        didSet { defaults.set(colorPickerHotKeyEnabled, forKey: Key.colorPickerHotKeyEnabled) }
-    }
-    var beautifyHotKeyEnabled: Bool {
-        didSet { defaults.set(beautifyHotKeyEnabled, forKey: Key.beautifyHotKeyEnabled) }
-    }
-    var instantWindowHotKeyEnabled: Bool {
-        didSet { defaults.set(instantWindowHotKeyEnabled, forKey: Key.instantWindowHotKeyEnabled) }
-    }
-    var instantFullScreenHotKeyEnabled: Bool {
-        didSet { defaults.set(instantFullScreenHotKeyEnabled, forKey: Key.instantFullScreenHotKeyEnabled) }
-    }
-    var windowHotKeyEnabled: Bool {
-        didSet { defaults.set(windowHotKeyEnabled, forKey: Key.windowHotKeyEnabled) }
-    }
-    var fullScreenHotKeyEnabled: Bool {
-        didSet { defaults.set(fullScreenHotKeyEnabled, forKey: Key.fullScreenHotKeyEnabled) }
-    }
-    var keyDisplayHotKeyEnabled: Bool {
-        didSet { defaults.set(keyDisplayHotKeyEnabled, forKey: Key.keyDisplayHotKeyEnabled) }
-    }
-
-    /// Short confirmation sound for the instant path. Independent of
-    /// `captureSound` because the two experiences have different expectations
-    /// (the overlay is deliberate, the instant path should be quiet).
-    var instantCaptureSound: Bool {
-        didSet { defaults.set(instantCaptureSound, forKey: Key.instantCaptureSound) }
-    }
-    /// The transient ring at the pointer. Never intercepts input.
-    var instantCaptureVisualCue: Bool {
-        didSet { defaults.set(instantCaptureVisualCue, forKey: Key.instantCaptureVisualCue) }
-    }
-    /// Silently write a copy into `captureDirectory` in addition to the
-    /// clipboard. Off by default: "instant" means pasteboard only.
-    var instantCaptureAlsoSave: Bool {
-        didSet { defaults.set(instantCaptureAlsoSave, forKey: Key.instantCaptureAlsoSave) }
-    }
-
-    // MARK: - 相册 · 监听文件夹
-
-    /// Master switch for the folder watcher. Nothing is watched while this is
-    /// off, even if `watchedFolderPath` still names a folder — turning it off
-    /// must actually stop the timer.
-    var autoImportEnabled: Bool {
-        didSet { defaults.set(autoImportEnabled, forKey: Key.autoImportEnabled) }
-    }
-    /// Absolute (or `~`-relative) path of the folder to watch. Empty means the
-    /// watcher has nothing to do.
-    var watchedFolderPath: String {
-        didSet { defaults.set(watchedFolderPath, forKey: Key.watchedFolderPath) }
-    }
-    /// Keep the original file after it has been copied into 相册. Off means
-    /// "move into the album": the file is deleted **after** a successful
-    /// import, so a failed import never loses anything. Default **on**, because
-    /// silently deleting a user's files is the more surprising behaviour.
-    var autoImportKeepOriginal: Bool {
-        didSet { defaults.set(autoImportKeepOriginal, forKey: Key.autoImportKeepOriginal) }
-    }
-    /// Recurse into subfolders.
-    var autoImportRespectSubfolders: Bool {
-        didSet { defaults.set(autoImportRespectSubfolders, forKey: Key.autoImportRespectSubfolders) }
-    }
-    /// Limit the watched folder to images. Turning this off also imports videos.
-    var autoImportOnlyImages: Bool {
-        didSet { defaults.set(autoImportOnlyImages, forKey: Key.autoImportOnlyImages) }
-    }
-    /// Open the clipboard panel right after an import, so the user can paste it
-    /// immediately. Off by default: a panel appearing unprompted while a
-    /// screenshot is saved is startling.
-    var autoImportOpenPanel: Bool {
-        didSet { defaults.set(autoImportOpenPanel, forKey: Key.autoImportOpenPanel) }
-    }
-
-    // MARK: - 录屏
-
-    /// `mp4` or `mov`. Both are H.264; only the container differs.
-    var recordingFormat: String {
-        didSet { defaults.set(recordingFormat, forKey: Key.recordingFormat) }
-    }
-    var recordingFrameRate: Int {
-        didSet { defaults.set(recordingFrameRate, forKey: Key.recordingFrameRate) }
-    }
-    /// Bits per second. Free text in the UI, clamped by
-    /// `RecordingConfiguration.effectiveBitrate` when used.
-    var recordingBitrate: Int {
-        didSet { defaults.set(recordingBitrate, forKey: Key.recordingBitrate) }
-    }
-    var recordingSystemAudio: Bool {
-        didSet { defaults.set(recordingSystemAudio, forKey: Key.recordingSystemAudio) }
-    }
-    var recordingMicrophone: Bool {
-        didSet { defaults.set(recordingMicrophone, forKey: Key.recordingMicrophone) }
-    }
-
-    var recordingConfiguration: RecordingConfiguration {
-        RecordingConfiguration(
-            format: RecordingFormat(rawValue: recordingFormat) ?? .mp4,
-            frameRate: recordingFrameRate,
-            bitrate: recordingBitrate,
-            capturesMicrophone: recordingMicrophone,
-            capturesSystemAudio: recordingSystemAudio
-        )
-    }
-
-    // MARK: - 取色器 / 按键显示
-
-    /// `hex` or `rgb`. HEX is the default copy format.
-    var colorPickerFormat: String {
-        didSet { defaults.set(colorPickerFormat, forKey: Key.colorPickerFormat) }
-    }
-
-    var colorPickFormat: ColorPickFormat {
-        ColorPickFormat(rawValue: colorPickerFormat) ?? .hex
-    }
-
-    var keyDisplayEnabled: Bool {
-        didSet { defaults.set(keyDisplayEnabled, forKey: Key.keyDisplayEnabled) }
-    }
-
-    // MARK: - 摄像头画中画
-
-    /// Show the camera picture-in-picture while recording. The menu item can
-    /// still toggle it manually at any time.
-    var cameraOverlayEnabled: Bool {
-        didSet { defaults.set(cameraOverlayEnabled, forKey: Key.cameraOverlayEnabled) }
-    }
-    /// `topLeft` / `topRight` / `bottomLeft` / `bottomRight`.
-    var cameraOverlayPosition: String {
-        didSet { defaults.set(cameraOverlayPosition, forKey: Key.cameraOverlayPosition) }
-    }
-    /// `small` / `medium` / `large`.
-    var cameraOverlaySize: String {
-        didSet { defaults.set(cameraOverlaySize, forKey: Key.cameraOverlaySize) }
-    }
-
-    var cameraOverlayPositionValue: CameraPosition {
-        CameraPosition(rawValue: cameraOverlayPosition) ?? .bottomRight
-    }
-
-    var cameraOverlaySizeValue: CameraSize {
-        CameraSize(rawValue: cameraOverlaySize) ?? .medium
-    }
-    /// `bottomCenter` or `bottomRight`.
-    var keyDisplayPosition: String {
-        didSet { defaults.set(keyDisplayPosition, forKey: Key.keyDisplayPosition) }
-    }
-    /// Seconds the shortcut stays on screen before fading out.
-    var keyDisplayDuration: Double {
-        didSet { defaults.set(keyDisplayDuration, forKey: Key.keyDisplayDuration) }
-    }
-
-    var keyDisplayPositionValue: KeyDisplayPosition {
-        KeyDisplayPosition(rawValue: keyDisplayPosition) ?? .bottomCenter
-    }
-
-    // MARK: - 截图
-
-    /// `png` or `jpg`.
-    var captureFormat: String {
-        didSet { defaults.set(captureFormat, forKey: Key.captureFormat) }
-    }
-    var captureSaveAlsoCopy: Bool {
-        didSet { defaults.set(captureSaveAlsoCopy, forKey: Key.captureSaveAlsoCopy) }
-    }
-
-    var captureSound: Bool {
-        didSet { defaults.set(captureSound, forKey: Key.captureSound) }
-    }
-    var captureCursor: Bool {
-        didSet { defaults.set(captureCursor, forKey: Key.captureCursor) }
-    }
-    var showCrosshair: Bool {
-        didSet { defaults.set(showCrosshair, forKey: Key.showCrosshair) }
-    }
-    /// 设置 → 截图 → 显示放大镜. On by default: seeing the pixels under the
-    /// crosshair is the point of a snipping tool, and the magnifier steps
-    /// aside once the selection is committed.
-    var showLoupe: Bool {
-        didSet { defaults.set(showLoupe, forKey: Key.showLoupe) }
-    }
-
-    // MARK: 截图输出：圆角 + 阴影（只作用于导出图）
-
-    /// iShot's `needFilletOfnotSingleWindow`: round the exported screenshot.
-    var captureCornerRadiusEnabled: Bool {
-        didSet { defaults.set(captureCornerRadiusEnabled, forKey: Key.captureCornerRadiusEnabled) }
-    }
-    /// iShot's `sizeOfImageFillet`, in points. Not self-clamped inside
-    /// `didSet` — assigning there would re-enter the observer; the read-side
-    /// helpers below clamp instead.
-    var captureCornerRadius: Double {
-        didSet { defaults.set(captureCornerRadius, forKey: Key.captureCornerRadius) }
-    }
-
-    /// The radius the renderer actually uses, inside the UI's bounds.
-    var exportCornerRadius: Double {
-        min(max(captureCornerRadius, 0), Self.maxExportCornerRadius)
-    }
-    /// iShot's `needShadowOfnotSingleWindow`: drop shadow on the exported image.
-    var captureShadowEnabled: Bool {
-        didSet { defaults.set(captureShadowEnabled, forKey: Key.captureShadowEnabled) }
-    }
-    /// iShot's `sizeOfShadow`, in points: pads the canvas and sets the blur.
-    var captureShadowSize: Double {
-        didSet { defaults.set(captureShadowSize, forKey: Key.captureShadowSize) }
-    }
-    var captureShadowStyle: ScreenshotShadowStyle {
-        didSet { defaults.set(captureShadowStyle.rawValue, forKey: Key.captureShadowStyle) }
-    }
-
-    var exportShadowSize: Double {
-        min(max(captureShadowSize, 0), Self.maxExportShadowSize)
     }
 
     /// Bounds of the two export sliders. 40 pt is already a very soft shadow on
@@ -381,140 +114,12 @@ final class AppSettings {
         .highlighter, .mosaic, .text, .note, .counter, .sticker
     ].map(\.rawValue)
 
-    /// The decoration the next export should apply; empty when both toggles
-    /// are off, which keeps the pre-existing (undecorated) output.
-    var screenshotDecoration: ScreenshotDecoration {
-        ScreenshotDecoration(
-            cornerRadius: captureCornerRadiusEnabled ? CGFloat(exportCornerRadius) : 0,
-            shadowSize: captureShadowEnabled ? CGFloat(exportShadowSize) : 0,
-            shadowStyle: captureShadowEnabled ? captureShadowStyle : .light
-        )
-    }
-    /// Delay before a timed screenshot fires, in whole seconds.
-    var timeOfDelayScreenshots: Int {
-        didSet { defaults.set(timeOfDelayScreenshots, forKey: Key.timeOfDelayScreenshots) }
-    }
-    /// Initial selection for the preset-size mode, in points.
-    var presetCaptureWidth: Double {
-        didSet { defaults.set(presetCaptureWidth, forKey: Key.presetCaptureWidth) }
-    }
-    var presetCaptureHeight: Double {
-        didSet { defaults.set(presetCaptureHeight, forKey: Key.presetCaptureHeight) }
-    }
-
-    /// `region` / `window` / `fullScreen`. The capture page opens on this mode,
-    /// and the 截图 menu follows it for its default action.
-    var defaultCaptureMode: String {
-        didSet {
-            defaults.set(defaultCaptureMode, forKey: Key.defaultCaptureMode)
-            NavigationDefaults.captureMode = defaultCaptureModeValue
-        }
-    }
-
-    var defaultCaptureModeValue: CaptureMode {
-        CaptureMode(rawValue: defaultCaptureMode) ?? .region
-    }
-
-    // MARK: - 标注
-
-    /// `FF3B30`-style hex. Empty means "use each tool's built-in colour", which
-    /// is the historical behaviour.
-    var annotationColorHex: String {
-        didSet {
-            defaults.set(annotationColorHex, forKey: Key.annotationColorHex)
-            applyAnnotationDefaults()
-        }
-    }
-    /// 0 means "use each tool's built-in width".
-    var annotationLineWidth: Double {
-        didSet {
-            defaults.set(annotationLineWidth, forKey: Key.annotationLineWidth)
-            applyAnnotationDefaults()
-        }
-    }
-    var annotationFontSize: Double {
-        didSet {
-            defaults.set(annotationFontSize, forKey: Key.annotationFontSize)
-            applyAnnotationDefaults()
-        }
-    }
-    /// `AnnotationTool.rawValue` strings hidden from the floating toolbar.
-    var annotationHiddenTools: [String] {
-        didSet {
-            defaults.set(annotationHiddenTools, forKey: Key.annotationHiddenTools)
-            applyAnnotationDefaults()
-        }
-    }
-    /// Full toolbar order as `AnnotationTool.rawValue` strings; tools missing
-    /// from the array are appended in their built-in order.
-    var annotationToolOrder: [String] {
-        didSet {
-            defaults.set(annotationToolOrder, forKey: Key.annotationToolOrder)
-            applyAnnotationDefaults()
-        }
-    }
-    /// Overlay-local tool shortcuts. The overlay reads this group through
-    /// `annotationToolConfiguration(_:)`; it is not a Carbon registration.
-    var annotationToolHotKeys: [String: [String: Int]] {
-        didSet { defaults.set(annotationToolHotKeys, forKey: Key.annotationToolHotKeys) }
-    }
-
-    // MARK: - 滚图
-
     static let scrollCaptureIntervals: [TimeInterval] = [0.1, 0.2, 0.35, 0.5, 1.0]
-
-    private static func storedScrollCaptureInterval(in defaults: UserDefaults) -> TimeInterval {
-        let stored = defaults.double(forKey: Key.scrollCaptureInterval)
-        // Older plists can contain a Float; match its precision for the segmented control.
-        return scrollCaptureIntervals.first { Double(Float($0)) == stored } ?? stored
-    }
-
-    /// Seconds between checks when the page is still.
-    var scrollCaptureInterval: Double {
-        didSet { defaults.set(scrollCaptureInterval, forKey: Key.scrollCaptureInterval) }
-    }
-    /// Frame cap before the session finishes on its own.
-    var scrollCaptureMaxFrames: Int {
-        didSet { defaults.set(scrollCaptureMaxFrames, forKey: Key.scrollCaptureMaxFrames) }
-    }
-    /// The live progress card. Turning it off leaves the hotkey as the only way
-    /// to finish; the defaults keep it on.
-    var scrollCaptureShowsHUD: Bool {
-        didSet { defaults.set(scrollCaptureShowsHUD, forKey: Key.scrollCaptureShowsHUD) }
-    }
-
-    // MARK: - OCR
-
-    /// `zh+en` / `zh` / `en`. Applied to the next recognition request.
-    var ocrLanguage: String {
-        didSet {
-            defaults.set(ocrLanguage, forKey: Key.ocrLanguage)
-            TextRecognitionRuntime.languages = TextRecognition.languages(for: ocrLanguage)
-        }
-    }
-    var ocrDetectBarcodes: Bool {
-        didSet {
-            defaults.set(ocrDetectBarcodes, forKey: Key.ocrDetectBarcodes)
-            TextRecognitionRuntime.detectsBarcodes = ocrDetectBarcodes
-        }
-    }
-    /// Copy the combined text and close instead of showing the result card.
-    var ocrAutoCopy: Bool {
-        didSet { defaults.set(ocrAutoCopy, forKey: Key.ocrAutoCopy) }
-    }
-
-    /// Most recent first, at most `recentPickedColorsLimit` entries.
-    var recentPickedColors: [String] {
-        didSet { defaults.set(recentPickedColors, forKey: Key.recentPickedColors) }
-    }
 
     static let recentPickedColorsLimit = 8
 
-    func recordPickedColor(_ hex: String) {
-        var colors = recentPickedColors.filter { $0.uppercased() != hex.uppercased() }
-        colors.insert(hex.uppercased(), at: 0)
-        recentPickedColors = Array(colors.prefix(Self.recentPickedColorsLimit))
-    }
+    /// Delay options offered by the settings picker.
+    static let delayOptions = [3, 5, 10]
 
     // MARK: - 通用
 
@@ -565,34 +170,11 @@ final class AppSettings {
         }
     }
 
-    var pinScrollZoom: Bool {
-        didSet { defaults.set(pinScrollZoom, forKey: Key.pinScrollZoom) }
-    }
-    var pinCommandScrollOpacity: Bool {
-        didSet { defaults.set(pinCommandScrollOpacity, forKey: Key.pinCommandScrollOpacity) }
-    }
-    /// 指针反转: scroll up to zoom in on a pinned image. Off by default, which
-    /// keeps the direction the app has always had (scroll down = larger).
-    var pinScrollInverted: Bool {
-        didSet { defaults.set(pinScrollInverted, forKey: Key.pinScrollInverted) }
-    }
-
     /// Expanded, absolute path of the folder chosen in 保存位置. Only a leading
     /// `~` is expanded; an absolute path passes through untouched.
     var captureDirectory: URL {
         URL(fileURLWithPath: (captureDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
     }
-
-    /// Preserve fractional points until the target display snaps the preset to its pixels.
-    var presetCaptureSize: CGSize {
-        func dimension(_ value: Double) -> CGFloat {
-            value.isFinite && value > 0 ? min(value, 10_000) : 1
-        }
-        return CGSize(width: dimension(presetCaptureWidth), height: dimension(presetCaptureHeight))
-    }
-
-    /// Delay options offered by the settings picker.
-    static let delayOptions = [3, 5, 10]
 
     // MARK: - 外观
 
@@ -693,69 +275,16 @@ final class AppSettings {
             defaults.removeObject(forKey: Key.fullBackgroundOpacity)
         }
         defaults.register(defaults: Self.factoryDefaults)
-        shortcutValues = Self.storedShortcuts(in: defaults)
-        pollInterval = defaults.double(forKey: Key.pollInterval)
-        maxItems = Self.storedMaxItems(in: defaults)
-        retentionDays = Self.storedRetentionDays(in: defaults)
-        ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
-        ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
-        privacyWallpaper = defaults.string(forKey: Key.privacyWallpaper).flatMap(PrivacyWallpaper.init(rawValue:)) ?? .automatic
-        privacyRequiresAuthentication = Self.preferenceBoolean(defaults.object(forKey: Key.privacyRequiresAuthentication)) ?? false
-        privacyHidesCursor = Self.preferenceBoolean(defaults.object(forKey: Key.privacyHidesCursor)) ?? true
-        privacyPreventsSleep = Self.preferenceBoolean(defaults.object(forKey: Key.privacyPreventsSleep)) ?? true
-        privacyKeepsDisplayAwake = Self.preferenceBoolean(defaults.object(forKey: Key.privacyKeepsDisplayAwake)) ?? true
-        captureImages = defaults.bool(forKey: Key.captureImages)
-        maxImageBytes = defaults.integer(forKey: Key.maxImageBytes)
-        autoPaste = defaults.bool(forKey: Key.autoPaste)
-        hotKeyEnabled = defaults.bool(forKey: Key.hotKeyEnabled)
-        pinHotKeyEnabled = defaults.bool(forKey: Key.pinHotKeyEnabled)
-        screenshotHotKeyEnabled = defaults.bool(forKey: Key.screenshotHotKeyEnabled)
-        ocrHotKeyEnabled = defaults.bool(forKey: Key.ocrHotKeyEnabled)
-        scrollHotKeyEnabled = defaults.bool(forKey: Key.scrollHotKeyEnabled)
-        recordHotKeyEnabled = defaults.bool(forKey: Key.recordHotKeyEnabled)
-        colorPickerHotKeyEnabled = defaults.bool(forKey: Key.colorPickerHotKeyEnabled)
-        beautifyHotKeyEnabled = defaults.bool(forKey: Key.beautifyHotKeyEnabled)
-        instantWindowHotKeyEnabled = defaults.bool(forKey: Key.instantWindowHotKeyEnabled)
-        instantFullScreenHotKeyEnabled = defaults.bool(forKey: Key.instantFullScreenHotKeyEnabled)
-        windowHotKeyEnabled = defaults.bool(forKey: Key.windowHotKeyEnabled)
-        fullScreenHotKeyEnabled = defaults.bool(forKey: Key.fullScreenHotKeyEnabled)
-        keyDisplayHotKeyEnabled = defaults.bool(forKey: Key.keyDisplayHotKeyEnabled)
-        instantCaptureSound = defaults.bool(forKey: Key.instantCaptureSound)
-        instantCaptureVisualCue = defaults.bool(forKey: Key.instantCaptureVisualCue)
-        instantCaptureAlsoSave = defaults.bool(forKey: Key.instantCaptureAlsoSave)
-        autoImportEnabled = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportEnabled)) ?? false
-        watchedFolderPath = defaults.string(forKey: Key.watchedFolderPath) ?? ""
-        autoImportKeepOriginal = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportKeepOriginal)) ?? true
-        autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
-        autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
-        autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
-        recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
-        recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)
-        recordingBitrate = defaults.integer(forKey: Key.recordingBitrate)
-        recordingSystemAudio = defaults.bool(forKey: Key.recordingSystemAudio)
-        recordingMicrophone = defaults.bool(forKey: Key.recordingMicrophone)
-        colorPickerFormat = defaults.string(forKey: Key.colorPickerFormat) ?? "hex"
-        cameraOverlayEnabled = defaults.bool(forKey: Key.cameraOverlayEnabled)
-        cameraOverlayPosition = defaults.string(forKey: Key.cameraOverlayPosition) ?? "bottomRight"
-        cameraOverlaySize = defaults.string(forKey: Key.cameraOverlaySize) ?? "medium"
-        keyDisplayEnabled = defaults.bool(forKey: Key.keyDisplayEnabled)
-        keyDisplayPosition = defaults.string(forKey: Key.keyDisplayPosition) ?? "bottomCenter"
-        keyDisplayDuration = defaults.double(forKey: Key.keyDisplayDuration)
+        clipboard = ClipboardPreferences(defaults: defaults)
+        privacy = PrivacyPreferences(defaults: defaults)
+        shortcuts = ShortcutPreferences(defaults: defaults)
+        album = AlbumPreferences(defaults: defaults)
+        recording = RecordingPreferences(defaults: defaults)
+        tools = ToolPreferences(defaults: defaults)
+        capture = CapturePreferences(defaults: defaults)
+        annotation = AnnotationPreferences(defaults: defaults)
+        pinboard = PinboardPreferences(defaults: defaults)
         captureDirectoryPath = defaults.string(forKey: Key.captureDirectoryPath) ?? "~/Desktop"
-        captureFormat = defaults.string(forKey: Key.captureFormat) ?? "png"
-        captureSaveAlsoCopy = defaults.bool(forKey: Key.captureSaveAlsoCopy)
-        captureSound = defaults.bool(forKey: Key.captureSound)
-        captureCursor = defaults.bool(forKey: Key.captureCursor)
-        captureCornerRadiusEnabled = defaults.bool(forKey: Key.captureCornerRadiusEnabled)
-        captureCornerRadius = defaults.double(forKey: Key.captureCornerRadius)
-        captureShadowEnabled = defaults.bool(forKey: Key.captureShadowEnabled)
-        captureShadowSize = defaults.double(forKey: Key.captureShadowSize)
-        captureShadowStyle = defaults.string(forKey: Key.captureShadowStyle).flatMap(ScreenshotShadowStyle.init(rawValue:)) ?? .light
-        showCrosshair = defaults.bool(forKey: Key.showCrosshair)
-        showLoupe = defaults.bool(forKey: Key.showLoupe)
-        timeOfDelayScreenshots = defaults.integer(forKey: Key.timeOfDelayScreenshots)
-        presetCaptureWidth = defaults.double(forKey: Key.presetCaptureWidth)
-        presetCaptureHeight = defaults.double(forKey: Key.presetCaptureHeight)
         showInDock = defaults.bool(forKey: Key.showInDock)
         menuBarIconVisible = defaults.bool(forKey: Key.menuBarIconVisible)
         menuBarItemOrder = defaults.stringArray(forKey: Key.menuBarItemOrder) ?? []
@@ -763,9 +292,6 @@ final class AppSettings {
         menuBarCustomTitles = Self.normalizedMenuBarCustomTitles(
             defaults.dictionary(forKey: Key.menuBarCustomTitles) as? [String: String] ?? [:]
         )
-        pinScrollZoom = defaults.bool(forKey: Key.pinScrollZoom)
-        pinCommandScrollOpacity = defaults.bool(forKey: Key.pinCommandScrollOpacity)
-        pinScrollInverted = defaults.bool(forKey: Key.pinScrollInverted)
         appearanceStyle = defaults.string(forKey: Key.appearanceStyle) ?? "glass"
         appearanceTheme = defaults.string(forKey: Key.appearanceTheme).flatMap(AppAppearanceTheme.init(rawValue:)) ?? .system
         let storedBackground = Self.storedBackgroundStyle(in: defaults).rawValue
@@ -776,33 +302,7 @@ final class AppSettings {
         monochromeIcons = defaults.bool(forKey: Key.monochromeIcons)
         glassOpacity = Self.storedGlassOpacity(in: defaults)
         panelOpacity = Self.clampedPanelOpacity(defaults.double(forKey: Key.panelOpacity))
-        defaultCaptureMode = defaults.string(forKey: Key.defaultCaptureMode) ?? "region"
-        annotationColorHex = defaults.string(forKey: Key.annotationColorHex) ?? ""
-        annotationLineWidth = defaults.double(forKey: Key.annotationLineWidth)
-        annotationFontSize = defaults.double(forKey: Key.annotationFontSize)
-        annotationHiddenTools = defaults.stringArray(forKey: Key.annotationHiddenTools) ?? []
-        annotationToolOrder = defaults.stringArray(forKey: Key.annotationToolOrder) ?? []
-        annotationToolHotKeys = AppSettings.normalizedAnnotationToolHotKeys(
-            defaults.object(forKey: Key.annotationToolHotKeys)
-        )
-        scrollCaptureInterval = Self.storedScrollCaptureInterval(in: defaults)
-        scrollCaptureMaxFrames = defaults.integer(forKey: Key.scrollCaptureMaxFrames)
-        scrollCaptureShowsHUD = defaults.bool(forKey: Key.scrollCaptureShowsHUD)
-        ocrLanguage = defaults.string(forKey: Key.ocrLanguage) ?? "zh+en"
-        ocrDetectBarcodes = defaults.bool(forKey: Key.ocrDetectBarcodes)
-        ocrAutoCopy = defaults.bool(forKey: Key.ocrAutoCopy)
-        recentPickedColors = defaults.stringArray(forKey: Key.recentPickedColors) ?? []
         launchAtLogin = SMAppService.mainApp.status == .enabled
-
-        // `ignoredBundleIDs` now ships as an empty list (the owner's exported
-        // preference file). The fallback only runs when the registration
-        // domain is absent, which keeps a hand-built `UserDefaults` object
-        // behaving like the old build.
-        if let stored = defaults.array(forKey: Key.ignoredBundleIDs) as? [String] {
-            ignoredBundleIDs = Set(stored)
-        } else {
-            ignoredBundleIDs = Set(Self.knownPasswordManagers)
-        }
 
         // Property observers do not run during init, so push the runtimes once
         // by hand. `applyAppearance()` also does this at launch, but self-test
@@ -810,83 +310,18 @@ final class AppSettings {
         applyRuntimeDefaults()
     }
 
-    /// Bundle IDs that should never be recorded.
-    var effectiveIgnores: Set<String> {
-        var ignored = ignoredBundleIDs
-        if ignorePasswordManagers {
-            ignored.formUnion(Self.knownPasswordManagers)
-        }
-        return ignored
-    }
-
-
-    /// Re-reads every stored property after an import or reset. Assigning runs
-    /// the `didSet` observers, which is harmless — they just write back.
+    /// Keep observers active so changes also reach the runtime and UI.
     func reloadFromDefaults() {
-        shortcutValues = Self.storedShortcuts(in: defaults)
-        pollInterval = defaults.double(forKey: Key.pollInterval)
-        maxItems = Self.storedMaxItems(in: defaults)
-        retentionDays = Self.storedRetentionDays(in: defaults)
-        ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
-        ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
-        privacyWallpaper = defaults.string(forKey: Key.privacyWallpaper).flatMap(PrivacyWallpaper.init(rawValue:)) ?? .automatic
-        privacyRequiresAuthentication = Self.preferenceBoolean(defaults.object(forKey: Key.privacyRequiresAuthentication)) ?? false
-        privacyHidesCursor = Self.preferenceBoolean(defaults.object(forKey: Key.privacyHidesCursor)) ?? true
-        privacyPreventsSleep = Self.preferenceBoolean(defaults.object(forKey: Key.privacyPreventsSleep)) ?? true
-        privacyKeepsDisplayAwake = Self.preferenceBoolean(defaults.object(forKey: Key.privacyKeepsDisplayAwake)) ?? true
-        captureImages = defaults.bool(forKey: Key.captureImages)
-        maxImageBytes = defaults.integer(forKey: Key.maxImageBytes)
-        autoPaste = defaults.bool(forKey: Key.autoPaste)
-        ignoredBundleIDs = Set(defaults.stringArray(forKey: Key.ignoredBundleIDs) ?? Self.knownPasswordManagers)
-        hotKeyEnabled = defaults.bool(forKey: Key.hotKeyEnabled)
-        pinHotKeyEnabled = defaults.bool(forKey: Key.pinHotKeyEnabled)
-        screenshotHotKeyEnabled = defaults.bool(forKey: Key.screenshotHotKeyEnabled)
-        ocrHotKeyEnabled = defaults.bool(forKey: Key.ocrHotKeyEnabled)
-        scrollHotKeyEnabled = defaults.bool(forKey: Key.scrollHotKeyEnabled)
-        recordHotKeyEnabled = defaults.bool(forKey: Key.recordHotKeyEnabled)
-        colorPickerHotKeyEnabled = defaults.bool(forKey: Key.colorPickerHotKeyEnabled)
-        beautifyHotKeyEnabled = defaults.bool(forKey: Key.beautifyHotKeyEnabled)
-        instantWindowHotKeyEnabled = defaults.bool(forKey: Key.instantWindowHotKeyEnabled)
-        instantFullScreenHotKeyEnabled = defaults.bool(forKey: Key.instantFullScreenHotKeyEnabled)
-        windowHotKeyEnabled = defaults.bool(forKey: Key.windowHotKeyEnabled)
-        fullScreenHotKeyEnabled = defaults.bool(forKey: Key.fullScreenHotKeyEnabled)
-        keyDisplayHotKeyEnabled = defaults.bool(forKey: Key.keyDisplayHotKeyEnabled)
-        instantCaptureSound = defaults.bool(forKey: Key.instantCaptureSound)
-        instantCaptureVisualCue = defaults.bool(forKey: Key.instantCaptureVisualCue)
-        instantCaptureAlsoSave = defaults.bool(forKey: Key.instantCaptureAlsoSave)
-        autoImportEnabled = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportEnabled)) ?? false
-        watchedFolderPath = defaults.string(forKey: Key.watchedFolderPath) ?? ""
-        autoImportKeepOriginal = Self.preferenceBoolean(defaults.object(forKey: Key.autoImportKeepOriginal)) ?? true
-        autoImportRespectSubfolders = defaults.bool(forKey: Key.autoImportRespectSubfolders)
-        autoImportOnlyImages = defaults.bool(forKey: Key.autoImportOnlyImages)
-        autoImportOpenPanel = defaults.bool(forKey: Key.autoImportOpenPanel)
-        recordingFormat = defaults.string(forKey: Key.recordingFormat) ?? "mp4"
-        recordingFrameRate = defaults.integer(forKey: Key.recordingFrameRate)
-        recordingBitrate = defaults.integer(forKey: Key.recordingBitrate)
-        recordingSystemAudio = defaults.bool(forKey: Key.recordingSystemAudio)
-        recordingMicrophone = defaults.bool(forKey: Key.recordingMicrophone)
-        colorPickerFormat = defaults.string(forKey: Key.colorPickerFormat) ?? "hex"
-        cameraOverlayEnabled = defaults.bool(forKey: Key.cameraOverlayEnabled)
-        cameraOverlayPosition = defaults.string(forKey: Key.cameraOverlayPosition) ?? "bottomRight"
-        cameraOverlaySize = defaults.string(forKey: Key.cameraOverlaySize) ?? "medium"
-        keyDisplayEnabled = defaults.bool(forKey: Key.keyDisplayEnabled)
-        keyDisplayPosition = defaults.string(forKey: Key.keyDisplayPosition) ?? "bottomCenter"
-        keyDisplayDuration = defaults.double(forKey: Key.keyDisplayDuration)
+        clipboard.reload()
+        privacy.reload()
+        shortcuts.reload()
+        album.reload()
+        recording.reload()
+        tools.reload()
+        capture.reload()
+        annotation.reload()
+        pinboard.reload()
         captureDirectoryPath = defaults.string(forKey: Key.captureDirectoryPath) ?? "~/Desktop"
-        captureFormat = defaults.string(forKey: Key.captureFormat) ?? "png"
-        captureSaveAlsoCopy = defaults.bool(forKey: Key.captureSaveAlsoCopy)
-        captureSound = defaults.bool(forKey: Key.captureSound)
-        captureCursor = defaults.bool(forKey: Key.captureCursor)
-        captureCornerRadiusEnabled = defaults.bool(forKey: Key.captureCornerRadiusEnabled)
-        captureCornerRadius = defaults.double(forKey: Key.captureCornerRadius)
-        captureShadowEnabled = defaults.bool(forKey: Key.captureShadowEnabled)
-        captureShadowSize = defaults.double(forKey: Key.captureShadowSize)
-        captureShadowStyle = defaults.string(forKey: Key.captureShadowStyle).flatMap(ScreenshotShadowStyle.init(rawValue:)) ?? .light
-        showCrosshair = defaults.bool(forKey: Key.showCrosshair)
-        showLoupe = defaults.bool(forKey: Key.showLoupe)
-        timeOfDelayScreenshots = defaults.integer(forKey: Key.timeOfDelayScreenshots)
-        presetCaptureWidth = defaults.double(forKey: Key.presetCaptureWidth)
-        presetCaptureHeight = defaults.double(forKey: Key.presetCaptureHeight)
         showInDock = defaults.bool(forKey: Key.showInDock)
         menuBarIconVisible = defaults.bool(forKey: Key.menuBarIconVisible)
         menuBarItemOrder = defaults.stringArray(forKey: Key.menuBarItemOrder) ?? []
@@ -894,44 +329,13 @@ final class AppSettings {
         menuBarCustomTitles = Self.normalizedMenuBarCustomTitles(
             defaults.dictionary(forKey: Key.menuBarCustomTitles) as? [String: String] ?? [:]
         )
-        pinScrollZoom = defaults.bool(forKey: Key.pinScrollZoom)
-        pinCommandScrollOpacity = defaults.bool(forKey: Key.pinCommandScrollOpacity)
-        pinScrollInverted = defaults.bool(forKey: Key.pinScrollInverted)
         appearanceStyle = defaults.string(forKey: Key.appearanceStyle) ?? "glass"
         appearanceTheme = defaults.string(forKey: Key.appearanceTheme).flatMap(AppAppearanceTheme.init(rawValue:)) ?? .system
         backgroundStyle = Self.storedBackgroundStyle(in: defaults).rawValue
         monochromeIcons = defaults.bool(forKey: Key.monochromeIcons)
         glassOpacity = Self.storedGlassOpacity(in: defaults)
         panelOpacity = Self.clampedPanelOpacity(defaults.double(forKey: Key.panelOpacity))
-        defaultCaptureMode = defaults.string(forKey: Key.defaultCaptureMode) ?? "region"
-        annotationColorHex = defaults.string(forKey: Key.annotationColorHex) ?? ""
-        annotationLineWidth = defaults.double(forKey: Key.annotationLineWidth)
-        annotationFontSize = defaults.double(forKey: Key.annotationFontSize)
-        annotationHiddenTools = defaults.stringArray(forKey: Key.annotationHiddenTools) ?? []
-        annotationToolOrder = defaults.stringArray(forKey: Key.annotationToolOrder) ?? []
-        annotationToolHotKeys = AppSettings.normalizedAnnotationToolHotKeys(
-            defaults.object(forKey: Key.annotationToolHotKeys)
-        )
-        scrollCaptureInterval = Self.storedScrollCaptureInterval(in: defaults)
-        scrollCaptureMaxFrames = defaults.integer(forKey: Key.scrollCaptureMaxFrames)
-        scrollCaptureShowsHUD = defaults.bool(forKey: Key.scrollCaptureShowsHUD)
-        ocrLanguage = defaults.string(forKey: Key.ocrLanguage) ?? "zh+en"
-        ocrDetectBarcodes = defaults.bool(forKey: Key.ocrDetectBarcodes)
-        ocrAutoCopy = defaults.bool(forKey: Key.ocrAutoCopy)
-        recentPickedColors = defaults.stringArray(forKey: Key.recentPickedColors) ?? []
         applyRuntimeDefaults()
-    }
-
-    /// Push the annotation defaults into the live renderer. The five annotation
-    /// keys act as one group, so every `didSet` calls this.
-    private func applyAnnotationDefaults() {
-        AnnotationDefaults.apply(
-            colorHex: annotationColorHex,
-            lineWidth: annotationLineWidth,
-            fontSize: annotationFontSize,
-            hiddenTools: annotationHiddenTools,
-            toolOrder: annotationToolOrder
-        )
     }
 
     /// Push the appearance / annotation / OCR / capture-mode runtime mirrors.
@@ -940,10 +344,10 @@ final class AppSettings {
         AppearanceRuntime.backgroundStyle = backgroundStyleValue
         GlassOpacityRuntime.shared.apply(glassOpacity)
         GlassOpacityRuntime.shared.applyPanel(panelOpacity)
-        applyAnnotationDefaults()
-        TextRecognitionRuntime.languages = TextRecognition.languages(for: ocrLanguage)
-        TextRecognitionRuntime.detectsBarcodes = ocrDetectBarcodes
-        NavigationDefaults.captureMode = defaultCaptureModeValue
+        annotation.applyAnnotationDefaults()
+        TextRecognitionRuntime.languages = TextRecognition.languages(for: tools.ocrLanguage)
+        TextRecognitionRuntime.detectsBarcodes = tools.ocrDetectBarcodes
+        NavigationDefaults.captureMode = capture.defaultCaptureModeValue
     }
 
     private func applyLaunchAtLogin() {

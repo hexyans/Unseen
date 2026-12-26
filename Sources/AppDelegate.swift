@@ -664,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// flip it without opening 设置. The capture overlay starts its listener on
     /// the next capture, exactly like the settings switch.
     @objc func toggleKeyDisplayFromMenu() {
-        model.settings.keyDisplayEnabled.toggle()
+        model.settings.tools.keyDisplayEnabled.toggle()
         refreshStatusMenu()
     }
 

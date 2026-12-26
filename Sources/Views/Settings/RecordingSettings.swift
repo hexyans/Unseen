@@ -24,7 +24,7 @@ extension SettingsView {
             ) {
                 NeutralSegmentedControl(
                     items: AppSettings.scrollCaptureIntervals,
-                    selection: binding(\.scrollCaptureInterval),
+                    selection: binding(\.capture.scrollCaptureInterval),
                     title: { $0 == 1.0 ? "1 秒" : "\(String(format: "%.2g", $0)) 秒" }
                 )
                 .fixedSize()
@@ -39,7 +39,7 @@ extension SettingsView {
             ) {
                 NeutralCapsuleMenu(
                     items: [50, 100, 200, 400, 800],
-                    selection: binding(\.scrollCaptureMaxFrames),
+                    selection: binding(\.capture.scrollCaptureMaxFrames),
                     title: { "\($0) 帧" },
                     width: 100,
                     help: "首帧计一次。每个采样间隔内，长图有增长时再计一次。"
@@ -54,7 +54,7 @@ extension SettingsView {
                 title: "显示长图预览",
                 subtitle: "在选区旁显示整张长图"
             ) {
-                toggle(binding(\.scrollCaptureShowsHUD))
+                toggle(binding(\.capture.scrollCaptureShowsHUD))
             }
 
             GroupDivider()
@@ -66,9 +66,9 @@ extension SettingsView {
                 subtitle: "关掉后只从菜单「截图 → 滚动截图」触发"
             ) {
                 toggle(Binding(
-                    get: { settings.scrollHotKeyEnabled },
+                    get: { settings.shortcuts.scrollHotKeyEnabled },
                     set: {
-                        settings.scrollHotKeyEnabled = $0
+                        settings.shortcuts.scrollHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))
@@ -159,7 +159,7 @@ extension SettingsView {
             GroupRow(symbol: "film.fill", color: .red, title: "格式") {
                 NeutralSegmentedControl(
                     items: RecordingFormat.allCases.map(\.rawValue),
-                    selection: binding(\.recordingFormat),
+                    selection: binding(\.recording.format),
                     title: { RecordingFormat(rawValue: $0)?.title ?? $0 }
                 )
             }
@@ -170,11 +170,11 @@ extension SettingsView {
                 symbol: "speedometer",
                 color: .orange,
                 title: "帧率",
-                subtitle: "\(settings.recordingFrameRate) fps"
+                subtitle: "\(settings.recording.frameRate) fps"
             ) {
                 NeutralCapsuleMenu(
                     items: RecordingConfiguration.frameRateOptions,
-                    selection: binding(\.recordingFrameRate),
+                    selection: binding(\.recording.frameRate),
                     title: { "\($0) fps" },
                     width: 100,
                     help: "选择录屏帧率"
@@ -187,11 +187,11 @@ extension SettingsView {
                 symbol: "gauge.with.dots.needle.67percent",
                 color: .blue,
                 title: "码率",
-                subtitle: RecordingConfiguration.bitrateLabel(settings.recordingBitrate)
+                subtitle: RecordingConfiguration.bitrateLabel(settings.recording.bitrate)
             ) {
                 NeutralCapsuleMenu(
                     items: RecordingConfiguration.bitrateOptions,
-                    selection: binding(\.recordingBitrate),
+                    selection: binding(\.recording.bitrate),
                     title: RecordingConfiguration.bitrateLabel,
                     width: 100,
                     help: "选择录屏码率"
@@ -206,7 +206,7 @@ extension SettingsView {
                 title: "录制系统声音",
                 subtitle: "录入电脑播放的音乐、视频和应用声音，可单独开启"
             ) {
-                toggle(binding(\.recordingSystemAudio))
+                toggle(binding(\.recording.systemAudio))
             }
 
             GroupDivider()
@@ -217,7 +217,7 @@ extension SettingsView {
                 title: "录制麦克风",
                 subtitle: "录入讲话和环境声，需 macOS 15 或更新版本及麦克风授权"
             ) {
-                toggle(binding(\.recordingMicrophone))
+                toggle(binding(\.recording.microphone))
             }
         }
     }
@@ -287,9 +287,9 @@ extension SettingsView {
                 subtitle: "关掉后只从菜单启动录制"
             ) {
                 toggle(Binding(
-                    get: { settings.recordHotKeyEnabled },
+                    get: { settings.shortcuts.recordHotKeyEnabled },
                     set: {
-                        settings.recordHotKeyEnabled = $0
+                        settings.shortcuts.recordHotKeyEnabled = $0
                         model.hotKeySettingsDidChange()
                     }
                 ))

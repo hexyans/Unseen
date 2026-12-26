@@ -33,7 +33,7 @@ final class PrivacyWallpaperCache: NSObject {
     private let decoder = Decoder()
     private var images: [PrivacyWallpaper: Entry] = [:]
     private var pending: Task<Void, Never>?
-    private weak var settings: AppSettings?
+    private weak var settings: PrivacyPreferences?
     private(set) var byteCount = 0
     private let budget: Int
 
@@ -46,7 +46,7 @@ final class PrivacyWallpaperCache: NSObject {
     private var paused = false
 
     func start(settings: AppSettings) {
-        self.settings = settings
+        self.settings = settings.privacy
         pressure.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -55,7 +55,7 @@ final class PrivacyWallpaperCache: NSObject {
             }
         }
         pressure.activate()
-        settings.onPrivacyWallpaperChange = { [weak self] in self?.refresh() }
+        settings.privacy.onWallpaperChange = { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         refresh()
@@ -64,7 +64,7 @@ final class PrivacyWallpaperCache: NSObject {
     @objc private func refresh() {
         guard let settings else { return }
         let displays = NSScreen.screens.map { Display(size: $0.frame.size, scale: $0.backingScaleFactor) }
-        prepare(settings.privacyWallpaper, displays: paused ? [] : displays)
+        prepare(settings.wallpaper, displays: paused ? [] : displays)
     }
 
     func image(for resolved: PrivacyWallpaper, limit: Int) -> CGImage? {
