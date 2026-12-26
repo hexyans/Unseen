@@ -1767,14 +1767,25 @@ enum OverlaySelfTest {
         region.setWindowPickCandidatesForTesting([left])
         let origin = CGPoint(x: 22, y: 24)
         region.mouseDown(with: event(.leftMouseDown, at: origin))
-        func dragCorner(_ point: CGPoint) -> CGPoint {
-            region.mouseDragged(with: event(.leftMouseDragged, at: point))
+        func dragCorner(_ point: CGPoint, modifiers: NSEvent.ModifierFlags = [.option]) -> CGPoint {
+            region.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: modifiers))
             let rect = region.selectionRectForTesting
             return CGPoint(x: rect.maxX, y: rect.maxY)
         }
         let boundary = CGPoint(x: left.bounds.maxX, y: left.bounds.maxY)
         let approach = CGPoint(x: 143, y: 153)
         let acquire = CGPoint(x: 144, y: 154)
+        for target in [leftPoint, boundary, CGPoint(x: frame.midX, y: frame.midY)] {
+            let follows = (-12...12).allSatisfy { delta in
+                let point = CGPoint(x: target.x + CGFloat(delta), y: target.y + CGFloat(delta))
+                return dragCorner(point, modifiers: []) == point && region.crosshairPointForTesting == point
+            }
+            check("pointer: ordinary dragging tracks every point across \(target)", follows)
+        }
+        _ = dragCorner(acquire)
+        let free = dragCorner(acquire, modifiers: [])
+        check("pointer: releasing Option clears the held edge before re-acquisition",
+              free == acquire && dragCorner(approach) == approach)
         let beforeSnap = dragCorner(approach)
         let snapped = dragCorner(acquire)
         check("pointer: crossing the capture threshold snaps the border and crosshair together",
@@ -1794,16 +1805,21 @@ enum OverlaySelfTest {
                 && region.crosshairPointForTesting == stillFree)
         _ = dragCorner(acquire)
         let release = CGPoint(x: 143, y: 153)
-        region.mouseUp(with: event(.leftMouseUp, at: release))
+        region.mouseUp(with: event(.leftMouseUp, at: release, modifiers: [.option]))
         check("pointer: mouse-up preserves the live snap, including outside the acquisition threshold",
               region.crosshairPointForTesting == boundary
                 && region.selectionRectForTesting == CGRect(origin: origin,
                                                           size: CGSize(width: boundary.x - origin.x, height: boundary.y - origin.y)))
 
         region.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 280, y: 240)))
-        region.mouseDragged(with: event(.leftMouseDragged, at: approach))
+        region.mouseDragged(with: event(.leftMouseDragged, at: approach, modifiers: [.option]))
         check("pointer: a fresh drag begins without a previously latched edge",
               region.selectionRectForTesting.origin == approach && region.crosshairPointForTesting == approach)
+
+        region.mouseDragged(with: event(.leftMouseDragged, at: acquire, modifiers: [.option]))
+        region.mouseUp(with: event(.leftMouseUp, at: acquire))
+        check("pointer: mouse-up without Option commits the exact point",
+              region.selectionRectForTesting.origin == acquire && region.crosshairPointForTesting == acquire)
 
         let locked = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: true, rendersOffscreen: true)
         locked.setWindowPickCandidatesForTesting([left])
@@ -1814,7 +1830,7 @@ enum OverlaySelfTest {
               locked.selectionRectForTesting.size == CGSize(width: 100, height: 100)
                 && locked.crosshairPointForTesting == CGPoint(x: 122, y: 124),
               "box=\(format(locked.selectionRectForTesting)) cross=\(String(describing: locked.crosshairPointForTesting))")
-        locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 146, y: 50)))
+        locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 146, y: 50), modifiers: [.option]))
         check("pointer: the driving axis can snap while the second axis preserves the locked ratio",
               locked.selectionRectForTesting.size == CGSize(width: 128, height: 128)
                 && locked.crosshairPointForTesting == CGPoint(x: 150, y: 152))
