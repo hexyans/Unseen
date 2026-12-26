@@ -6,13 +6,12 @@ import SwiftUI
 struct ClipPreviewView: View {
     @Bindable var model: AppModel
     let item: ClipItem
-    /// The overlay is chrome-free; the main window pane draws its own header.
+    /// Quick Look keeps the metadata but has no bottom toolbar.
     var showsActions: Bool = true
     /// The space preview floats over arbitrary content, so in dark appearance
     /// it carries the same glass body as the clipboard panel — otherwise its
     /// white header sits directly on whatever window is behind it (over a
-    /// bright page it measured ~2.4:1). The main window's pane already sits on
-    /// its column, so it leaves this off and keeps its approved look.
+    /// bright page it measured ~2.4:1). The main pane uses the window canvas.
     var drawsGlassChrome: Bool = false
 
     /// The one call site that floats in its own window. Kept as a named seam so
@@ -22,23 +21,24 @@ struct ClipPreviewView: View {
 
     @State private var image: NSImage?
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .top) { PreviewMetadata(item: item) }
-            .overlay(alignment: .bottom) {
-                if showsActions {
-                    PreviewActionBar(model: model, item: item)
-                }
+        // Keep the glass clear of scrolling text and interactive file rows.
+        // Each capsule owns its padding, including in the toolbar-free preview.
+        VStack(spacing: 0) {
+            PreviewMetadata(item: item)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsActions {
+                PreviewActionBar(model: model, item: item)
             }
-            .background {
-                if drawsGlassChrome {
-                    floatingGlassCard
-                }
+        }
+        .background {
+            if drawsGlassChrome {
+                floatingGlassCard
             }
-            .task(id: item.id) {
-                image = model.history.previewImage(for: item)
-            }
-            .environment(\.colorScheme, AppearanceRuntime.colorScheme)
+        }
+        .task(id: item.id) {
+            image = model.history.previewImage(for: item)
+        }
+        .environment(\.colorScheme, AppearanceRuntime.colorScheme)
     }
 
     /// The standalone preview shares the clipboard panel's window material.
@@ -54,10 +54,6 @@ struct ClipPreviewView: View {
             }
         }
     }
-
-    // Leave the last line reachable above the glass while earlier content
-    // scrolls behind it. Images always fit the unobscured part of the pane.
-    private var reservedHeight: CGFloat { showsActions ? HomeLayout.actionBarHeight : 0 }
 
     // MARK: - Content
 
@@ -105,10 +101,6 @@ struct ClipPreviewView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // No transparency checkerboard: transparent pixels show the plate, not
-        // a grey/white grid.
-        .padding(.top, HomeLayout.previewHeaderHeight)
-        .padding(.bottom, reservedHeight)
     }
 
     private func textContent(_ text: String) -> some View {
@@ -118,8 +110,6 @@ struct ClipPreviewView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.md)
-                .padding(.top, HomeLayout.previewHeaderHeight)
-                .padding(.bottom, reservedHeight)
         }
     }
 
@@ -156,8 +146,6 @@ struct ClipPreviewView: View {
                 }
             }
             .padding(.vertical, Space.xs)
-            .padding(.top, HomeLayout.previewHeaderHeight)
-            .padding(.bottom, reservedHeight)
         }
     }
 }

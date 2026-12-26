@@ -79,6 +79,40 @@ struct HomeDesignTests {
         }
     }
 
+    @Test func previewScrollAreaStaysBetweenGlassControls() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.preview.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(settings: AppSettings(defaults: defaults), storageDirectory: root)
+        let text = ClipItem(
+            id: 1, kind: .text, text: String(repeating: "合成文本\n", count: 80), fileURLs: [],
+            hasImage: false, byteCount: 960, createdAt: .now, updatedAt: .now, pinned: false, copyCount: 0
+        )
+        var files = text
+        files.kind = .files
+        files.text = nil
+        files.fileURLs = (1...40).map { root.appendingPathComponent("合成文稿-\($0).pdf").path }
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        for item in [text, files] {
+            for showsActions in [true, false] {
+                let preview = ClipPreviewView(model: model, item: item, showsActions: showsActions)
+                let host = NSHostingView(rootView: preview)
+                host.frame = CGRect(x: 0, y: 0, width: 376, height: 460)
+                host.layoutSubtreeIfNeeded()
+                let scroll = try #require(scrollView(in: host))
+                let frame = scroll.convert(scroll.bounds, to: host)
+                let top = host.isFlipped ? frame.minY : host.bounds.height - frame.maxY
+                #expect(top == HomeLayout.previewHeaderHeight)
+                #expect(host.bounds.height - top - frame.height == (showsActions ? HomeLayout.actionBarHeight : 0))
+            }
+        }
+    }
+
     @Test func historyFitsMinimumAndSavedWidths() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
