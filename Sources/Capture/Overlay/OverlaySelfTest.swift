@@ -58,7 +58,7 @@ enum OverlaySelfTest {
     }
 
     static var isOffscreenOnly: Bool {
-        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "recording-offscreen", "settings-navigation-offscreen", "settings-architecture-offscreen", "scroll-appearance", "window-crop-offscreen", "window-resize-offscreen", "window-placement-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
+        isRequested && ["album-offscreen", "appearance-offscreen", "capture-appearance", "capture-offscreen", "hotkey-recorder-offscreen", "recording-offscreen", "settings-navigation-offscreen", "settings-architecture-offscreen", "scroll-appearance", "window-crop-offscreen", "window-resize-offscreen", "window-placement-offscreen"].contains(environment["UNSEEN_OVERLAY_TEST_FOCUS"] ?? "")
     }
 
     @discardableResult
@@ -87,10 +87,17 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .solid
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
+        if focused == "hotkey-recorder-offscreen" {
+            runHotKeyRecorderOffscreenTests()
+            check("hotkey slot: the recorder stayed offscreen",
+                  NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
+            return result()
+        }
         if focused == "settings-architecture-offscreen" {
             await runPrivacyPanelTests()
             await runWallpaperGalleryTests(into: outputDirectory)
             runShortcutProfileTests()
+            runHotKeyRecorderOffscreenTests()
             runToolbarDigitTests()
             runStatusMenuShortcutTests(into: outputDirectory)
             await runSettingsArchitectureTests(into: outputDirectory)
@@ -17175,6 +17182,40 @@ enum OverlaySelfTest {
     }
 
     // MARK: - Shortcut slot: clearing without a visible ×
+
+    /// Drive the local monitor's key-down handler without ordering a window,
+    /// installing a monitor or posting events to the application.
+    private static func runHotKeyRecorderOffscreenTests() {
+        var code = 0
+        var modifiers = 0
+        var changes = 0
+        var finishes = 0
+        let slot = HotKeyRecorderView(
+            keyCode: Binding(get: { code }, set: { code = $0 }),
+            modifiers: Binding(get: { modifiers }, set: { modifiers = $0 }),
+            onChange: { changes += 1 }
+        )
+        func press(_ key: Int, _ flags: NSEvent.ModifierFlags, _ text: String) -> Bool {
+            let event = keyEvent(keyCode: UInt16(key), modifiers: flags, characters: text)
+            return slot.handleKeyDown(event) { finishes += 1 }
+        }
+
+        check("hotkey slot: an unmodified letter keeps recording",
+              !press(kVK_ANSI_B, [], "b") && changes == 0 && finishes == 0)
+        check("hotkey slot: a chord commits once and stops recording",
+              press(kVK_ANSI_A, .option, "a") && code == kVK_ANSI_A && modifiers == optionKey
+                  && changes == 1 && finishes == 1)
+        check("hotkey slot: Escape ends recording without changing the binding",
+              press(kVK_Escape, [], "\u{1B}") && code == kVK_ANSI_A && modifiers == optionKey
+                  && changes == 1 && finishes == 2)
+        check("hotkey slot: Delete clears the binding and stops recording",
+              press(kVK_Delete, [], "\u{7F}") && code == 0 && modifiers == 0
+                  && changes == 2 && finishes == 3)
+        check("hotkey slot: Forward Delete also clears a new binding",
+              press(kVK_ANSI_B, .command, "b") && code == kVK_ANSI_B && modifiers == cmdKey
+                  && press(kVK_ForwardDelete, [], "") && code == 0 && modifiers == 0
+                  && changes == 4 && finishes == 5)
+    }
 
     /// 2026-10-24: the slot carries one key label again. The `×` segment added
     /// in 4336e51 read as an error cross beside the combination, so the owner
