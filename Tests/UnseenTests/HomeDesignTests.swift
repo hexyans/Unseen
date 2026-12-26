@@ -24,6 +24,26 @@ struct HomeDesignTests {
         } == ["system", "light", "dark"])
     }
 
+    @Test func themeSurvivesPreferencesBackupAndRelaunch() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.palette.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let backup = root.appendingPathComponent("appearance.plist")
+        #expect(settings.appearanceTheme == .system)
+        for theme in AppAppearanceTheme.allCases {
+            settings.appearanceTheme = theme
+            #expect(settings.exportPreferences()[AppSettings.Key.appearanceTheme] as? String == theme.rawValue)
+            try settings.writePreferences(to: backup)
+            settings.appearanceTheme = theme == .light ? .dark : .light
+            try settings.readPreferences(from: backup)
+            #expect(settings.appearanceTheme == theme)
+            #expect(AppSettings(defaults: defaults).appearanceTheme == theme)
+        }
+    }
+
     @Test func fourPointGridPreservesDetailWidth() {
         for distance in [MainColumnMetrics.outerPadding, MainColumnMetrics.gutter,
                          HomeLayout.columnInset, HomeLayout.plateInset, HomeLayout.rowGap,
