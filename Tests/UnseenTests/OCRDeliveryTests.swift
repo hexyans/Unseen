@@ -1,0 +1,63 @@
+import AppKit
+import Testing
+@testable import Unseen
+
+@MainActor
+struct OCRDeliveryTests {
+    @Test func autoCopyOnlyReplacesTheOriginalRevision() async throws {
+        let suite = "UnseenTests.OCR.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let board = NSPasteboard.withUniqueName()
+        defer {
+            board.releaseGlobally()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let settings = AppSettings(defaults: defaults)
+        settings.capture.sound = false
+        settings.tools.ocrAutoCopy = true
+        let coordinator = CaptureCoordinator(settings: settings, pasteboard: board)
+        let items = [RecognizedItem(kind: .text, text: "recognized", confidence: 1)]
+        var cards: [[RecognizedItem]] = []
+        var activations: [Bool] = []
+        func start() -> Task<Void, Never> {
+            coordinator.startOCR(recognize: { items }) { result, activating in
+                cards.append(result)
+                activations.append(activating)
+            }
+        }
+
+        await start().value
+        #expect(board.string(forType: .string) == "recognized")
+        #expect(coordinator.lastMessage == "已复制 1 段文字")
+        #expect(cards.isEmpty)
+
+        // Change the isolated board before yielding the main actor to completion.
+        for text in ["new", "new", nil] {
+            let task = start()
+            board.clearContents()
+            if let text { try #require(board.setString(text, forType: .string)) }
+            let revision = board.changeCount
+            await task.value
+            #expect(board.changeCount == revision)
+            #expect(board.string(forType: .string) == text)
+            #expect(coordinator.lastMessage?.contains("已复制") == false)
+            #expect(!coordinator.isBusy)
+        }
+        #expect(cards == [items, items, items])
+        #expect(activations == [false, false, false])
+
+        settings.tools.ocrAutoCopy = false
+        let revision = board.changeCount
+        await start().value
+        #expect(board.changeCount == revision)
+        #expect(cards.count == 4)
+
+        settings.tools.ocrAutoCopy = true
+        let cancelled = start()
+        coordinator.cancel()
+        await cancelled.value
+        #expect(board.changeCount == revision)
+        #expect(cards.count == 4)
+        #expect(coordinator.lastMessage == "已取消文字识别")
+    }
+}
