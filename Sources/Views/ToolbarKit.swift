@@ -525,6 +525,30 @@ struct NeutralStepper: View {
     }
 }
 
+/// Keep the full count up to the 20,000 item retention limit, including
+/// locales where grouping separators would cost another character.
+struct HistoryFilterLabel: View {
+    let title: String
+    let count: Int
+    let selected: Bool
+
+    var body: some View {
+        let compact = count >= 1000
+        let label = compact ? HomeFont.caption : HomeFont.label
+        HStack(spacing: Space.unit) {
+            Text(title)
+                .font(label.weight(selected ? .semibold : .regular))
+            if count > 0 {
+                Text(verbatim: String(count))
+                    .font(compact ? HomeFont.compactCount : HomeFont.badge)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+}
+
 /// The segmented control from the reference: a rounded container with a single
 /// pill that *slides* to the selected segment.
 ///
@@ -551,47 +575,26 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                 Button {
                     withAnimation(.snappy(duration: 0.22, extraBounce: 0.05)) { selection = item }
                 } label: {
-                    HStack(spacing: Space.unit) {
-                        Text(title(item))
-                            .font(HomeFont.row(selected: isSelected))
-                            .lineLimit(1)
-                            // The bar is exactly as wide as the search field, so
-                            // a growing count has to shrink the label a little
-                            // rather than truncate it. At today's three-digit
-                            // counts the factor is inert: the text still draws
-                            // at its full 12 pt / 10 pt measure.
-                            .minimumScaleFactor(0.8)
-                        if let count {
-                            let value = count(item)
-                            if value > 0 {
-                                Text("\(value)")
-                                    .font(HomeFont.badge)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                    HistoryFilterLabel(title: title(item), count: count?(item) ?? 0, selected: isSelected)
+                        // Equal share of the row. The frame comes *before* the
+                        // background so the moving pill is exactly one segment
+                        // wide, not the width of its label.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .background {
+                            if isSelected {
+                                Capsule(style: .continuous)
+                                    .fill(SelectionStyle.fill)
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(SelectionStyle.stroke, lineWidth: HomeLayout.line)
+                                    )
+                                    .matchedGeometryEffect(id: "segment-pill", in: pill)
+                            } else if hovered == item {
+                                Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
                             }
                         }
-                    }
-                    .padding(.horizontal, Space.unit)
-                    // Equal share of the row. The frame comes *before* the
-                    // background so the moving pill is exactly one segment
-                    // wide, not the width of its label.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                    .background {
-                        if isSelected {
-                            Capsule(style: .continuous)
-                                .fill(SelectionStyle.fill)
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(SelectionStyle.stroke, lineWidth: HomeLayout.line)
-                                )
-                                .matchedGeometryEffect(id: "segment-pill", in: pill)
-                        } else if hovered == item {
-                            Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
-                        }
-                    }
-                    .contentShape(Capsule(style: .continuous))
+                        .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }

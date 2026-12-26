@@ -27,6 +27,18 @@ struct HomeDesignTests {
         }
     }
 
+    @Test func filterLabelsFitAtRetentionLimit() {
+        let available = MainColumnMetrics.middle - 2 * (HomeLayout.columnInset + Space.unit)
+        let share = available / CGFloat(ClipFilter.allCases.count)
+        for filter in ClipFilter.allCases {
+            for count in [0, 888, 1000, 8888, 18888, 20000] {
+                let label = HistoryFilterLabel(title: filter.title, count: count, selected: true)
+                let host = NSHostingView(rootView: label.fixedSize())
+                #expect(host.fittingSize.width <= share)
+            }
+        }
+    }
+
     @Test func historyFitsMinimumAndSavedWidths() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

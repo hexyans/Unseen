@@ -77,6 +77,7 @@ enum HomeFont {
     static let emptyState = Font.system(size: 26)
     static let pinTitle = Font.system(size: 12.5)
     static let pinDetail = Font.system(size: 10.5)
+    static let compactCount = smallIcon.weight(.medium)
     static let badge = caption.weight(.medium)
 
     static func row(selected: Bool) -> Font {
