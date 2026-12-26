@@ -51,6 +51,7 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 | 采集、窗口和标注 | `Capture/CaptureCoordinator.swift`、`Capture/ScreenCapture.swift`、`Capture/WindowPicker.swift`、`Capture/AnnotationRenderer.swift` |
 | 即时截图与截图交付 | `Capture/InstantCaptureSession.swift`、`Capture/CaptureDeliveryService.swift` |
 | 长截图确认、采样和拼接 | `Capture/ScrollCaptureSession.swift`、`Capture/ScrollCaptureController.swift`、`Capture/ScrollCapture.swift` |
+| 选区提交、全屏与窗口采集 | `Capture/RegionCaptureSession.swift`、`Capture/DirectCaptureSession.swift` |
 | 文件导出与录屏会话、恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/RecordingSession.swift`、`Capture/Recorder/RecordingRecovery.swift` |
 | 多屏坐标和窗口放置 | `DisplayCoordinates.swift`、`Capture/WindowList.swift`、`WindowPlacementLayout.swift`、`WindowResizeService.swift` |
 
