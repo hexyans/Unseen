@@ -54,11 +54,12 @@ struct HotKeyRecorderView: View {
     /// The 快捷键 page keeps 默认 in a cell of its own, so its rows carry only
     /// the slot. Every other surface keeps the paired button.
     var showsDefaultButton: Bool = true
-    var allowsBareDigits: Bool = false
+    var isAnnotationTool: Bool = false
     var allowsControlOnly: Bool = false
     var onChange: () -> Void = {}
 
     @State private var isRecording = false
+    @State private var reservedAction: AnnotationHistoryShortcut?
     @State private var monitor: Any?
     @State private var controlRecording = ControlShortcutRecording()
     @MainActor private static var endActiveRecording: (() -> Void)?
@@ -78,10 +79,11 @@ struct HotKeyRecorderView: View {
         HotKeyConfiguration(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers))
     }
 
-    private var isBound: Bool { allowsBareDigits ? configuration.isAnnotationShortcut : configuration.isBound }
+    private var isBound: Bool { isAnnotationTool ? configuration.isAnnotationShortcut : configuration.isBound }
     private var isConflicting: Bool { conflictLabel != nil && !isRecording }
 
     private var labelText: String {
+        if isRecording, let reservedAction { return "已用于\(reservedAction.rawValue)，请换键" }
         if isRecording { return "按下快捷键…" }
         return isBound ? configuration.displayString : "快捷键"
     }
@@ -239,7 +241,10 @@ struct HotKeyRecorderView: View {
                 return event
             }
 
-            if !handleKeyDown(event, finish: stopRecording) { NSSound.beep() }
+            if !handleKeyDown(event, finish: stopRecording) {
+                reservedAction = isAnnotationTool ? AnnotationHistoryShortcut(event: event) : nil
+                NSSound.beep()
+            }
             return nil
         }
     }
@@ -255,7 +260,9 @@ struct HotKeyRecorderView: View {
         default:
             let mask = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
             let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: mask)
-            guard allowsBareDigits ? pressed.isAnnotationShortcut : KeyCodeFormatter.isUsableGlobalHotKey(mask) else {
+            if isAnnotationTool {
+                guard pressed.isAnnotationShortcut, AnnotationHistoryShortcut(event: event) == nil else { return false }
+            } else if !KeyCodeFormatter.isUsableGlobalHotKey(mask) {
                 return false
             }
             record(pressed, finish: finish)
@@ -275,6 +282,7 @@ struct HotKeyRecorderView: View {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         isRecording = false
+        reservedAction = nil
         controlRecording.interrupt()
         Self.endActiveRecording = nil
         GlobalHotKeyCenter.shared.setModifierRecording(false)

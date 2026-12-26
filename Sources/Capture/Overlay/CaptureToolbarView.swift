@@ -242,7 +242,7 @@ final class CaptureToolbarView: NSView {
     func setToolShortcuts(settings: AppSettings?) {
         for (tool, button) in toolButtons {
             let key = settings?.annotationToolConfiguration(tool) ?? .annotationTool(tool)
-            let hint = key.isAnnotationShortcut ? "  " + key.displayString : ""
+            let hint = key.isAnnotationShortcut && key.annotationHistoryShortcut == nil ? "  " + key.displayString : ""
             button.toolTip = tool.title + hint + (tool.supportsStyle ? " · 右键调整样式" : "")
         }
     }

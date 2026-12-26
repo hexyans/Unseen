@@ -69,7 +69,8 @@ extension SettingsView {
         return HotKeyRecorderView(
             keyCode: slot.keyCode, modifiers: slot.modifiers,
             defaultConfiguration: slot.defaultConfiguration,
-            conflictLabel: conflictLabel(for: id)
+            conflictLabel: conflictLabel(for: id),
+            isAnnotationTool: id.annotationTool != nil
         ) { model.hotKeySettingsDidChange() }
     }
 
@@ -197,7 +198,7 @@ extension SettingsView {
                     conflictLabel: conflictLabel(for: slot.id, among: bindings),
                     isEnabled: slot.isEnabled,
                     showsDefaultButton: false,
-                    allowsBareDigits: slot.id.annotationTool != nil,
+                    isAnnotationTool: slot.id.annotationTool != nil,
                     allowsControlOnly: slot.id == .windowPlacement
                 ) { model.hotKeySettingsDidChange() }
                 .frame(width: HotKeyListMetrics.shortcutColumn, alignment: .leading)
