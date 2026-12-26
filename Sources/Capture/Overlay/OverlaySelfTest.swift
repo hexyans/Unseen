@@ -1172,7 +1172,35 @@ enum OverlaySelfTest {
                   overlay.currentToolForTesting == tool && overlay.lockedAspectForTesting == nil)
         }
 
-        // Bare numbers remain available to users who configured them in a previous version.
+        // The toolbar puts line before ellipse, unlike the fixed Command shortcuts.
+        let visible = overlay.toolbarToolFramesForTesting().map(\.tool)
+        check("tool hotkey: the default toolbar has ten numbered positions", visible.count >= 10)
+        for (digit, tool) in zip([1, 2, 3, 4, 5, 6, 7, 8, 9, 0], visible) {
+            overlay.keyDown(with: digitEvent(digit))
+            check("tool hotkey: bare \(digit) selects \(tool.title)", overlay.currentToolForTesting == tool)
+        }
+        do {
+            let hidden = AnnotationToolbarLayout.hidden
+            let order = AnnotationToolbarLayout.order
+            defer { AnnotationToolbarLayout.rebuild(hidden: hidden, order: order) }
+            AnnotationToolbarLayout.rebuild(hidden: [.move], order: [.move, .pencil, .arrow])
+            overlay.keyDown(with: digitEvent(1))
+            check("tool hotkey: 1 selects the first visible tool after reordering",
+                  overlay.currentToolForTesting == .pencil)
+            overlay.keyDown(with: digitEvent(3))
+            check("tool hotkey: an absent position leaves the tool unchanged",
+                  overlay.currentToolForTesting == .pencil)
+        }
+
+        let editing = makeOverlay(settings: settings)
+        editing.applySelectionForTesting(CGRect(x: 200, y: 200, width: 600, height: 400))
+        editing.keyDown(with: digitEvent(9))
+        click(editing, at: CGPoint(x: 300, y: 300))
+        editing.keyDown(with: digitEvent(2))
+        check("tool hotkey: digits leave the text editor open",
+              editing.currentToolForTesting == .text && editing.textInputFieldForTesting != nil)
+
+        // Explicit bindings take precedence over the toolbar position.
         settings.setAnnotationToolConfiguration(
             HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_5), modifiers: 0), for: .pencil
         )
@@ -1182,8 +1210,8 @@ enum OverlaySelfTest {
         overlay.keyDown(with: commandDigit(2))
         let crop = overlay.selectionRectForTesting
         overlay.keyDown(with: digitEvent(5))
-        check("tool hotkey: clearing the pencil leaves the current tool and crop intact",
-              overlay.currentToolForTesting == .arrow && overlay.selectionRectForTesting == crop
+        check("tool hotkey: clearing the override restores the fifth tool without changing the crop",
+              overlay.currentToolForTesting == .ellipse && overlay.selectionRectForTesting == crop
                   && overlay.lockedAspectForTesting == nil)
         settings.resetAnnotationToolHotKeys()
         overlay.keyDown(with: commandDigit(6))

@@ -2377,13 +2377,18 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             modifiers: carbon
         )
         guard pressed.isAnnotationShortcut else { return false }
-        if pressed.isBareDigit, !selectionBorder.hasSelection || selectionBorder.isCreatingSelection { return false }
+        if pressed.annotationDigitIndex != nil, !selectionBorder.hasSelection || selectionBorder.isCreatingSelection { return false }
 
-        let tool: AnnotationTool?
+        var tool: AnnotationTool?
         if let settings {
             tool = settings.annotationTool(matching: pressed)
         } else {
             tool = AnnotationTool.allCases.first { HotKeyConfiguration.annotationTool($0) == pressed }
+        }
+        // Explicit bindings win. Keep 0 available to release an active aspect lock.
+        if tool == nil, let index = pressed.annotationDigitIndex {
+            if lockedAspect != nil, event.charactersIgnoringModifiers == "0" { return false }
+            tool = AnnotationToolbarLayout.visibleTools.dropFirst(index).first
         }
         guard let tool else { return false }
         selectTool(tool)
