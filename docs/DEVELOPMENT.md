@@ -43,7 +43,8 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 
 | 要改动的功能 | 主要入口 |
 | --- | --- |
-| 启动、全局动作和菜单 | `AppDelegate.swift`、`AppMenu.swift`、`Settings/ShortcutProfile.swift` |
+| 启动和依赖装配 | `AppDelegate.swift`、`App/AppContainer.swift`、`App/AppProbes.swift` |
+| 全局动作和菜单 | `App/AppCommandRouter.swift`、`App/AppActions.swift`、`App/AppStatusItem.swift`、`AppMenu.swift`、`Settings/ShortcutProfile.swift` |
 | 通用偏好、业务偏好及设置界面 | `AppSettings.swift`、`Settings/Groups/`、`Settings/PreferenceDefaults.swift`、`Settings/PreferenceBackup.swift`、`Views/Settings/` |
 | 剪贴板与历史 | `PasteboardMonitor.swift`、`PasteboardWriter.swift`、`AppModel.swift`、`Database.swift`、`History/` |
 | 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
