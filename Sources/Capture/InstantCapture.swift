@@ -3,11 +3,9 @@ import QuartzCore
 
 /// The two zero-UI capture entries.
 ///
-/// `CaptureMode.window` dispatches into `.window` here, so the mode and the
-/// `⌃⌥⌘W` hot key share one pipeline: no selection surface, no confirmation.
-/// `.fullScreen` keeps its own direct path in `CaptureCoordinator`.
+/// These bypass the confirmation overlay used by `CaptureMode.window`.
 enum InstantCaptureKind: String, CaseIterable, Equatable, Sendable {
-    /// The front-most normal window under the pointer (fallback: its screen).
+    /// The front-most eligible window under the pointer. A miss fails the capture.
     case window
     /// The screen under the pointer.
     case fullScreen
@@ -32,8 +30,7 @@ enum InstantCaptureKind: String, CaseIterable, Equatable, Sendable {
 struct InstantCaptureResult {
     let kind: InstantCaptureKind
     let shot: CapturedScreenshot?
-    /// Set only when a window was actually captured (not on the screen
-    /// fallback).
+    /// Identifies a successful window capture. Full-screen captures and failures leave this nil.
     let windowNumber: Int?
     let savedURL: URL?
     let error: Error?
