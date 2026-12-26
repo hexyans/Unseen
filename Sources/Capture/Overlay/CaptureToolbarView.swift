@@ -142,11 +142,15 @@ final class CaptureToolbarView: NSView {
 
     private let plate: CaptureToolbarPlate
     private let offscreen: Bool
+    private var shortcutSettings: AppSettings?
+    private let keySymbol: (UInt32) -> String
     private(set) var styleBar: AnnotationStyleBar?
     private var presentedStyle: AnnotationStyle?
     private var styledTool: AnnotationTool?
 
-    init(offscreen: Bool, defaults: UserDefaults = .standard) {
+    init(offscreen: Bool, defaults: UserDefaults = .standard,
+         keySymbol: @escaping (UInt32) -> String = KeyCodeFormatter.keySymbol) {
+        self.keySymbol = keySymbol
         plate = CaptureToolbarPlate(offscreen: offscreen)
         self.offscreen = offscreen
         super.init(frame: .zero)
@@ -195,6 +199,10 @@ final class CaptureToolbarView: NSView {
         help.onTap = { [weak self] in self?.showHelp() }
         help.toolTip = "查看长截图操作说明"
         for button in [privacyButton, undo, help] { addSubview(button) }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshToolShortcuts),
+            name: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil
+        )
         setToolShortcuts(settings: nil)
         setCurrentTool(.move)
         setHistoryState(canUndo: false, canRedo: false)
@@ -240,9 +248,15 @@ final class CaptureToolbarView: NSView {
     }
 
     func setToolShortcuts(settings: AppSettings?) {
+        shortcutSettings = settings
+        refreshToolShortcuts()
+    }
+
+    @objc private func refreshToolShortcuts() {
         for (tool, button) in toolButtons {
-            let key = settings?.annotationToolConfiguration(tool) ?? .annotationTool(tool)
-            let hint = key.isAnnotationShortcut && key.annotationHistoryShortcut == nil ? "  " + key.displayString : ""
+            let key = shortcutSettings?.annotationToolConfiguration(tool) ?? .annotationTool(tool)
+            let label = key.label(using: keySymbol)
+            let hint = key.isAnnotationShortcut && label.history == nil ? "  " + label.text : ""
             button.toolTip = tool.title + hint + (tool.supportsStyle ? " · 右键调整样式" : "")
         }
     }
