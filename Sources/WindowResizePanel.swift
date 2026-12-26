@@ -11,6 +11,7 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     private var target: WindowResizeTarget?
     private var targetPID: pid_t?
     private var pending: Task<Void, Never>?
+    var isSubmitting: Bool { pending != nil }
 
     init(service: WindowResizeService = WindowResizeService()) {
         self.service = service
@@ -18,12 +19,16 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     static func parseSize(_ text: String) -> CGSize? {
-        let normalized = normalizedInput(text)
-        let parts = normalized.components(separatedBy: CharacterSet(charactersIn: "×xX*"))
+        let parts = sizeParts(text)
         guard parts.count == 2,
               let width = WindowResizeService.parseDimension(parts[0]),
               let height = WindowResizeService.parseDimension(parts[1]) else { return nil }
         return CGSize(width: width, height: height)
+    }
+
+    private static func sizeParts(_ text: String) -> [String] {
+        normalizedInput(text).components(separatedBy: CharacterSet(charactersIn: "×xX*"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     private static func normalizedInput(_ text: String) -> String {
@@ -31,7 +36,7 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     /// Resolve the window before presenting even a nonactivating panel. Keep this
-    /// specific target throughout edits, including a retry after a constrained size.
+    /// specific target throughout edits, including a retry after an error.
     @discardableResult
     func prepare(for pid: pid_t?) -> NSPanel {
         pending?.cancel()
@@ -77,13 +82,13 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         }
         panel.setPresented(true)
         panel.contentView?.layoutSubtreeIfNeeded()
-        if target != nil && pending == nil {
+        if target != nil && !isSubmitting {
             field.focusWhenReady()
         }
     }
 
     private func submit() {
-        guard let target, pending == nil else { return }
+        guard let target, !isSubmitting else { return }
         guard let requested = Self.parseSize(field.currentEditor()?.string ?? field.stringValue) else {
             state.message = "长和宽都要填正整数，例如 400 × 300。"
             fitPanel()
@@ -95,20 +100,12 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
         pending = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
-                let actual = try await service.resize(target, to: requested)
+                // A successful resize may be snapped to the application's allowed sizes.
+                _ = try await service.resize(target, to: requested)
                 guard !Task.isCancelled else { return }
                 pending = nil
                 state.busy = false
-                if abs(actual.width - requested.width) < 0.01 && abs(actual.height - requested.height) < 0.01 {
-                    dismiss()
-                } else {
-                    state.currentSize = actual
-                    setField(Self.sizeText(actual, rounded: true))
-                    state.message = "受应用尺寸限制，实际为 \(Self.sizeText(actual)) 点。"
-                    fitPanel()
-                    field.isEnabled = true
-                    field.focusWhenReady()
-                }
+                dismiss()
             } catch {
                 guard !Task.isCancelled else { return }
                 pending = nil
@@ -183,17 +180,19 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if target != nil && pending == nil { field.focusWhenReady() }
+        if target != nil && !isSubmitting { field.focusWhenReady() }
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if panel.isVisible && pending == nil && targetPID != nil { dismiss() }
+        if panel.isVisible && !isSubmitting && targetPID != nil { dismiss() }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.insertNewline(_:)):
             handleReturn(in: textView)
+        case #selector(NSResponder.insertTab(_:)):
+            return completeSize(in: textView)
         case #selector(NSResponder.cancelOperation(_:)):
             dismiss()
         default:
@@ -203,21 +202,33 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
 
     private func handleReturn(in editor: NSTextView) {
-        guard target != nil, pending == nil else { return }
+        guard target != nil, !isSubmitting else { return }
         let input = field.currentEditor()?.string ?? field.stringValue
-        guard let length = WindowResizeService.parseDimension(Self.normalizedInput(input)),
-              let current = state.currentSize,
-              let breadth = Int32(exactly: current.height.rounded()), breadth > 0 else {
-            submit()
-            return
+        if WindowResizeService.parseDimension(Self.normalizedInput(input)) != nil,
+           completeSize(in: editor) { return }
+        submit()
+    }
+
+    private func completeSize(in editor: NSTextView) -> Bool {
+        guard target != nil, !isSubmitting, !editor.hasMarkedText(), let current = state.currentSize else {
+            return false
         }
-        let prefix = "\(length) × "
-        let second = String(breadth)
-        let dimensions = prefix + second
-        field.stringValue = dimensions
+        var parts = Self.sizeParts(field.currentEditor()?.string ?? field.stringValue)
+        if parts.count == 1 { parts.append("") }
+        guard parts.count == 2, let missing = parts.firstIndex(of: "") else { return false }
+        for index in parts.indices where parts[index].isEmpty {
+            let value = index == 0 ? current.width : current.height
+            guard let dimension = Int32(exactly: value.rounded(.toNearestOrEven)) else { return false }
+            parts[index] = String(dimension)
+        }
+        let dimensions = parts.joined(separator: " × ")
+        guard Self.parseSize(dimensions) != nil else { return false }
+        setField(dimensions)
         editor.string = dimensions
-        editor.setSelectedRange(NSRange(location: prefix.utf16.count, length: second.utf16.count))
+        let start = missing == 0 ? 0 : parts[0].utf16.count + 3
+        editor.setSelectedRange(NSRange(location: start, length: parts[missing].utf16.count))
         updateEditedSize(dimensions)
+        return true
     }
 
     private func makePanel() -> ResizeInputPanel {

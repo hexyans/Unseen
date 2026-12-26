@@ -154,8 +154,42 @@ enum WindowResizeSelfTest {
                   cancelled && first.writes == beforeCancel && !panel.isVisible)
         }
         await checkTwoStepEntry(check)
+        await checkSubmission(check)
         checkLocalGeometry(check)
         checkEntryPoints(check)
+    }
+
+    private static func checkSubmission(_ check: (String, Bool) -> Void) async {
+        for width: CGFloat in [400, 640, 400.5] {
+            let access = Access()
+            let window = Window("受限尺寸")
+            access.focused = window
+            window.allowedSize = CGSize(width: width, height: 300)
+            let controller = WindowResizePanel(service: WindowResizeService(access: access))
+            let panel = controller.prepare(for: 712346)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            guard let input = panel.contentView.flatMap({ textField(in: $0) }) else {
+                check("window resize: locate submission field", false)
+                return
+            }
+            func submit() async {
+                input.stringValue = "400*300"
+                _ = controller.control(input, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                let deadline = ContinuousClock.now + .seconds(2)
+                while controller.isSubmitting && ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+            window.writeError = .unavailable
+            await submit()
+            window.writeError = nil
+            await submit()
+            check("window resize: retry succeeds for width \(width)", !controller.isSubmitting && window.writes.count == 1)
+            // A hidden panel is never visible. A dismissed controller must ignore another Return.
+            await submit()
+            check("window resize: retry after error dismisses for width \(width)",
+                  window.writes == [CGSize(width: 400, height: 300)] && !panel.isVisible)
+        }
     }
 
     private static func checkTwoStepEntry(_ check: (String, Bool) -> Void) async {
@@ -193,6 +227,23 @@ enum WindowResizeSelfTest {
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
+        guard let tabEditor = openEditor(), let field = tabEditor.window?.contentView.flatMap({ textField(in: $0) }) else {
+            check("window resize: start Tab editing", false)
+            return
+        }
+        for (input, expected) in [("", "900 × 600"), ("420", "420 × 600"), (" × 320", "900 × 320"),
+                                  ("４２０＊ ", "420 × 600"), ("0x", nil), ("400x300", nil)] {
+            tabEditor.string = input
+            if let expected {
+                tabEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+                check("window resize: Tab fills only missing dimensions [\(input)]", tabEditor.string == expected)
+                continue
+            }
+            let handled = controller.control(field, textView: tabEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+            check("window resize: normal Tab handling [\(input)]", !handled && tabEditor.string == input)
+        }
+        await Task.yield()
+        check("window resize: Tab never submits", window.writes.isEmpty)
         guard let editor = openEditor() else {
             check("window resize: the hidden size field starts its real AppKit editing session", false)
             return
