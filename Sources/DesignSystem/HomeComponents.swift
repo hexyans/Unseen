@@ -65,10 +65,13 @@ struct HomeNavigationRow<Trailing: View>: View {
 extension View {
     func floatingCard(backgroundStyle: AppBackgroundStyle) -> some View {
         let shape = HomeSurface.column.shape
-        return background {
-            PanelBackground(shape: shape, style: backgroundStyle, stroke: HomeInk.columnStroke)
-        }
-        .clipShape(shape)
+        return clipShape(shape)
+            .background {
+                // Lift the backing only. Text and icons must not cast shadows.
+                PanelBackground(shape: shape, style: backgroundStyle, stroke: HomeInk.columnStroke)
+                    .shadow(color: backgroundStyle == .solid ? .black.opacity(0.12) : .clear,
+                            radius: Space.unit, y: Space.unit / 2)
+            }
     }
 
     func homePlate<Fill: View>(

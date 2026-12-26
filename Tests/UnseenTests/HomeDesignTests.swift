@@ -12,8 +12,8 @@ struct HomeDesignTests {
         }
         let fixed = MainColumnMetrics.navigation + MainColumnMetrics.middle
             + 2 * (MainColumnMetrics.outerPadding + MainColumnMetrics.gutter)
-        #expect(1020 - fixed == 538)
-        #expect(MainWindowController.minimumSize.width - fixed == 338)
+        #expect(1020 - fixed == 552)
+        #expect(MainWindowController.minimumSize.width - fixed == 352)
     }
 
     @Test func nestedSurfacesFollowActualInsets() {
@@ -41,9 +41,10 @@ struct HomeDesignTests {
 
     @Test func compactNavigationAndSelection() throws {
         let row = HomeNavigationRow(
-            symbol: "doc", title: "历史记录", selected: true, compact: true, action: {}
+            symbol: "doc", title: "调整窗口大小", selected: true, compact: true, action: {}
         ) {}
-        let host = NSHostingView(rootView: row.frame(width: 166).fixedSize())
+        let host = NSHostingView(rootView: row.fixedSize())
+        #expect(host.fittingSize.width <= MainColumnMetrics.navigation - 2 * HomeLayout.columnInset)
         #expect(host.fittingSize.height == 28)
 
         for scheme in [ColorScheme.light, .dark] {
@@ -94,6 +95,11 @@ struct HomeDesignTests {
         model.history.reload()
         let item = try #require(model.selection.selectedItem)
         try #require(item.hasImage && item.pinned)
+        var longSource = item
+        longSource.sourceApp = String(repeating: "合成应用", count: 20)
+        let metadata = PreviewMetadata(item: longSource).frame(width: 352)
+        let header = NSHostingView(rootView: metadata.fixedSize())
+        #expect(header.fittingSize.height == HomeLayout.previewHeaderHeight)
         let bar = PreviewActionBar(model: model, item: item)
         let actions = NSHostingView(rootView: bar.buttons(compact: true).fixedSize())
         let regular = NSHostingView(rootView: bar.buttons(compact: false).fixedSize())
@@ -124,8 +130,8 @@ struct HomeDesignTests {
                 view.subviews.forEach { collectScrollFrames($0) }
             }
             collectScrollFrames(host)
-            #expect(columns.contains { $0.minX == 8 && $0.width == 182 })
-            #expect(columns.contains { $0.minX == 202 && $0.width == 260 })
+            #expect(columns.contains { $0.minX == 8 && $0.width == 168 })
+            #expect(columns.contains { $0.minX == 188 && $0.width == 260 })
         }
     }
 }

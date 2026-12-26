@@ -22,25 +22,23 @@ struct ClipPreviewView: View {
 
     @State private var image: NSImage?
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if showsActions {
-                Divider()
-                PreviewActionBar(model: model, item: item)
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) { PreviewMetadata(item: item) }
+            .overlay(alignment: .bottom) {
+                if showsActions {
+                    PreviewActionBar(model: model, item: item)
+                }
             }
-        }
-        .background {
-            if drawsGlassChrome {
-                floatingGlassCard
+            .background {
+                if drawsGlassChrome {
+                    floatingGlassCard
+                }
             }
-        }
-        .task(id: item.id) {
-            image = model.history.previewImage(for: item)
-        }
-        .environment(\.colorScheme, AppearanceRuntime.colorScheme)
+            .task(id: item.id) {
+                image = model.history.previewImage(for: item)
+            }
+            .environment(\.colorScheme, AppearanceRuntime.colorScheme)
     }
 
     /// The standalone preview shares the clipboard panel's window material.
@@ -57,35 +55,9 @@ struct ClipPreviewView: View {
         }
     }
 
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(spacing: Space.xs) {
-            Image(systemName: item.kind.symbolName)
-                .foregroundStyle(.secondary)
-            Text(item.kind.displayName)
-                .font(HomeFont.label.weight(.semibold))
-            Text("·").foregroundStyle(.tertiary)
-            Text(item.sourceApp ?? "未知来源")
-                .font(HomeFont.label)
-                .foregroundStyle(.secondary)
-            Text("·").foregroundStyle(.tertiary)
-            Text(RelativeTime.string(for: item.updatedAt))
-                .font(HomeFont.label)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Text(item.byteCountText)
-                .font(HomeFont.metadata.monospaced())
-                .foregroundStyle(.tertiary)
-            if item.pinned {
-                Image(systemName: "pin.fill")
-                    .font(HomeFont.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.xs)
-    }
+    // Leave the last line reachable above the glass while earlier content
+    // scrolls behind it. Images always fit the unobscured part of the pane.
+    private var reservedHeight: CGFloat { showsActions ? HomeLayout.actionBarHeight : 0 }
 
     // MARK: - Content
 
@@ -135,7 +107,8 @@ struct ClipPreviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // No transparency checkerboard: transparent pixels show the plate, not
         // a grey/white grid.
-        .previewSlab()
+        .padding(.top, HomeLayout.previewHeaderHeight)
+        .padding(.bottom, reservedHeight)
     }
 
     private func textContent(_ text: String) -> some View {
@@ -145,8 +118,9 @@ struct ClipPreviewView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Space.md)
+                .padding(.top, HomeLayout.previewHeaderHeight)
+                .padding(.bottom, reservedHeight)
         }
-        .previewSlab()
     }
 
     private var fileList: some View {
@@ -182,8 +156,55 @@ struct ClipPreviewView: View {
                 }
             }
             .padding(.vertical, Space.xs)
+            .padding(.top, HomeLayout.previewHeaderHeight)
+            .padding(.bottom, reservedHeight)
         }
-        .previewSlab()
+    }
+}
+
+struct PreviewMetadata: View {
+    let item: ClipItem
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
+                Image(systemName: item.kind.symbolName)
+                    .foregroundStyle(.secondary)
+                Text(item.kind.displayName)
+                    .font(HomeFont.label.weight(.semibold))
+                    .fixedSize()
+                Divider().frame(height: HomeLayout.glyph)
+                Text(item.sourceApp ?? "未知来源")
+                    .font(HomeFont.label)
+                    .truncationMode(.middle)
+                    .help(item.sourceApp ?? "未知来源")
+                Text(RelativeTime.string(for: item.updatedAt))
+                    .font(HomeFont.metadata)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            .padding(.horizontal, Space.sm)
+            .frame(height: HomeLayout.capsuleHeight)
+            .modifier(PreviewGlass())
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: Space.xs) {
+                Text(item.byteCountText)
+                    .font(HomeFont.metadata.monospaced())
+                if item.pinned {
+                    Image(systemName: "pin.fill")
+                        .font(HomeFont.caption)
+                        .accessibilityLabel("已固定")
+                }
+            }
+            .fixedSize()
+            .padding(.horizontal, Space.sm)
+            .frame(height: HomeLayout.capsuleHeight)
+            .modifier(PreviewGlass())
+        }
+        .lineLimit(1)
+        .padding(HomeLayout.columnInset)
     }
 }
 
@@ -219,7 +240,7 @@ struct PreviewActionBar: View {
                     }
                 }
             }
-            Spacer(minLength: Space.unit)
+            Divider().frame(height: HomeLayout.glyph)
             PreviewActionButton(
                 title: item.pinned ? "取消固定" : "固定",
                 symbol: item.pinned ? "pin.fill" : "pin",
@@ -227,7 +248,8 @@ struct PreviewActionBar: View {
             ) { model.history.togglePin(item) }
         }
         .padding(HomeLayout.plateInset)
-        .homePlate(stroke: SelectionStyle.stroke) { PreviewActionBarSurface() }
+        .modifier(PreviewGlass())
+        .fixedSize(horizontal: true, vertical: false)
         .padding(HomeLayout.columnInset)
     }
 }
@@ -258,11 +280,11 @@ private struct PreviewActionButton: View {
             .padding(.horizontal, compact && !emphasized ? Space.unit : Space.xs)
             .frame(height: HomeLayout.actionHeight)
             .background {
-                HomeSurface.control.shape.fill(
+                Capsule(style: .continuous).fill(
                     isHovering ? SelectionStyle.fill : (emphasized ? SelectionStyle.hoverFill : Color.clear)
                 )
             }
-            .contentShape(HomeSurface.control.shape)
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -271,23 +293,42 @@ private struct PreviewActionButton: View {
     }
 }
 
-extension View {
-    /// The inset rounded container every preview pane sits in, so the detail
-    /// side matches the grouped slabs on the list side.
-    func previewSlab() -> some View {
-        previewPlate().padding(HomeLayout.columnInset)
-    }
+struct PreviewGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let shape = Capsule(style: .continuous)
 
+    func body(content: Content) -> some View {
+        content.background {
+            Group {
+                if reduceTransparency {
+                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
+                    shape.fill(.clear).glassEffect(.regular, in: shape)
+                } else {
+                    shape.fill(.regularMaterial)
+                }
+            }
+            .overlay { PreviewActionBarSurface().opacity(0.18).clipShape(shape) }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.38), .primary.opacity(0.08), .white.opacity(0.16)],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: HomeLayout.line
+                )
+            }
+            .shadow(color: .black.opacity(0.18), radius: Space.xs, y: Space.unit)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+extension View {
     func previewPlate(cornerRadius: CGFloat = HomeSurface.plate.radius) -> some View {
         homePlate(surface: HomeSurface(radius: cornerRadius)) { PreviewPlate() }
     }
 }
 
-/// The preview action bar's surface. It is `previewPlate()` — deliberately the
-/// same view, not a copy of its colours — so the strip under the buttons and
-/// the plate under the picture can never drift apart again. The type exists
-/// (instead of the bar calling `PreviewPlate()` inline) so the self test can
-/// render the exact surface the bar uses and compare it with the plate.
+/// A light coat of the preview material keeps the toolbar in the window palette.
 struct PreviewActionBarSurface: View {
     var body: some View {
         PreviewPlate()

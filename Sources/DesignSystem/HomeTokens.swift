@@ -10,9 +10,9 @@ enum Space {
     static let xxl = unit * 8
 }
 
-/// Keep the saved 1020 pt window's 538 pt detail pane and the two fixed columns.
+/// Keep the saved 1020 pt window's 552 pt detail pane and the two fixed columns.
 enum MainColumnMetrics {
-    static let navigation: CGFloat = 182
+    static let navigation: CGFloat = 168
     static let middle: CGFloat = 260
     static let gutter = Space.sm
     static let outerPadding = Space.xs
@@ -41,7 +41,10 @@ enum HomeLayout {
     static let glyph: CGFloat = 16
     static let fileIcon: CGFloat = 24
     static let navigationHeight = Space.xl + Space.unit
-    static let actionHeight = Space.xl + Space.unit
+    static let actionHeight = Space.xxl
+    static let capsuleHeight = actionHeight + 2 * plateInset
+    static let actionBarHeight = capsuleHeight + 2 * columnInset
+    static let previewHeaderHeight = capsuleHeight + 2 * columnInset
     static let searchHeight = Space.xxl
     static let rowGap = Space.xs
     static let historyTextStart = plateInset + Space.xs + thumbnail + rowGap

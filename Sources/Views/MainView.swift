@@ -20,9 +20,9 @@ struct MainView: View {
             middleColumn
                 .frame(width: MainColumnMetrics.middle)
                 .floatingCard(backgroundStyle: backgroundStyle)
+            // The detail pane sits directly on the window canvas.
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .floatingCard(backgroundStyle: backgroundStyle)
         }
         .padding(MainColumnMetrics.outerPadding)
         // Full-bleed: with `fullSizeContentView` the SwiftUI content starts

@@ -78,7 +78,7 @@ extension SettingsView {
                 )
                 opacitySlider(
                     label: Self.appearanceOpacityLabels[1],
-                    detail: "三栏卡片及分组、列表的底色",
+                    detail: "左侧两栏及分组、列表的底色",
                     value: binding(\.panelOpacity),
                     isEnabled: !isSolidBackground
                 )

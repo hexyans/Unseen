@@ -10680,13 +10680,7 @@ enum OverlaySelfTest {
                     == ["标注工具", "截图", "工具", "应用"],
             "groups=\(SettingsSection.hotkeys.pageGroups.map(\.id))"
         )
-        // 2026-10-24 width pass, part two: every page now shares ONE middle
-        // column. 历史记录/钉图 (292) and 截图 (272) used to differ from the
-        // settings pages (260); the three cards visibly changed width when the
-        // owner switched sections. The sidebar is frozen at 182 pt (the
-        // owner's standing requirement) and the right pane is the flexible
-        // remainder, so 182 / 260 / 538 at the owner's saved 1020 pt window is
-        // the same on 通用, 快捷键, 截图 and 历史记录.
+        // The narrower sidebar returns 14 pt to the detail pane on every page.
         let paneWidthAt1020: (CGFloat) -> CGFloat = { middle in
             1020 - 2 * MainColumnMetrics.outerPadding
                 - MainColumnMetrics.navigation
@@ -10694,11 +10688,11 @@ enum OverlaySelfTest {
                 - middle
         }
         check(
-            "settings: every page uses one 260 pt middle column (182 / 260 / 538)",
-            MainColumnMetrics.navigation == 182
+            "settings: every page uses one 260 pt middle column (168 / 260 / 552)",
+            MainColumnMetrics.navigation == 168
                 && MainColumnMetrics.middle == 260
-                && paneWidthAt1020(332) == 466
-                && paneWidthAt1020(MainColumnMetrics.middle) == 538,
+                && paneWidthAt1020(332) == 480
+                && paneWidthAt1020(MainColumnMetrics.middle) == 552,
             "nav=\(MainColumnMetrics.navigation) middle=\(MainColumnMetrics.middle) "
                 + "was=\(paneWidthAt1020(332)) now=\(paneWidthAt1020(MainColumnMetrics.middle))"
         )
