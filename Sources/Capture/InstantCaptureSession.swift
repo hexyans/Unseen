@@ -57,12 +57,7 @@ struct InstantCaptureSession {
                 )
             }
 
-            // iShot never falls back to the screen here: `getImageWindowUnderMouse`
-            // always answers with a window or with nothing at all, and
-            // `screenShotFromWindowID:` returns nil rather than a desktop
-            // shot. Capturing the whole display when the pointer is over a
-            // regular application window is precisely the bug this
-            // replaces, so the miss is reported instead of hidden.
+            // A miss must fail without capturing unrelated desktop contents.
             guard let target = outcome.pick else {
                 DebugLog.log("instant: no window under \(NSStringFromPoint(point)) — refusing")
                 throw CaptureError.windowNotFound
