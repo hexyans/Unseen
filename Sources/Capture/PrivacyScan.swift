@@ -2,25 +2,30 @@ import Vision
 
 enum PrivacyScan {
     static func chatTimeSuffix(_ text: String) -> Range<String.Index>? {
-        let pattern = #/
+        let clock = #/
             (?i)(?:^|\s+|\p{Han}|…|\.{2,})
             (
-                (?:[•·]\s*)?
-                (?:(?:yesterday|today|昨天|今天|上午|下午)\s*)?
+                (?:[•·:：]\s*)?
+                (?:(?:上午|下午)\s*)?
                 (?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?\s*(?:am|pm)?
             )\s*$
             /#
-        guard let match = text.firstMatch(of: pattern) else { return nil }
-        return match.1.startIndex..<match.1.endIndex
+        let day = #/
+            (?i)(?:^|\s+|\p{Han}|…|\.{2,})
+            (yesterday|today|昨天|今天|(?:星期|周)[一二三四五六日天]|
+             mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)
+            \s*$
+            /#
+        let time = text.firstMatch(of: clock)?.1
+        let prefix = text[..<(time?.startIndex ?? text.endIndex)]
+        if let date = prefix.firstMatch(of: day)?.1 {
+            return date.startIndex..<(time?.endIndex ?? date.endIndex)
+        }
+        return time.map { $0.startIndex..<$0.endIndex }
     }
 
     static func sensitive(_ line: String) -> Bool {
-        let compact = line.filter { !$0.isWhitespace && $0 != "-" }
-        return compact.contains(/(?i)[\w.+%]+@[\w.]+\.[a-z]{2,}/)
-            || compact.contains(/(?:^|[^0-9])(?:1[3-9]\d{9}|\d{13,19}[Xx]?)(?!\d)/)
-            || compact.contains(/(?:^|[^0-9])(?:\d{1,3}\.){3}\d{1,3}(?!\d)/)
-            || compact.contains(/(?i)(?:微信号|WeChatID|密码|验证码|password|secret|token|apikey|accesskey)[:：=].+/)
-            || line.contains(/(?i)(?:bearer\s+|sk-|gh[pousr]_|github_pat_)[a-z0-9._-]{8,}/)
+        !SensitiveText.ranges(in: line).isEmpty
     }
 
     /// Vision uses bottom-left unit rectangles. Layout heuristics work in top-left pixels.
@@ -36,18 +41,24 @@ enum PrivacyScan {
         let faces = VNDetectFaceRectanglesRequest()
         let codes = VNDetectBarcodesRequest()
         let handler = VNImageRequestHandler(cgImage: image)
-        try handler.perform([text, faces, codes])
+        if let light = lightBackgroundCopy(image) {
+            try handler.perform([faces, codes])
+            try Task.checkCancellation()
+            try VNImageRequestHandler(cgImage: light).perform([text])
+        } else {
+            try handler.perform([text, faces, codes])
+        }
         try Task.checkCancellation()
         var regions = (codes.results ?? []).map { pixels($0.boundingBox) }
         for face in faces.results ?? [] {
             let r = pixels(face.boundingBox)
             regions.append(r.insetBy(dx: -0.18 * r.width, dy: -0.25 * r.height))
         }
-        var lines: [CGRect] = [], times: [CGRect] = []
+        var fragments: [SensitiveTextBounds.Fragment] = []
+        var times: [CGRect] = []
         for observation in text.results ?? [] {
             guard let candidate = observation.topCandidates(1).first else { continue }
             let r = pixels(observation.boundingBox)
-            lines.append(r)
             let value = candidate.string
             if let range = chatTimeSuffix(value) {
                 if value[..<range.lowerBound].allSatisfy(\.isWhitespace) {
@@ -57,14 +68,23 @@ enum PrivacyScan {
                     if time.minX > r.minX + r.height * 0.5 { times.append(time) }
                 }
             }
-            // Cover the whole line even when OCR cannot locate individual characters reliably.
-            if sensitive(value) { regions.append(r) }
+            fragments.append(.init(text: value, frame: r) { range in
+                guard let word = try? candidate.boundingBox(for: range) else { return nil }
+                return pixels(word.boundingBox)
+            })
         }
-        regions += chatRegions(image, lines: lines, times: times)
+        let fields = SensitiveTextBounds.boxes(in: fragments, image: image)
+        try Task.checkCancellation()
+        regions += chatRegions(image, lines: fragments.map(\.frame), times: times)
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let normalized: [CGRect] = regions.compactMap { r in
+        // Text fields already stop at the gap between glyphs. Extra padding here
+        // would pixelate the next word when there's no space before or after a field.
+        let padded = regions.map { r in
             let pad = max(2, min(r.width, r.height) * 0.10)
-            let box = r.insetBy(dx: -pad, dy: -pad).intersection(bounds)
+            return r.insetBy(dx: -pad, dy: -pad)
+        }
+        let normalized: [CGRect] = (padded + fields).compactMap { r in
+            let box = r.intersection(bounds)
             guard !box.isEmpty else { return nil }
             return CGRect(x: box.minX / width, y: box.minY / height,
                           width: box.width / width, height: box.height / height)
@@ -77,6 +97,30 @@ enum PrivacyScan {
         return unique
     }
 
+    /// Vision can read small light-on-dark numbers upside down. Correct the
+    /// contrast for OCR only, keeping colors and geometry intact for all other scans.
+    private static func lightBackgroundCopy(_ image: CGImage) -> CGImage? {
+        let size = 16
+        guard let sample = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+            bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let data = sample.data else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        sample.setFillColor(gray: 1, alpha: 1)
+        sample.fill(rect)
+        sample.draw(image, in: rect)
+        let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: size * size)
+        guard pixels.filter({ $0 < 115 }).count > pixels.count / 2,
+              let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ctx.draw(image, in: bounds)
+        ctx.setBlendMode(.difference)
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(bounds)
+        return ctx.makeImage()
+    }
+
     static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = []) -> [CGRect] {
         let (components, dividers) = contours(image, lines: lines)
         let labels = lines.map { line in
@@ -85,7 +129,7 @@ enum PrivacyScan {
             return beforeTimestamp(line, time: time, components: components)
         }
         return ChatLayout(width: CGFloat(image.width), components: components, lines: labels,
-                          dividers: dividers, times: times).regions()
+                          dividers: dividers, times: times, height: CGFloat(image.height)).regions()
     }
 
     // Vision may group a name and timestamp into one line. Its word box is
