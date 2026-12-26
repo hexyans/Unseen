@@ -14,13 +14,13 @@ struct CaptureExportTests {
     }
 
     @MainActor @Test(arguments: ["png", "JPG", "unknown"])
-    func writesRetinaPixelsAndLogicalSize(_ format: String) throws {
+    func writesRetinaPixelsAndLogicalSize(_ format: String) async throws {
         let folder = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let shot = try testShot()
         let jpeg = format == "JPG"
         let ext = jpeg ? "jpg" : "png"
-        let url = try CaptureCoordinator.saveNewScreenshot(
+        let url = try await CaptureCoordinator.saveNewScreenshot(
             shot, in: folder, format: format, timestamp: "20260101-123456"
         )
         #expect(url.lastPathComponent == "截图-20260101-123456.\(ext)")
@@ -41,7 +41,7 @@ struct CaptureExportTests {
         }
 
         let nested = folder.appendingPathComponent("subfolder/image.\(ext)")
-        try CaptureCoordinator.writeScreenshot(shot, to: nested, format: format)
+        try await CaptureCoordinator.writeScreenshot(shot, to: nested, format: format)
         #expect(try Data(contentsOf: nested) == bytes)
     }
 
@@ -75,19 +75,20 @@ struct CaptureExportTests {
         #expect(NSBitmapImageRep(cgImage: result).colorAt(x: 0, y: 0)?.alphaComponent == 0)
     }
 
-    @MainActor @Test func rapidCapturesPreserveOldFilesAndCleanUpTemporaryFiles() throws {
+    @MainActor @Test func rapidCapturesPreserveOldFilesAndCleanUpTemporaryFiles() async throws {
         let folder = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let shot = try testShot()
         let existing = folder.appendingPathComponent("截图-test.png")
         try Data([1]).write(to: existing)
         for index in 2...4 {
-            let url = try CaptureCoordinator.saveNewScreenshot(shot, in: folder, format: "png", timestamp: "test")
+            let url = try await CaptureCoordinator.saveNewScreenshot(shot, in: folder, format: "png", timestamp: "test")
             #expect(url.lastPathComponent == "截图-test-\(index).png")
         }
-        #expect(throws: (any Error).self) {
-            try CaptureCoordinator.saveNewScreenshot(shot, in: existing, format: "png")
-        }
+        do {
+            _ = try await CaptureCoordinator.saveNewScreenshot(shot, in: existing, format: "png")
+            Issue.record("a regular file cannot be a destination folder")
+        } catch is CocoaError {}
         #expect(try Data(contentsOf: existing) == Data([1]))
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
     }

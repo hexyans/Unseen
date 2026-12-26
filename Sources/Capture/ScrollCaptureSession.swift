@@ -45,7 +45,7 @@ final class ScrollCaptureSession {
         case review(String)
         case cancelled(String?)
         case renderFailed
-        case copyCurrent(CapturedScreenshot)
+        case copyCurrent(EditorCopySession.Request)
         case deliver(CapturedScreenshot, CaptureToolbarAction, CGRect)
     }
 
@@ -178,17 +178,21 @@ final class ScrollCaptureSession {
     private func copyCurrent(_ annotations: [Annotation]) {
         let generation = controller.generation
         let scale = max(controller.screen.backingScaleFactor, 1)
-        Task { @MainActor [weak self, controller] in
+        let request = EditorCopySession.Request(isCurrent: { [weak self] in
+            self?.controller.generation == generation
+        }, render: { [weak self, controller] in
             let image = await controller.snapshot()
-            guard let self, controller.generation == generation else { return }
+            try Task.checkCancellation()
+            guard let self, controller.generation == generation else { throw CancellationError() }
             guard let image else {
                 NSSound.beep()
-                return
+                throw CancellationError()
             }
             let raw = CapturedScreenshot(image: image, scale: scale)
-            guard let shot = self.flatten(raw, annotations: annotations) else { return }
-            self.onEvent(self, .copyCurrent(shot))
-        }
+            guard let shot = self.flatten(raw, annotations: annotations) else { throw CancellationError() }
+            return shot
+        })
+        onEvent(self, .copyCurrent(request))
     }
 
     func request(_ action: CaptureToolbarAction) {

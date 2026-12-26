@@ -34,116 +34,125 @@ struct CaptureDeliveryService {
         case recognize(CapturedScreenshot)
     }
 
+    typealias Prepare = @MainActor (
+        CapturedScreenshot, ScreenshotDecoration, ScreenshotExport.Destination
+    ) async throws -> ScreenshotExport
+
     private let preferences: CapturePreferences
     private let directory: () -> URL
+    private let prepare: Prepare
     private let copy: (ScreenshotExport) -> Void
     private let pin: ((NSImage, CGRect?) -> Bool)?
 
-    init(settings: AppSettings, copy: @escaping (ScreenshotExport) -> Void,
+    init(settings: AppSettings, prepare: Prepare? = nil, copy: @escaping (ScreenshotExport) -> Void,
          pin: ((NSImage, CGRect?) -> Bool)? = nil) {
         preferences = settings.capture
         directory = { settings.captureDirectory }
+        self.prepare = prepare ?? { [encoder = ScreenshotEncoder()] shot, decoration, destination in
+            try await encoder.prepare(shot, decoration: decoration, for: destination)
+        }
         self.copy = copy
         self.pin = pin
     }
 
-    func copyKeeping(_ shot: CapturedScreenshot) {
-        copy(ScreenshotExport(decorated(shot)))
+    private func validate(_ isCurrent: () -> Bool) throws {
+        try Task.checkCancellation()
+        guard isCurrent() else { throw CancellationError() }
     }
 
-    /// Copy first. Failure of the optional second destination is nonfatal.
-    func deliverInstant(_ shot: CapturedScreenshot) -> URL? {
-        let clipboard = ScreenshotExport(decorated(shot))
+    func copyKeeping(_ shot: CapturedScreenshot, isCurrent: () -> Bool) async throws {
+        try validate(isCurrent)
+        let output = try await prepare(shot, preferences.screenshotDecoration, .clipboard)
+        try validate(isCurrent)
+        copy(output)
+    }
+
+    /// Snapshot the optional second destination before yielding. Copy first,
+    /// preserving transparency even when the extra file is an opaque JPEG.
+    func deliverInstant(_ shot: CapturedScreenshot) async throws -> URL? {
+        let style = preferences.screenshotDecoration
+        let format = ScreenshotFormat(setting: preferences.format)
+        let folder = preferences.instantCaptureAlsoSave ? directory() : nil
+        let clipboard = try await prepare(shot, style, .clipboard)
+        try Task.checkCancellation()
         copy(clipboard)
 
-        var saved: URL?
-        if preferences.instantCaptureAlsoSave {
-            do {
-                // A dark shadow already has an opaque backdrop, even on the clipboard.
-                let format = screenshotFormat
-                let needsWhite = format == .jpg && !preferences.screenshotDecoration.usesDarkBackground
-                let export = needsWhite ? ScreenshotExport(decorated(shot, opaqueBackground: .white)) : clipboard
-                saved = try export.saveNew(in: directory(), format: format)
-            } catch {
-                // Saving is a side effect; never lose the clipboard copy over it.
-                DebugLog.log("instant: save failed: \(error.localizedDescription)")
+        guard let folder else { return nil }
+        do {
+            let export: ScreenshotExport
+            if format == .png {
+                export = clipboard
+            } else {
+                // A dark shadow already has the opaque background JPEG needs.
+                export = try await prepare(
+                    style.usesDarkBackground ? clipboard.shot : shot,
+                    style.usesDarkBackground ? .none : style, .file(.jpg, copy: false)
+                )
             }
+            try Task.checkCancellation()
+            return try export.saveNew(in: folder, format: format)
+        } catch {
+            DebugLog.log("instant: save failed: \(error.localizedDescription)")
+            return nil
         }
-        return saved
     }
 
     func deliver(
         _ shot: CapturedScreenshot,
         as delivery: CaptureDelivery,
         pinFrame: CGRect? = nil,
+        isCurrent: () -> Bool = { true },
         chooseDestination: (ScreenshotFormat) -> URL? = { _ in nil }
-    ) throws -> Outcome {
-        // 截图 → 保存 & 动作 → 截图圆角 / 截图阴影. Only the export deliveries
-        // get the decoration: the overlay already showed the raw pixels, and
-        // OCR must keep reading the undecorated text.
+    ) async throws -> Outcome {
         switch delivery {
         case .copy:
-            copyKeeping(shot)
+            try await copyKeeping(shot, isCurrent: isCurrent)
             let size = "\(Int(shot.pointSize.width.rounded())) × \(Int(shot.pointSize.height.rounded()))"
             return .completed("已拷贝 \(size)")
 
         case .save, .saveAs:
-            let format = screenshotFormat
-            let url: URL
-            let export = ScreenshotExport(decorated(shot, opaqueBackground: format == .jpg ? .white : nil))
+            try validate(isCurrent)
+            let format = ScreenshotFormat(setting: preferences.format)
+            let alsoCopy = preferences.saveAlsoCopy
+            let style = preferences.screenshotDecoration
+            let target: URL
             if delivery == .save {
-                url = try export.saveNew(in: directory(), format: format)
+                target = directory()
             } else {
                 guard let selected = chooseDestination(format) else { throw SavePanelCancelled() }
-                try export.write(to: selected, format: format)
-                url = selected
+                try validate(isCurrent)
+                target = selected
             }
-            if preferences.saveAlsoCopy {
+            let export = try await prepare(shot, style, .file(format, copy: alsoCopy))
+            // No suspension between the identity check, atomic publication and
+            // the optional copy. A failed write leaves the clipboard alone.
+            try validate(isCurrent)
+            let url: URL
+            if delivery == .save {
+                url = try export.saveNew(in: target, format: format)
+            } else {
+                try export.write(to: target, format: format)
+                url = target
+            }
+            if alsoCopy {
                 copy(export)
                 return .completed("已保存到 \(url.lastPathComponent)，并拷贝到剪贴板")
-            } else {
-                return .completed("已保存到 \(url.lastPathComponent)")
             }
+            return .completed("已保存到 \(url.lastPathComponent)")
 
         case .pin:
+            try validate(isCurrent)
             guard let pin else { throw CaptureError.pinFailed }
-            let export = decorated(shot)
-            let pinned = pin(
-                export.nsImage,
-                pinFrameForPin(pinFrame, shot: shot, export: export)
-            )
-            guard pinned else { throw CaptureError.pinFailed }
+            let output = try await prepare(shot, preferences.screenshotDecoration, .pin)
+            try validate(isCurrent)
+            let frame = pinFrameForPin(pinFrame, shot: shot, export: output.shot)
+            guard pin(output.shot.nsImage, frame) else { throw CaptureError.pinFailed }
             return .completed("已钉在屏幕上")
 
         case .ocr:
+            try validate(isCurrent)
             return .recognize(shot)
         }
-    }
-
-    private var screenshotFormat: ScreenshotFormat {
-        ScreenshotFormat(setting: preferences.format)
-    }
-
-    /// Applies the user's corner/shadow settings to one export copy of `shot`.
-    /// When both effects are off, preserve the original pixels and dimensions.
-    private func decorated(
-        _ shot: CapturedScreenshot,
-        opaqueBackground: NSColor? = nil
-    ) -> CapturedScreenshot {
-        let decoration = ScreenshotDecorator.exportStyle(preferences.screenshotDecoration, for: shot.contour)
-        guard decoration.isActive else { return shot }
-        let image = ScreenshotDecorator.render(
-            shot.image,
-            scale: shot.scale,
-            decoration: decoration,
-            background: opaqueBackground
-        )
-        DebugLog.log(
-            "export: decorated \(shot.image.width)×\(shot.image.height) → "
-            + "\(image.width)×\(image.height) radius=\(decoration.cornerRadius) "
-            + "shadow=\(decoration.shadowSize)"
-        )
-        return CapturedScreenshot(image: image, scale: shot.scale)
     }
 
     /// The pinned panel is sized from the frame, so a padded export needs the
@@ -165,5 +174,46 @@ struct CaptureDeliveryService {
             width: export.pointSize.width,
             height: export.pointSize.height
         )
+    }
+}
+
+/// Copy-and-keep can be superseded while waiting for either pixels or bytes.
+/// Both editors register the request before starting their asynchronous read.
+@MainActor
+final class EditorCopySession {
+    struct Request {
+        let isCurrent: @MainActor () -> Bool
+        let render: @MainActor () async throws -> CapturedScreenshot
+    }
+
+    private var pending: Task<Void, Never>?
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+    }
+
+    @discardableResult
+    func start(
+        _ request: Request, using service: CaptureDeliveryService,
+        onCopy: @escaping () -> Void, onError: @escaping (Error) -> Void
+    ) -> Task<Void, Never> {
+        cancel()
+        let task = Task { @MainActor in
+            guard !Task.isCancelled, request.isCurrent() else { return }
+            do {
+                let shot = try await request.render()
+                try await service.copyKeeping(shot, isCurrent: request.isCurrent)
+                guard !Task.isCancelled, request.isCurrent() else { return }
+                onCopy()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, request.isCurrent() else { return }
+                onError(error)
+            }
+        }
+        pending = task
+        return task
     }
 }

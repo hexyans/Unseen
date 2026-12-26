@@ -92,7 +92,7 @@ enum OverlaySelfTest {
             await runWallpaperGalleryTests(into: outputDirectory)
             runShortcutProfileTests()
             runStatusMenuShortcutTests(into: outputDirectory)
-            runSettingsArchitectureTests(into: outputDirectory)
+            await runSettingsArchitectureTests(into: outputDirectory)
             runHotKeyListTests(into: outputDirectory)
             check("settings: architecture and shortcut layout fixtures stayed offscreen",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
@@ -167,7 +167,8 @@ enum OverlaySelfTest {
         if focused == "capture-offscreen" {
             runCameraPlacementTests()
             runFactoryProfileTests(into: outputDirectory)
-            runCaptureSaveAndCopyTests(into: outputDirectory)
+            await runCaptureSaveAndCopyTests(into: outputDirectory)
+            await runScrollExportRetryTest()
             runShadowContourTests()
             await runWindowContourDeliveryTests(into: outputDirectory)
             runWindowHighlightStyleTests(into: outputDirectory)
@@ -233,7 +234,7 @@ enum OverlaySelfTest {
         runSizeChipTests(into: outputDirectory)
         runWindowChromeTests()
         await runSettingsNavigationLayoutTests(into: outputDirectory)
-        runSettingsArchitectureTests(into: outputDirectory)
+        await runSettingsArchitectureTests(into: outputDirectory)
         await runHotKeyClearEntryTests(into: outputDirectory)
         runStatusMenuShortcutTests(into: outputDirectory)
         runHotKeyListTests(into: outputDirectory)
@@ -291,7 +292,7 @@ enum OverlaySelfTest {
         runNoteClampTests()
         runTextBaselineTests()
         runFlattenP1b2Test(into: outputDirectory)
-        runOCRGroup(into: outputDirectory)
+        await runOCRGroup(into: outputDirectory)
         await runOCRDeliveryLifecycleTest()
         runScrollStitchTests(into: outputDirectory)
         runScrollPreviewTests(into: outputDirectory)
@@ -2719,7 +2720,7 @@ enum OverlaySelfTest {
         }
     }
 
-    private static func runCaptureSaveAndCopyTests(into directory: URL) {
+    private static func runCaptureSaveAndCopyTests(into directory: URL) async {
         let suite = "UnseenSaveAndCopy-" + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite),
               let image = solidImage(width: 48, height: 32, color: .blue) else {
@@ -2740,7 +2741,7 @@ enum OverlaySelfTest {
         let coordinator = CaptureCoordinator(settings: settings, pasteboard: pasteboard)
         let shot = CapturedScreenshot(image: image, scale: 1)
         do {
-            try coordinator.saveScreenshotForTesting(shot)
+            try await coordinator.saveScreenshotForTesting(shot)
             let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             let file = try files.first.map { try Data(contentsOf: $0) }
             let copied = pasteboard.data(forType: .png)
@@ -2752,7 +2753,7 @@ enum OverlaySelfTest {
                   !AppSettings(defaults: defaults).capture.saveAlsoCopy)
             pasteboard.clearContents()
             pasteboard.setString("original", forType: .string)
-            try coordinator.saveScreenshotForTesting(shot)
+            try await coordinator.saveScreenshotForTesting(shot)
             let after = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             check("capture save: the disabled switch leaves the previous clipboard intact",
                   after.count == 2 && pasteboard.string(forType: .string) == "original")
@@ -2760,7 +2761,7 @@ enum OverlaySelfTest {
             settings.capture.saveAlsoCopy = true
             coordinator.saveDestinationForTesting = { nil }
             do {
-                try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+                try await coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
                 check("capture save: cancelling Save As does not copy", false)
             } catch {
                 check("capture save: cancelling Save As does not copy",
@@ -2769,7 +2770,7 @@ enum OverlaySelfTest {
             if let existingFile = files.first {
                 settings.captureDirectoryPath = existingFile.path
                 do {
-                    try coordinator.saveScreenshotForTesting(shot)
+                    try await coordinator.saveScreenshotForTesting(shot)
                     check("capture save: failed file creation does not copy", false)
                 } catch {
                     check("capture save: failed file creation does not copy",
@@ -2778,13 +2779,75 @@ enum OverlaySelfTest {
             }
             let chosen = folder.appendingPathComponent("chosen.png")
             coordinator.saveDestinationForTesting = { chosen }
-            try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+            try await coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
             let savedAs = try Data(contentsOf: chosen)
             check("capture save: Save As copies only after writing the chosen file",
                   pasteboard.data(forType: .png) == savedAs)
         } catch {
             check("capture save: exercise file and clipboard delivery", false, "\(error)")
         }
+    }
+
+    /// Drive a finished document through the editor and delivery service. No
+    /// panel is presented and the sampler never starts.
+    private static func runScrollExportRetryTest() async {
+        let suite = "UnseenScrollRetry-" + UUID().uuidString
+        guard let screen = NSScreen.screens.first, let defaults = UserDefaults(suiteName: suite),
+              let page = solidImage(width: 120, height: 240, color: .blue) else {
+            check("scroll export: synthetic page and preferences", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.capture.shadowEnabled = false
+        settings.capture.cornerRadiusEnabled = false
+        let rect = CGRect(x: 0, y: 0, width: 120, height: 80)
+        let overlay = CaptureOverlayController(mode: .region, prefilledSelection: rect, showCrosshair: false)
+        let view = makeOverlay(settings: settings)
+        var pending: EditorCopySession.Request?
+        var output: CapturedScreenshot?
+        let session = ScrollCaptureSession(
+            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
+        ) { _, event in
+            switch event {
+            case .copyCurrent(let request): pending = request
+            case .deliver(let shot, _, _): output = shot
+            default: break
+            }
+        }
+        defer { withExtendedLifetime(view) {} }
+        session.controller.onFinish?(page, 1, 3)
+        overlay.onScrollAction?(.saveAs)
+        guard let first = output else {
+            check("scroll export: retained a document for Save As", false)
+            return
+        }
+        var copied: Data?
+        let service = CaptureDeliveryService(settings: settings, copy: {
+            copied = try? $0.encodedData(format: .png)
+        })
+        do {
+            _ = try await service.deliver(first, as: .saveAs, chooseDestination: { _ in nil })
+            check("scroll export: Save As cancellation stops the first delivery", false)
+        } catch {
+            check("scroll export: cancelled Save As leaves the original and clipboard alone",
+                  error is SavePanelCancelled && first.image === page && copied == nil)
+        }
+        output = nil
+        view.addAnnotationForTesting(Annotation(
+            tool: .line, points: [CGPoint(x: 0.2, y: 1.5), CGPoint(x: 0.8, y: 1.5)], color: .red, lineWidth: 6
+        ))
+        overlay.onScrollAction?(.copyClosing)
+        if let output { _ = try? await service.deliver(output, as: .copy) }
+        let image = copied.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+        check("scroll export: retry includes the new second-viewport annotation on the full page",
+              image.map { $0.height == 240 && pixelMatches($0, x: 60, y: 120, expected: (255, 0, 0)).0
+                  && pixelMatches($0, x: 60, y: 40, expected: (0, 0, 255)).0 } == true)
+        overlay.onScrollCopyCurrent?([])
+        let wasCurrent = pending?.isCurrent() == true
+        session.abandon()
+        check("scroll export: discarding invalidates an outstanding copy without opening panels",
+              wasCurrent && pending?.isCurrent() == false && !overlay.hasPanelsForTesting)
     }
 
     private static func runCopyKeepingTest() {
@@ -3738,12 +3801,12 @@ enum OverlaySelfTest {
               !coordinator.isBusy && coordinator.lastMessage == "没有识别到文字或二维码")
     }
 
-    private static func runOCRGroup(into directory: URL) {
+    private static func runOCRGroup(into directory: URL) async {
         runTextRecognitionTests(into: directory)
         runBarcodeRecognitionTests(into: directory)
         runEmptyRecognitionTest(into: directory)
         runOCRWiringTests(into: directory)
-        runSaveAsWriteTest(into: directory)
+        await runSaveAsWriteTest(into: directory)
     }
 
     private static func runTextRecognitionTests(into directory: URL) {
@@ -4065,7 +4128,7 @@ enum OverlaySelfTest {
     }
 
     /// The real file-writing half of "保存至…". No `NSSavePanel`.
-    private static func runSaveAsWriteTest(into directory: URL) {
+    private static func runSaveAsWriteTest(into directory: URL) async {
         guard let image = makeBaseImage(width: 600, height: 400) else {
             check("save-as: base image", false)
             return
@@ -4081,10 +4144,10 @@ enum OverlaySelfTest {
         let burst = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             defer { try? FileManager.default.removeItem(at: burst) }
-            let first = try CaptureCoordinator.saveNewScreenshot(shot, in: burst, format: "png", timestamp: "burst")
+            let first = try await CaptureCoordinator.saveNewScreenshot(shot, in: burst, format: "png", timestamp: "burst")
             let sentinel = Data("first capture".utf8)
             try sentinel.write(to: first)
-            let second = try CaptureCoordinator.saveNewScreenshot(shot, in: burst, format: "png", timestamp: "burst")
+            let second = try await CaptureCoordinator.saveNewScreenshot(shot, in: burst, format: "png", timestamp: "burst")
             let preserved = try Data(contentsOf: first)
             check("save: a rapid second capture preserves the first file",
                   first != second && preserved == sentinel && FileManager.default.fileExists(atPath: second.path))
@@ -4095,7 +4158,7 @@ enum OverlaySelfTest {
         let url = directory.appendingPathComponent("ocr-saveas-selection.png")
         try? FileManager.default.removeItem(at: url)
         do {
-            try CaptureCoordinator.writeScreenshot(shot, to: url, format: "png")
+            try await CaptureCoordinator.writeScreenshot(shot, to: url, format: "png")
         } catch {
             check("save-as: write file", false, error.localizedDescription)
             return
@@ -4141,7 +4204,7 @@ enum OverlaySelfTest {
         let jpegURL = directory.appendingPathComponent("ocr-saveas-selection.jpg")
         try? FileManager.default.removeItem(at: jpegURL)
         do {
-            try CaptureCoordinator.writeScreenshot(shot, to: jpegURL, format: "jpg")
+            try await CaptureCoordinator.writeScreenshot(shot, to: jpegURL, format: "jpg")
             let jpeg = try Data(contentsOf: jpegURL)
             check(
                 "save-as: jpg branch writes a JPEG",
@@ -10126,7 +10189,7 @@ enum OverlaySelfTest {
         CGFloat(HotKeyBindingID.allCases.count) * (HotKeyListMetrics.rowMinHeight + 1) + 600
     }
 
-    private static func runShadowStyleTests(into directory: URL) {
+    private static func runShadowStyleTests(into directory: URL) async {
         let suite = "UnseenShadowMenu-" + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite),
               let image = makeBeautifySourceImage(width: 480, height: 280) else {
@@ -10166,7 +10229,7 @@ enum OverlaySelfTest {
                 coordinator.saveDestinationForTesting = { url }
                 pasteboard.clearContents()
                 do {
-                    try coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
+                    try await coordinator.saveScreenshotForTesting(shot, chooseLocation: true)
                     let file = try Data(contentsOf: url)
                     let samples = [file, pasteboard.data(forType: .png)].compactMap { data in
                         data.flatMap { NSBitmapImageRep(data: $0)?.colorAt(x: 1, y: 1)?.usingColorSpace(.sRGB) }
@@ -10301,7 +10364,7 @@ enum OverlaySelfTest {
         }
     }
 
-    private static func runSettingsArchitectureTests(into directory: URL) {
+    private static func runSettingsArchitectureTests(into directory: URL) async {
         runSettingsNavigationTests()
         print("[settings] --- middle-column page groups ---")
         check(
@@ -10547,7 +10610,7 @@ enum OverlaySelfTest {
             }
         }
 
-        runShadowStyleTests(into: directory)
+        await runShadowStyleTests(into: directory)
 
         // MARK: 菜单栏内容可自定义
         //

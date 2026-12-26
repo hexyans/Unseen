@@ -32,8 +32,8 @@ enum CaptureError: LocalizedError {
 }
 
 /// One captured frame plus the scale factor that maps its pixels to points.
-struct CapturedScreenshot {
-    enum Contour {
+struct CapturedScreenshot: Sendable {
+    enum Contour: Sendable {
         case region
         case nativeWindow
         case windowFromDisplay

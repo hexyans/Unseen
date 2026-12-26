@@ -115,9 +115,9 @@ final class CaptureOverlayController {
     var onRecordingStop: (() -> Void)?
     /// Discard the current recording.
     var onRecordingCancel: (() -> Void)?
-    /// "Copy and keep". `CapturedScreenshot?` is `nil` only when neither the
-    /// startup snapshot nor a temporary live capture produced pixels.
-    var onCopyKeeping: ((CGRect, [Annotation], CapturedScreenshot?) -> Void)?
+    /// Copy the current crop without closing the editor. The request owns
+    /// the fallback read and checks the selection again before publication.
+    var onCopyKeeping: ((EditorCopySession.Request) -> Void)?
     /// Multi-window mode: the full selection, with global frames and optional foreground pixels.
     var onWindowsConfirmed: (([(CGWindowID, CGRect)], FrozenWindow?) -> Void)?
     /// Window pick confirmed: the window id, global frame and optional frozen pixels.
@@ -731,10 +731,7 @@ final class CaptureOverlayController {
 
     // MARK: - Copy and keep
 
-    /// The overlay must stay open, so it cannot be closed for a live shot. The
-    /// startup snapshot is the normal source; when it is unavailable (screen
-    /// recording denied or a transient failure) the panels are hidden just long
-    /// enough to sample the live desktop and then restored with their state.
+    /// Submit before starting a fallback read so a newer copy can cancel it.
     private func copyKeeping(
         _ localRect: CGRect,
         annotations: [Annotation],
@@ -744,31 +741,34 @@ final class CaptureOverlayController {
     ) {
         guard !didFinish, deliveringRegionOn == nil else { return }
         let global = Self.globalRect(localRect, on: screen)
-
         let cached = Self.selectedShot(snapshot, localRect, screen)
             ?? (recoveredRegion?.rect == global ? recoveredRegion?.shot : nil)
-        if windowID == nil, let cached {
-            onCopyKeeping?(global, annotations, cached)
-            return
-        }
+        let view = entries.first { $0.screen === screen }?.view
+        let request = EditorCopySession.Request(isCurrent: { [weak self, weak view] in
+            guard let self, let view else { return false }
+            return !didFinish && deliveringRegionOn == nil && !view.isScrollActive && view.committedRect == localRect
+        }, render: { [weak self] in
+            guard let self else { throw CancellationError() }
+            if windowID == nil, let cached {
+                return try RegionCaptureSession.render(cached, annotations: annotations)
+            }
 
-        // The snapshot may be missing after a display change. Exclude the
-        // selection panels so a fallback can sample without hiding the UI.
-        let panelIDs = Set(entries.map { CGWindowID($0.panel.windowNumber) })
-        Task { @MainActor [weak self] in
-            guard let self else { return }
             var shot = await Self.regionWindowShot(
                 windowID, matching: global, frozenWindow: frozenWindow, capture: captureRegionWindow
             ) ?? cached
+            try Task.checkCancellation()
             if shot == nil {
+                // Exclude the selection panels without hiding the editor.
+                let panelIDs = Set(entries.map { CGWindowID($0.panel.windowNumber) })
                 shot = try? await ScreenCapture.captureArea(
                     global, on: screen, includeCursor: includeCursor, excludingWindowIDs: panelIDs
                 )
             }
-            guard !didFinish, deliveringRegionOn == nil else { return }
+            try Task.checkCancellation()
             let export = shot.map { Self.displayCrop($0, windowID: windowID) }
-            onCopyKeeping?(global, annotations, export)
-        }
+            return try RegionCaptureSession.render(export, annotations: annotations)
+        })
+        onCopyKeeping?(request)
     }
 
     /// Crop the selection out of a full-screen snapshot. The snapshot is
