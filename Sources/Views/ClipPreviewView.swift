@@ -38,7 +38,7 @@ struct ClipPreviewView: View {
             }
         }
         .task(id: item.id) {
-            image = model.previewImage(for: item)
+            image = model.history.previewImage(for: item)
         }
         .environment(\.colorScheme, AppearanceRuntime.colorScheme)
     }
@@ -210,15 +210,15 @@ struct ClipPreviewView: View {
             PreviewActionButton(title: "粘贴") { model.copy(item, paste: true) }
             if item.hasImage {
                 PreviewActionButton(title: "钉在屏幕上") { model.pinToScreen(item) }
-                if !model.isSavedToPhotos(item) {
-                    PreviewActionButton(title: "存入照片") { model.saveToPhotos(item) }
+                if !model.album.isSavedToPhotos(item) {
+                    PreviewActionButton(title: "存入照片") { model.album.saveToPhotos(item) }
                 }
             }
             Spacer(minLength: 8)
             PreviewActionButton(
                 title: item.pinned ? "取消固定" : "固定",
                 isPrimary: true
-            ) { model.togglePin(item) }
+            ) { model.history.togglePin(item) }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)

@@ -32,7 +32,7 @@ struct UsagePage: View {
             }
         }
         .task { load() }
-        .onChange(of: model.totalCount) { _, _ in load() }
+        .onChange(of: model.history.totalCount) { _, _ in load() }
     }
 
     private var scrollTarget: String {
@@ -143,7 +143,7 @@ struct UsagePage: View {
     }
 
     private func load() {
-        let fetched = model.dailyCounts(days: weeks * 7)
+        let fetched = model.history.dailyCounts(days: weeks * 7)
         counts = fetched
         total = fetched.values.reduce(0, +)
         busiestDay = fetched.max { $0.value < $1.value }.map { ($0.key, $0.value) }
