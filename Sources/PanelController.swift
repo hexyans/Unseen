@@ -81,14 +81,7 @@ enum PanelPlacement {
 /// Owns the floating history panel: positioning, key handling, show/hide.
 @MainActor
 final class PanelController: NSObject {
-    private static let size = NSSize(width: 420, height: 560)
-
-    /// Inset kept between the drag strip and the groups on either side, so a
-    /// click meant for the count capsule or a button never starts a drag.
-    private static let dragInset: CGFloat = 10
-    /// The strip sits inside the 47 pt action row with a small top/bottom gap.
-    private static let dragRowInset: CGFloat = 4
-    private static let dragRowHeight: CGFloat = 42
+    private static let size = HistoryPanel.size
 
     private let panel: ClipboardPanel
     private let model: AppModel
@@ -156,7 +149,7 @@ final class PanelController: NSObject {
         container.addSubview(hosting)
         container.addSubview(dragView)
         panel.contentView = container
-        // Same 12 pt continuous corner as the main window. The SwiftUI
+        // Same continuous corner as the main window. The SwiftUI
         // `clipShape` rounds the glass itself; masking the content layer as
         // well keeps the window's backing store (and therefore the shadow)
         // inside that shape.
@@ -181,22 +174,11 @@ final class PanelController: NSObject {
     /// buttons when a symbol changes width.
     private func applyActionBarLayout(_ layout: PanelActionBarLayout) {
         actionBarLayout = layout
-        guard layout.countCapsule != .zero, layout.buttonGroup != .zero else { return }
-
-        let minX = layout.countCapsule.maxX + Self.dragInset
-        let maxX = layout.buttonGroup.minX - Self.dragInset
-        guard maxX > minX else {
-            dragArea = .zero
+        dragArea = layout.dragArea
+        guard !dragArea.isEmpty else {
             dragView.frame = .zero
-            DebugLog.log("panelActionBar: no blank middle for the drag strip")
             return
         }
-        dragArea = NSRect(
-            x: minX,
-            y: Self.dragRowInset,
-            width: maxX - minX,
-            height: Self.dragRowHeight
-        )
         // The action row sits at the panel's top edge, so the top-left strip
         // converts to the container's bottom-left space directly.
         dragView.frame = NSRect(

@@ -155,7 +155,7 @@ enum OverlaySelfTest {
             runWindowChromeTests()
             runPinToolbarTests()
             runPinnedToolbarContainmentTests(into: outputDirectory)
-            runPanelCapsuleTests(into: outputDirectory)
+            runToolbarCapsuleTests(into: outputDirectory)
             runHoverHighlightTests(into: outputDirectory)
             runPreviewPlateTests(into: outputDirectory)
             await runAppearanceTopicTests(into: outputDirectory)
@@ -252,7 +252,7 @@ enum OverlaySelfTest {
         runPinScrollInversionTests()
         runPinScrollZoomTests()
         runPinCommandScrollOpacityTests()
-        runPanelCapsuleTests(into: outputDirectory)
+        runToolbarCapsuleTests(into: outputDirectory)
         runHoverHighlightTests(into: outputDirectory)
         runPreviewPlateTests(into: outputDirectory)
         await runAppearanceTopicTests(into: outputDirectory)
@@ -12767,14 +12767,10 @@ enum OverlaySelfTest {
         )
     }
 
-    /// The panel's action row: one family of capsules, and a read-out built
-    /// exactly like the buttons beside it.
-    ///
-    /// The read-out used to carry two private coats — a 4 % matte and a 60 %
-    /// dark floor — that the buttons never had. Both are gone: it now calls the
-    /// same `capsuleControlSurface` and the same `Color.primary` label ink, so
-    /// these checks pin "one recipe" instead of "two coats that nearly cancel".
-    private static func runPanelCapsuleTests(into directory: URL) {
+    /// Compare compact, standalone toolbar controls on a synthetic backdrop.
+    /// The actual clipboard panel now uses grouped glass controls, exercised
+    /// by SettingsScrollingSelfTest in a separate hidden window.
+    private static func runToolbarCapsuleTests(into directory: URL) {
         print("[capsule] --- count read-out vs icon buttons ---")
         // Resting was 0.07 / 0.05 and read as loose glyphs rather than
         // buttons; it is now half the shared hover tier (see `ToolbarInk`).
@@ -12792,16 +12788,12 @@ enum OverlaySelfTest {
                 + "height=\(CapsuleControlStyle.height) "
                 + "hairline=\(CapsuleControlStyle.restingHairline)"
         )
-        // The panel keeps the shared ink ladder — and it is now the *only*
-        // surface that reads a hover ink at all: the pinned toolbar's hover is a
-        // white lift (white at 24 %), so `ToolbarInk.hoverFill` must stay the
-        // panel's number and the pin must not claim the shared hover tier.
         check(
-            "capsule: the panel keeps the ink tier the pinned toolbar left behind",
+            "capsule: standalone and pinned controls use their own hover styles",
             CapsuleControlStyle.hoverFill == ToolbarInk.hoverFill
                 && abs(CapsuleControlStyle.hoverFill - 0.20) < 0.0001
                 && !PinToolbarSurface.hoverUsesInk,
-            "panel=\(CapsuleControlStyle.hoverFill) "
+            "capsule=\(CapsuleControlStyle.hoverFill) "
                 + "shared=\(ToolbarInk.hoverFill) "
                 + "pinUsesInk=\(PinToolbarSurface.hoverUsesInk)"
         )
@@ -12818,14 +12810,10 @@ enum OverlaySelfTest {
                 + "activeHover=\(CapsuleControlStyle.activeHoverFill)"
         )
 
-        // MARK: - One row, rendered exactly as the panel builds it
-
-        // Use the full panel with its default translucent paint.
+        // Keep the compact-control fixture stable for pixel comparisons.
         let rowSize = CGSize(width: 420, height: 560)
-        // Sample at the same positions as the panel's buttons.
         let buttonCentres: [CGFloat] = [282, 318, 356, 394]
         let readoutCentre: CGFloat = 54
-        // The action row's 9 pt top inset plus half the 47 pt row.
         let capsuleY: CGFloat = 32.5
 
         /// `withReadout` draws the real read-out; without it the same slot holds
