@@ -1117,20 +1117,32 @@ final class CaptureCoordinator {
 
     /// Recognition has its own lifetime, independent of the capture task.
     private func presentOCR(for shot: CapturedScreenshot) {
+        let languages = TextRecognition.languages(for: settings.tools.ocrLanguage)
+        let barcodes = settings.tools.ocrDetectBarcodes
+        let image = shot.image
+        startOCR(recognize: {
+            TextRecognition.recognize(in: image, languages: languages, detectsBarcodes: barcodes)
+        }, showResult: { [weak self] items, activating in
+            self?.showOCRResult(items, activating: activating)
+        })
+    }
+
+    @discardableResult
+    func startOCR(
+        recognize: @escaping @Sendable () -> [RecognizedItem],
+        showResult: @escaping ([RecognizedItem], Bool) -> Void
+    ) -> Task<Void, Never> {
         ocrTask?.cancel()
         ocrWindow?.onClose = nil
         ocrWindow?.close()
         ocrWindow = nil
-        let autoCopy = settings.tools.ocrAutoCopy
+        // Snapshot only the revision, never the clipboard content. Even a clear
+        // or a second copy of identical text supersedes this automatic write.
+        let autoCopyRevision = settings.tools.ocrAutoCopy ? capturePasteboard.changeCount : nil
         let originalFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let languages = TextRecognition.languages(for: settings.tools.ocrLanguage)
-        let barcodes = settings.tools.ocrDetectBarcodes
-        let image = shot.image
         lastMessage = "正在识别文字…"
-        let worker = Task.detached(priority: .userInitiated) {
-            TextRecognition.recognize(in: image, languages: languages, detectsBarcodes: barcodes)
-        }
-        ocrTask = Task { [weak self] in
+        let worker = Task.detached(priority: .userInitiated, operation: recognize)
+        let task = Task { [weak self] in
             let items = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
@@ -1143,8 +1155,11 @@ final class CaptureCoordinator {
             self.ocrTask = nil
             let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let shouldActivate = OverlayActivation.isFrontmost || (frontmost != nil && frontmost == originalFrontmostPID)
-            self.finishOCR(items, autoCopy: autoCopy, activating: shouldActivate)
+            self.finishOCR(items, autoCopyRevision: autoCopyRevision,
+                           activating: shouldActivate, showResult: showResult)
         }
+        ocrTask = task
+        return task
     }
 
     func recognizeForTesting(_ shot: CapturedScreenshot) -> Task<Void, Never>? {
@@ -1152,7 +1167,10 @@ final class CaptureCoordinator {
         return ocrTask
     }
 
-    private func finishOCR(_ items: [RecognizedItem], autoCopy: Bool, activating: Bool) {
+    private func finishOCR(
+        _ items: [RecognizedItem], autoCopyRevision: Int?, activating: Bool,
+        showResult: ([RecognizedItem], Bool) -> Void
+    ) {
         guard !items.isEmpty else {
             lastMessage = "没有识别到文字或二维码"
             NSSound.beep()
@@ -1163,16 +1181,14 @@ final class CaptureCoordinator {
         }
 
         let model = OCRResultModel(items: items)
+        let barcodes = model.barcodeCount
+        let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
-        // 设置 → OCR → 识别后直接复制并关闭: skip the card entirely.
-        if autoCopy {
+        if let autoCopyRevision, capturePasteboard.changeCount == autoCopyRevision {
             let pasteboard = capturePasteboard
             pasteboard.clearContents()
             pasteboard.setString(model.text, forType: .string)
-            let barcodes = items.filter { $0.kind == .barcode }.count
-            let texts = items.count - barcodes
-            lastMessage = "已复制 \(texts) 段文字"
-                + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
+            lastMessage = "已复制 \(summary)"
             DebugLog.log("ocr: auto-copied \(items.count) item(s)")
             // No result card is going to stay on screen, so hand the keyboard
             // back now instead of leaving the app active with no front window.
@@ -1181,6 +1197,14 @@ final class CaptureCoordinator {
             return
         }
 
+        // If a newer copy won, keep the result available without taking focus.
+        let superseded = autoCopyRevision != nil
+        lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
+        showResult(items, activating && !superseded)
+        playCaptureSoundIfEnabled()
+    }
+
+    private func showOCRResult(_ items: [RecognizedItem], activating: Bool) {
         let controller = OCRResultWindowController(items: items)
         controller.onClose = { [weak self, weak controller] in
             guard let self, let controller, self.ocrWindow === controller else { return }
@@ -1195,12 +1219,7 @@ final class CaptureCoordinator {
         // keyboard focus if the user moved on while Vision was running.
         controller.show(activating: activating)
         if activating { OverlayActivation.activate() }
-
-        let barcodes = items.filter { $0.kind == .barcode }.count
-        let texts = items.count - barcodes
-        lastMessage = "识别到 \(texts) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
-        DebugLog.log("ocr: \(items.count) item(s) text=\(texts) barcode=\(barcodes)")
-        playCaptureSoundIfEnabled()
+        DebugLog.log("ocr: \(items.count) item(s)")
     }
 
     private func askForSaveURL(format: ScreenshotFormat) -> URL? {
