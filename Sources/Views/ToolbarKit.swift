@@ -34,12 +34,7 @@ struct NeutralSwitchStyle: ToggleStyle {
     }
 }
 
-/// A compact segmented control with a **neutral** selected pill.
-///
-/// AppKit/SwiftUI's `.pickerStyle(.segmented)` paints the selection with the
-/// system accent colour, which is exactly the blue slab the user rejected. This
-/// control uses the same `SelectionStyle` wash + hairline as the navigation and
-/// history rows, so every "selected" state in the app reads the same.
+/// Segments use the same translucent selected surface as the navigation rows.
 struct NeutralSegmentedControl<Item: Hashable>: View {
     let items: [Item]
     @Binding var selection: Item

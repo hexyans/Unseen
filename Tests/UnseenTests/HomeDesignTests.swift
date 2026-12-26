@@ -47,19 +47,22 @@ struct HomeDesignTests {
         #expect(host.fittingSize.height == 28)
 
         for scheme in [ColorScheme.light, .dark] {
-            func center(selected: Bool, hovered: Bool) throws -> CGFloat {
+            func center(selected: Bool, hovered: Bool) throws -> NSColor {
                 let view = SelectionBackground(selected: selected, hovered: hovered)
                     .frame(width: 100, height: 28)
                     .background(Color(white: scheme == .light ? 0.91 : 0.12))
+                    .accentColor(.blue)
                     .environment(\.colorScheme, scheme)
                 let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: view).cgImage))
                 let color = try #require(bitmap.colorAt(x: 50, y: 14)?.usingColorSpace(.sRGB))
-                return color.redComponent
+                return color
             }
             let selected = try center(selected: true, hovered: false)
             let hovered = try center(selected: false, hovered: true)
             let both = try center(selected: true, hovered: true)
-            #expect(selected > hovered)
+            #expect(selected.blueComponent - selected.redComponent > 0.05)
+            #expect(abs(hovered.blueComponent - hovered.redComponent) < 0.02)
+            if scheme == .dark { #expect(selected.blueComponent > hovered.blueComponent) }
             #expect(selected == both)
         }
     }

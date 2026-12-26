@@ -58,13 +58,8 @@ struct MainView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 SettingsScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Space.xs) {
                         ForEach(NavItem.groups, id: \.0) { header, items in
-                            if header != NavItem.groups.first?.0 {
-                                Divider()
-                                    .padding(.horizontal, Space.xs)
-                                    .padding(.vertical, Space.unit)
-                            }
                             VStack(spacing: 0) {
                                 ForEach(items) { item in
                                     navRow(item).id(item)

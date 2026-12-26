@@ -724,17 +724,16 @@ struct WindowMaterialSample: View {
     }
 }
 
-/// The one place selection and hover tints are defined. Neutral by design: a
-/// solid accent fill is far too loud on top of a translucent surface.
+/// Neutral hover and control washes, plus a translucent tint for selection.
 enum SelectionStyle {
     static let cornerRadius: CGFloat = 7
     static let fillOpacity: Double = 0.12
     static let hoverOpacity: Double = 0.06
     static let hoverDuration: Double = 0.12
 
-    static let lightFill = Color.white.opacity(0.88)
-    static let shadow = Color.black.opacity(0.14)
-    static let edge = Color.primary.opacity(0.09)
+    static func tint(_ scheme: ColorScheme) -> Color {
+        Color.accentColor.opacity(scheme == .dark ? 0.24 : 0.16)
+    }
     static let fill = Color.primary.opacity(fillOpacity)
     static let hoverFill = Color.primary.opacity(hoverOpacity)
     static let stroke = Color.primary.opacity(0.06)
@@ -776,16 +775,17 @@ struct SelectionBackground: View {
     }
 }
 
-/// A single raised neutral surface for rows and sliding segments. Only the
-/// background casts a shadow, so the text and SF Symbols stay crisp.
+/// Shared by navigation, history and segmented controls. The system accent
+/// adapts to the user’s preference without replacing the primary text colour.
 struct SelectedSurface<Surface: InsettableShape>: View {
     let shape: Surface
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        shape.fill(scheme == .dark ? SelectionStyle.fill : SelectionStyle.lightFill)
-            .shadow(color: SelectionStyle.shadow, radius: Space.unit / 2, y: HomeLayout.line)
-            .overlay(shape.strokeBorder(SelectionStyle.edge, lineWidth: HomeLayout.line))
+        // Keep a neutral luminance floor over dark materials, even when the
+        // system accent is saturated. Composite the two paints in one mask.
+        shape.fill(SelectionStyle.tint(scheme))
+            .overlay(shape.fill(Color.white.opacity(SelectionStyle.fillOpacity)))
             .allowsHitTesting(false)
     }
 }
