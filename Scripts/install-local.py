@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the latest merged Unseen on this Mac without a release or relaunch."""
+"""Install the latest merged Unseen on this Mac and restart the installed copy if running."""
 import argparse
 import ctypes
 from datetime import datetime
@@ -142,6 +142,10 @@ def deploy(current, staged, backups, previous, expected, check_tip):
         raise
 
 
+class RestartError(RuntimeError):
+    """Installation succeeded, but the previous process could not be restarted."""
+
+
 def install(merged):
     require(sys.platform == "darwin" and not os.environ.get("CI"), "Local macOS only")
     require(re.fullmatch(r"[0-9a-f]{40}", merged), "Pass the full merged commit SHA")
@@ -161,6 +165,8 @@ def install(merged):
 
         source = Path(tmp) / "source"
         snapshot(sha, source)
+        helper = Path(tmp) / "restart-local"
+        run("xcrun", "swiftc", source / "Scripts/restart-local.swift", "-o", helper)
         previous = fingerprint(APP)
         print(f"Building main {sha}", flush=True)
         # Keep any displaced bundle available for recovery if an exchange is interrupted.
@@ -169,14 +175,24 @@ def install(merged):
         try:
             expected = build(source, staged, previous[0])
             os.chown(staged, -1, APP.stat().st_gid)
+            instance = subprocess.check_output([helper, "identify", APP], text=True, timeout=10).strip()
             deploy(APP, staged, BACKUPS, previous, expected, check_tip)
         except BaseException:
             print(f"Inspect staging directory: {stage}", file=sys.stderr)
             raise
-        shutil.rmtree(stage)
         info = plistlib.loads(expected[1])
         print(f"Installed {sha} at {APP}, {info['CFBundleShortVersionString']} "
-              f"({info['CFBundleVersion']}), executable SHA-256 {expected[2]}")
+              f"({info['CFBundleVersion']}), executable SHA-256 {expected[2]}", flush=True)
+        # Never roll back a verified installation because a process declined to quit.
+        try:
+            if instance:
+                subprocess.run([helper, "restart", APP, instance], check=True, timeout=45)
+            else:
+                print("Unseen was not running. Kept it closed.")
+        except (OSError, subprocess.SubprocessError) as error:
+            raise RestartError(f"Installed {sha}, restart failed: {error}") from error
+        finally:
+            shutil.rmtree(stage)
 
 
 if __name__ == "__main__":
@@ -184,5 +200,7 @@ if __name__ == "__main__":
     parser.add_argument("merged", help="full SHA of the merge commit on main")
     try:
         install(parser.parse_args().merged)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except RestartError as error:
+        sys.exit(str(error))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"Installation failed: {error}")
