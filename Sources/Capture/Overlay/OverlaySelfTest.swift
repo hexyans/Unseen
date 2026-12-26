@@ -17194,7 +17194,7 @@ enum OverlaySelfTest {
             modifiers: Binding(get: { mask }, set: { mask = $0 }),
             isAnnotationTool: true, onChange: { commits += 1 }
         )
-        func send(_ event: NSEvent) -> Bool {
+        func send(_ event: NSEvent) -> HotKeyRecorderView.KeyOutcome {
             tool.handleKeyDown(event) { stops += 1 }
         }
         let z = UInt16(kVK_ANSI_Z)
@@ -17204,51 +17204,73 @@ enum OverlaySelfTest {
         for flags in historyFlags {
             let event = keyEvent(keyCode: z, modifiers: flags, characters: flags.contains(.shift) ? "Z" : "z")
             check("annotation recorder: history key stays reserved (\(flags.rawValue))",
-                  !send(event) && commits == 0 && stops == 0 && key == Int(base.keyCode) && mask == Int(base.modifiers))
+                  send(event) == .reserved(flags.contains(.shift) ? .redo : .undo)
+                      && commits == 0 && stops == 0 && key == Int(base.keyCode) && mask == Int(base.modifiers))
         }
         check("annotation recorder: another layout can map Z to another key",
-              !send(keyEvent(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command, characters: "z"))
+              send(keyEvent(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command, characters: "z")) == .reserved(.undo)
                   && commits == 0 && stops == 0)
+        check("annotation recorder: an invalid key is distinct from a reserved chord",
+              send(keyEvent(keyCode: z, modifiers: [], characters: "z")) == .invalid && commits == 0 && stops == 0)
         check("annotation recorder: another chord is accepted after rejection",
-              send(keyEvent(keyCode: z, modifiers: .option)) && key == kVK_ANSI_Z && mask == optionKey)
+              send(keyEvent(keyCode: z, modifiers: .option)) == .finished && key == kVK_ANSI_Z && mask == optionKey)
         check("annotation recorder: bare digits still work",
-              send(digitEvent(1)) && key == kVK_ANSI_1 && mask == 0)
+              send(digitEvent(1)) == .finished && key == kVK_ANSI_1 && mask == 0)
         check("annotation recorder: Escape leaves the digit unchanged",
-              send(keyEvent(keyCode: UInt16(kVK_Escape), modifiers: [], characters: "\u{1B}"))
+              send(keyEvent(keyCode: UInt16(kVK_Escape), modifiers: [], characters: "\u{1B}")) == .finished
                   && key == kVK_ANSI_1 && mask == 0 && commits == 2 && stops == 3)
         check("annotation recorder: Delete clears the previous binding",
-              send(keyEvent(keyCode: UInt16(kVK_Delete), modifiers: [], characters: "\u{7F}"))
+              send(keyEvent(keyCode: UInt16(kVK_Delete), modifiers: [], characters: "\u{7F}")) == .finished
                   && key == 0 && mask == 0 && commits == 3 && stops == 4)
         tool.isAnnotationTool = false
         check("global recorder: unaffected by annotation history",
-              send(keyEvent(keyCode: z, modifiers: .command)) && key == kVK_ANSI_Z && mask == cmdKey)
+              send(keyEvent(keyCode: z, modifiers: .command)) == .finished && key == kVK_ANSI_Z && mask == cmdKey)
 
-        // The layout can place Z on a different physical key.
-        let layoutZ = (0...50).first { KeyCodeFormatter.keySymbol(UInt32($0)) == "Z" }
-        if let layoutZ {
-            let suite = "UnseenHistoryShortcut-\(UUID())"
-            let defaults = UserDefaults(suiteName: suite)!
-            defer { defaults.removePersistentDomain(forName: suite) }
-            let settings = AppSettings(defaults: defaults)
-            let toolbar = CaptureToolbarView(offscreen: true, defaults: defaults)
-            let arrow = toolbar.subviews.compactMap { $0 as? CaptureToolbarToolButton }.first { $0.tool == .arrow }
-            toolbar.setToolShortcuts(settings: settings)
-            check("annotation toolbar: an available shortcut is advertised",
-                  arrow?.toolTip?.contains(base.displayString) == true)
-            for (flags, action) in [(cmdKey, "撤销"), (cmdKey | shiftKey, "重做")] {
-                let config = HotKeyConfiguration(keyCode: UInt32(layoutZ), modifiers: UInt32(flags))
+        // Drive the same toolbar through two layouts without changing the input source.
+        let suite = "UnseenHistoryShortcut-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let physicalKey = UInt32(kVK_ANSI_Y)
+        var letter = "Y"
+        let symbol: (UInt32) -> String = { $0 == physicalKey ? letter : KeyCodeFormatter.keySymbol($0) }
+        let toolbar = CaptureToolbarView(offscreen: true, defaults: defaults, keySymbol: symbol)
+        let buttons = toolbar.subviews.compactMap { $0 as? CaptureToolbarToolButton }
+        check("annotation toolbar: the default shortcut is advertised",
+              buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == true)
+        let keys: [(HotKeyBindingID, AnnotationTool, Int, String?)] = [
+            (.toolArrow, .arrow, cmdKey, "撤销"),
+            (.toolRectangle, .rectangle, cmdKey | shiftKey, "重做"),
+            (.toolEllipse, .ellipse, optionKey, nil)
+        ]
+        for (_, tool, flags, _) in keys {
+            let config = HotKeyConfiguration(keyCode: physicalKey, modifiers: UInt32(flags))
+            settings.setAnnotationToolConfiguration(config, for: tool)
+        }
+        toolbar.setToolShortcuts(settings: settings)
+
+        func checkLayout(_ phase: String) {
+            for (id, tool, flags, reserved) in keys {
+                let config = HotKeyConfiguration(keyCode: physicalKey, modifiers: UInt32(flags))
+                let expected = letter == "Z" ? reserved : nil
+                let hint = expected == nil ? "  " + KeyCodeFormatter.modifierSymbols(config.modifiers) + letter : ""
+                let title = tool.title + hint + (tool.supportsStyle ? " · 右键调整样式" : "")
+                let tip = buttons.first { $0.tool == tool }?.toolTip
+                check("annotation toolbar: \(phase) \(tool) shows only the current usable shortcut",
+                      tip == title && settings.annotationToolConfiguration(tool) == config, tip ?? "missing")
                 func warning(_ id: HotKeyBindingID) -> String? {
                     let row = HotKeyBinding(id: id.rawValue, title: id.title, configuration: config, isEnabled: true)
-                    return HotKeyConflicts.warning(for: id, among: [row], registrationErrors: [:])
+                    return HotKeyConflicts.warning(for: id, among: [row], registrationErrors: [:], keySymbol: symbol)
                 }
-                check("annotation recorder: existing binding warns about \(action) only in tool rows",
-                      warning(.toolArrow)?.contains(action) == true && warning(.region) == nil)
-                settings.setAnnotationToolConfiguration(config, for: .arrow)
-                toolbar.setToolShortcuts(settings: settings)
-                check("annotation toolbar: hides \(action) without rewriting the binding",
-                      arrow?.toolTip?.contains(config.displayString) == false
-                          && settings.annotationToolConfiguration(.arrow) == config)
+                check("annotation recorder: \(phase) \(tool) warns only for the reserved tool binding",
+                      warning(id) == expected.map { "此快捷键已用于「\($0)」，请重新录制" } && warning(.region) == nil)
             }
+        }
+        checkLayout("original Y")
+        for next in ["Z", "Y"] {
+            letter = next
+            NotificationCenter.default.post(name: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil)
+            checkLayout("switched to \(next)")
         }
     }
 
@@ -17267,25 +17289,25 @@ enum OverlaySelfTest {
             modifiers: Binding(get: { modifiers }, set: { modifiers = $0 }),
             onChange: { changes += 1 }
         )
-        func press(_ key: Int, _ flags: NSEvent.ModifierFlags, _ text: String) -> Bool {
+        func press(_ key: Int, _ flags: NSEvent.ModifierFlags, _ text: String) -> HotKeyRecorderView.KeyOutcome {
             let event = keyEvent(keyCode: UInt16(key), modifiers: flags, characters: text)
             return slot.handleKeyDown(event) { finishes += 1 }
         }
 
         check("hotkey slot: an unmodified letter keeps recording",
-              !press(kVK_ANSI_B, [], "b") && code == 0 && modifiers == 0 && changes == 0 && finishes == 0)
+              press(kVK_ANSI_B, [], "b") == .invalid && code == 0 && modifiers == 0 && changes == 0 && finishes == 0)
         check("hotkey slot: a chord commits once and stops recording",
-              press(kVK_ANSI_A, .option, "a") && code == kVK_ANSI_A && modifiers == optionKey
+              press(kVK_ANSI_A, .option, "a") == .finished && code == kVK_ANSI_A && modifiers == optionKey
                   && changes == 1 && finishes == 1)
         check("hotkey slot: Escape ends recording without changing the binding",
-              press(kVK_Escape, [], "\u{1B}") && code == kVK_ANSI_A && modifiers == optionKey
+              press(kVK_Escape, [], "\u{1B}") == .finished && code == kVK_ANSI_A && modifiers == optionKey
                   && changes == 1 && finishes == 2)
         check("hotkey slot: Delete clears the binding and stops recording",
-              press(kVK_Delete, [], "\u{7F}") && code == 0 && modifiers == 0
+              press(kVK_Delete, [], "\u{7F}") == .finished && code == 0 && modifiers == 0
                   && changes == 2 && finishes == 3)
         check("hotkey slot: Forward Delete also clears a new binding",
-              press(kVK_ANSI_B, .command, "b") && code == kVK_ANSI_B && modifiers == cmdKey
-                  && press(kVK_ForwardDelete, [], "") && code == 0 && modifiers == 0
+              press(kVK_ANSI_B, .command, "b") == .finished && code == kVK_ANSI_B && modifiers == cmdKey
+                  && press(kVK_ForwardDelete, [], "") == .finished && code == 0 && modifiers == 0
                   && changes == 4 && finishes == 5)
     }
 

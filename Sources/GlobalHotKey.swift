@@ -87,10 +87,13 @@ struct HotKeyConfiguration: Hashable, Sendable {
 
     var isAnnotationShortcut: Bool { annotationDigitIndex != nil || KeyCodeFormatter.isUsableGlobalHotKey(modifiers) }
 
-    /// Existing bindings remain editable, even when reserved on this layout.
-    var annotationHistoryShortcut: AnnotationHistoryShortcut? {
-        guard modifiers & UInt32(cmdKey) != 0 else { return nil }
-        return AnnotationHistoryShortcut(modifiers: modifiers, key: KeyCodeFormatter.keySymbol(keyCode))
+    /// Resolve the displayed character and its reservation from the same layout.
+    func label(using keySymbol: (UInt32) -> String = KeyCodeFormatter.keySymbol)
+        -> (text: String, history: AnnotationHistoryShortcut?) {
+        if isControlOnly { return ("⌃ Control", nil) }
+        let symbol = keySymbol(keyCode)
+        return (KeyCodeFormatter.modifierSymbols(modifiers) + symbol,
+                AnnotationHistoryShortcut(modifiers: modifiers, key: symbol))
     }
 
     /// No shortcut. `modifiers == 0` is the wire form: every usable global
@@ -102,7 +105,7 @@ struct HotKeyConfiguration: Hashable, Sendable {
     var isBound: Bool { modifiers != 0 }
 
     var displayString: String {
-        KeyCodeFormatter.display(keyCode: keyCode, modifiers: modifiers)
+        label().text
     }
 }
 
@@ -422,11 +425,12 @@ enum HotKeyConflicts {
     static func warning(
         for id: HotKeyBindingID,
         among bindings: [HotKeyBinding],
-        registrationErrors: [HotKeyConfiguration: String]
+        registrationErrors: [HotKeyConfiguration: String],
+        keySymbol: (UInt32) -> String = KeyCodeFormatter.keySymbol
     ) -> String? {
         guard let binding = bindings.first(where: { $0.id == id.rawValue }), binding.isActive else { return nil }
         let config = binding.configuration
-        if id.annotationTool != nil, let action = config.annotationHistoryShortcut {
+        if id.annotationTool != nil, let action = config.label(using: keySymbol).history {
             return "此快捷键已用于「\(action.rawValue)」，请重新录制"
         }
         if let duplicate = duplicateLabel(for: id.rawValue, among: bindings) { return duplicate }
