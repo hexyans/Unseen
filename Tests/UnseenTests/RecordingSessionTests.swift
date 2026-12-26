@@ -13,6 +13,7 @@ struct RecordingSessionTests {
         var onStreamInterrupted: (() -> Void)?
         var saves = 0
         var discards = 0
+        var whileFinalizing: (() -> Void)?
         var stopError: Error?
         var cancelError: Error?
         func elapsedText(at date: Date) -> String { "00:03" }
@@ -24,6 +25,7 @@ struct RecordingSessionTests {
             if let stopError { throw stopError }
             state = .finished
             onStateChange?(state)
+            whileFinalizing?()
             return RecordingResult(
                 url: URL(fileURLWithPath: "/synthetic.mp4"), elapsed: 3,
                 pixelSize: CGSize(width: 10, height: 20), framesWritten: 2, framesDropped: 0,
@@ -153,6 +155,33 @@ struct RecordingSessionTests {
         })
         #expect(!fixture.events.contains { if case .cancelled = $0 { true } else { false } })
         #expect(session.state == .idle && !session.isBusy && fixture.key == nil)
+    }
+
+    @Test func interruptedBeforeRegistrationRejectsReentryDuringFinalization() async throws {
+        let fixture = Fixture()
+        let session = fixture.session
+        fixture.stream.streamError = "early interruption"
+        var checked = false
+        fixture.stream.whileFinalizing = {
+            // The engine has emitted .finished but has not returned its file yet.
+            checked = true
+            #expect(session.state == .finished && session.isBusy && !session.isActive)
+            session.stop()
+            session.cancel()
+            let duplicate = session.begin(displayID: 2, region: nil) { Stream() }
+            #expect(duplicate == nil)
+        }
+        defer { fixture.stream.whileFinalizing = nil }
+        await fixture.start()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while session.isBusy, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(checked && !session.isBusy && fixture.key == nil)
+        #expect(fixture.stream.saves == 1 && fixture.stream.discards == 0)
+        #expect(fixture.events.contains {
+            if case .saved(_, let reason) = $0 { reason == "early interruption" } else { false }
+        })
     }
 
     @Test func interruptedSaveRetainsReasonAndFailedStopResetsState() async {
