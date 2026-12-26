@@ -67,10 +67,11 @@ struct RecordingTests {
         let file = RecordingFile(directory: volume, date: Date(), format: .mov)
         let entry = registry.appendingPathComponent(file.id.uuidString)
         let media = [file.workingURL] + RecordingAudioSource.allCases.map { file.audioURL(for: $0) }
+        let published = file.suggestedURL
         do {
             let lease = try RecordingRecovery.register(file, in: registry)
             for url in media { try Data([1]).write(to: url) }
-            try Data([2]).write(to: file.suggestedURL)
+            try Data([2]).write(to: published)
             try lease.markDiscarded()
             RecordingRecovery.retryDiscarded(in: registry)
             withExtendedLifetime(lease) {}
@@ -85,7 +86,7 @@ struct RecordingTests {
         RecordingRecovery.retryDiscarded(in: registry)
         #expect(!files.fileExists(atPath: entry.path))
         #expect(media.allSatisfy { !files.fileExists(atPath: $0.path) })
-        #expect(try Data(contentsOf: file.suggestedURL) == Data([2]))
+        #expect(try Data(contentsOf: published) == Data([2]))
     }
 
     @Test(arguments: RecordingFormat.allCases)
