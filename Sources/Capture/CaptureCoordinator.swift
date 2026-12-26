@@ -1181,15 +1181,14 @@ final class CaptureCoordinator {
         }
 
         let model = OCRResultModel(items: items)
+        let barcodes = model.barcodeCount
+        let summary = "\(items.count - barcodes) 段文字" + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
 
         if let autoCopyRevision, capturePasteboard.changeCount == autoCopyRevision {
             let pasteboard = capturePasteboard
             pasteboard.clearContents()
             pasteboard.setString(model.text, forType: .string)
-            let barcodes = items.filter { $0.kind == .barcode }.count
-            let texts = items.count - barcodes
-            lastMessage = "已复制 \(texts) 段文字"
-                + (barcodes > 0 ? " · \(barcodes) 个条码" : "")
+            lastMessage = "已复制 \(summary)"
             DebugLog.log("ocr: auto-copied \(items.count) item(s)")
             // No result card is going to stay on screen, so hand the keyboard
             // back now instead of leaving the app active with no front window.
@@ -1200,7 +1199,7 @@ final class CaptureCoordinator {
 
         // If a newer copy won, keep the result available without taking focus.
         let superseded = autoCopyRevision != nil
-        lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(model.summary)"
+        lastMessage = superseded ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
         showResult(items, activating && !superseded)
         playCaptureSoundIfEnabled()
     }

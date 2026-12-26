@@ -53,11 +53,22 @@ struct OCRDeliveryTests {
         #expect(cards.count == 4)
 
         settings.tools.ocrAutoCopy = true
+        let replaced = start()
         let cancelled = start()
         coordinator.cancel()
+        await replaced.value
         await cancelled.value
         #expect(board.changeCount == revision)
         #expect(cards.count == 4)
         #expect(coordinator.lastMessage == "已取消文字识别")
+
+        let barcode = RecognizedItem(kind: .barcode, text: "fixture", confidence: 1)
+        settings.tools.ocrAutoCopy = false
+        await coordinator.startOCR(recognize: { [barcode] }) { result, _ in
+            cards.append(result)
+        }.value
+        #expect(cards.last == [barcode])
+        #expect(coordinator.lastMessage == "识别到 0 段文字 · 1 个条码")
+        #expect(board.changeCount == revision)
     }
 }
