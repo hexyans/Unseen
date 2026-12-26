@@ -49,6 +49,7 @@ python3 Scripts/test-offscreen.py --compare-to .build/offscreen-BASELINE
 | 剪贴板与历史 | `PasteboardMonitor.swift`、`PasteboardWriter.swift`、`AppModel.swift`、`Database.swift`、`History/` |
 | 钉图与相册 | `Pinboard.swift`、`PinStore.swift`、`AlbumStore.swift`、`FolderWatcher.swift`、`WatchedFolder.swift` |
 | 采集、窗口和标注 | `Capture/CaptureCoordinator.swift`、`Capture/ScreenCapture.swift`、`Capture/WindowPicker.swift`、`Capture/AnnotationRenderer.swift` |
+| 长截图确认、采样和拼接 | `Capture/ScrollCaptureSession.swift`、`Capture/ScrollCaptureController.swift`、`Capture/ScrollCapture.swift` |
 | 文件导出与录屏恢复 | `Capture/ScreenshotExport.swift`、`Capture/CaptureFileName.swift`、`Capture/Recorder/` |
 | 多屏坐标和窗口放置 | `DisplayCoordinates.swift`、`Capture/WindowList.swift`、`WindowPlacementLayout.swift`、`WindowResizeService.swift` |
 

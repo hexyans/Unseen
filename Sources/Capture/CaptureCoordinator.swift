@@ -91,24 +91,7 @@ final class CaptureCoordinator {
     private var ocrWindow: OCRResultWindowController?
     private var ocrTask: Task<Void, Never>?
     /// One scrolling-capture session at a time.
-    private var scrollController: ScrollCaptureController?
-    /// The scrolling overlay's view. Kept because the session lives *inside*
-    /// the same panel: the selection, the toolbar and the fixed viewfinder all
-    /// stay visible until the user closes the result.
-    private weak var scrollOverlayView: CaptureOverlayView?
-    private var scrollRegion: CGRect?
-    /// The final image *before* annotations, so a tool action pressed after
-    /// the session has stopped can still bake in the latest drawing.
-    private var scrollFinalRaw: (image: CGImage, scale: CGFloat)?
-    /// A terminal toolbar action that asked for the session to finish first.
-    private var scrollPendingAction: CaptureToolbarAction?
-    /// The confirmation that arrived while the compose was still running.
-    ///
-    /// The session stops sampling before it composes, so for that window its
-    /// `isRunning` is already false while there is no result yet. Return, 完成
-    /// or the shortcut pressed in that window used to close the overlay and
-    /// throw the picture away; they are queued here instead and answered by
-    /// `handleScrollFinished`.
+    private var scroll: ScrollCaptureSession?
     /// Present only while a delayed screenshot counts down.
     private var delayController: DelayCountdownController?
 
@@ -495,7 +478,7 @@ final class CaptureCoordinator {
     /// Draw a region (reusing the normal overlay), then hand the pixels to the
     /// beautify preview window instead of copying them straight away.
     func startBeautify() {
-        guard !isBusy, overlay == nil, scrollController == nil, delayController == nil else {
+        guard !isBusy, overlay == nil, scroll == nil, delayController == nil else {
             DebugLog.log("capture: ignored beautify, already busy")
             return
         }
@@ -629,20 +612,16 @@ final class CaptureCoordinator {
 
     // MARK: - Scrolling capture
 
-    /// The scroll hotkey and menu item are one toggle: start the overlay, stop
-    /// a running session, or close the finished result and start again.
+    /// Repeated presses select, stop, then confirm the current result.
     func startScroll() {
-        if let scrollController {
-            if scrollController.isRunning {
+        if let scroll {
+            if scroll.controller.isRunning {
                 DebugLog.log("capture: stop scroll (hotkey)")
-                finishScroll()
-                return
+                scroll.controller.finish()
+            } else {
+                DebugLog.log("capture: confirm scroll result (hotkey)")
+                scroll.request(.copyClosing)
             }
-            // A stopped result is waiting for confirmation. The shortcut is a
-            // deliberate "I am done", so it delivers instead of throwing the
-            // long image away; a second press starts a fresh selection.
-            DebugLog.log("capture: confirm scroll result (hotkey)")
-            confirmScroll()
             return
         }
         guard !isBusy, overlay == nil, delayController == nil else {
@@ -665,139 +644,53 @@ final class CaptureCoordinator {
         )
     }
 
-    /// A scrolling box was drawn (or redrawn). The overlay stays open; this
-    /// starts the sampler and hands the viewfinder its first state.
     private func beginScroll(_ rect: CGRect, screen: NSScreen, view: CaptureOverlayView) {
-        // A second box during a session replaces it: the old rows were sampled
-        // from a different rectangle and would produce a seam.
-        scrollController?.abandon()
-        scrollController = nil
+        guard let overlay else { return }
+        scroll?.abandon()
+        let session = ScrollCaptureSession(
+            region: rect, screen: screen, preferences: settings.capture, overlay: overlay, view: view
+        ) { [weak self] session, event in
+            guard let self, self.scroll === session else { return }
+            self.handleScrollEvent(event)
+        }
+        scroll = session
+        session.start()
+    }
 
-        scrollOverlayView = view
-        scrollRegion = rect
-        scrollFinalRaw = nil
-        scrollPendingAction = nil
-
-        let controller = ScrollCaptureController(
-            region: rect,
-            screen: screen,
-            interval: settings.capture.scrollCaptureInterval > 0
-                ? settings.capture.scrollCaptureInterval
-                : ScrollCaptureController.defaultInterval,
-            includeCursor: false,
-            maxFrames: settings.capture.scrollCaptureMaxFrames
-        )
-        // The overlay is click-through for the whole scrolling session, so the
-        // page keeps the wheel; the viewfinder's own window stays clickable.
-        // The page's pid is what lets activation travel with the transparency:
-        // a wheel is delivered to the *active* app, so the page has to own it
-        // for the rest of the session.
-        controller.onPassthrough = { [weak self] enabled in
-            self?.overlay?.setScrollPassthrough(
-                enabled,
-                targetPID: self?.scrollController?.targetPID
-            )
-        }
-        // The viewfinder tells the session how big a band it needs, so the
-        // pixel work composes exactly the pixels the pod draws instead of the
-        // whole stitched image.
-        controller.setPreviewBandSize(view.scrollBandSize)
-        view.onScrollPreviewSizeChanged = { [weak controller] size in
-            controller?.setPreviewBandSize(size)
-        }
-        controller.onHint = { [weak self] hint in
-            self?.overlay?.setScrollHint(hint)
-            if let hint { self?.lastMessage = hint }
-        }
-        controller.onUpdate = { [weak self] preview, grew, autoScrolling in
-            guard let self else { return }
-            self.overlay?.updateScrollPreview(
-                preview: preview,
-                phase: grew ? .capturing : .empty,
-                autoScrolling: autoScrolling
-            )
-        }
-        if let rawDump = ProcessInfo.processInfo.environment["UNSEEN_SCROLL_DUMP"],
-           !rawDump.isEmpty {
-            let directory = URL(fileURLWithPath: rawDump, isDirectory: true)
-            try? FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-            var dumpIndex = 0
-            controller.onFrame = { image, outcome, overlap in
-                DebugLog.log("scroll: frame \(dumpIndex) outcome=\(outcome) overlap=\(overlap)")
-                if let data = NSBitmapImageRep(cgImage: image)
-                    .representation(using: .png, properties: [:]) {
-                    try? data.write(to: directory.appendingPathComponent(
-                        String(format: "frame-%03d.png", dumpIndex)))
-                }
-                dumpIndex += 1
+    private func handleScrollEvent(_ event: ScrollCaptureSession.Event) {
+        switch event {
+        case .hint(let hint):
+            lastMessage = hint
+        case .review(let message):
+            lastErrorMessage = nil
+            lastMessage = message
+        case .cancelled(let reason):
+            closeScrollOverlay()
+            if let reason {
+                lastErrorMessage = reason
+                lastMessage = nil
+                NSSound.beep()
+                DebugLog.log("scroll: stopped with message: \(reason)")
+            } else {
+                lastMessage = "已取消滚动截图"
             }
-        }
-        controller.onFinish = { [weak self] image, scale, frames in
-            self?.handleScrollFinished(image, scale: scale, frames: frames)
-        }
-        controller.onCancel = { [weak self] reason in
-            self?.handleScrollCancelled(reason)
-        }
-        scrollController = controller
-        DebugLog.log(
-            "scroll: session begin region=\(NSStringFromRect(rect)) "
-                + "screen=\(screen.localizedName)"
-        )
-        controller.start()
-    }
-
-    private func toggleScrollAuto() {
-        guard let controller = scrollController, controller.isRunning else { return }
-        if controller.isAutoScrolling {
-            controller.stopAutoScroll()
-        } else {
-            controller.startAutoScroll()
+            restoreFocusAfterCapture()
+        case .renderFailed:
+            report(AnnotationRenderError())
+        case .copyCurrent(let shot):
+            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
+            lastErrorMessage = nil
+            lastMessage = "已拷贝当前长图（可继续滚动）"
+            playCaptureSoundIfEnabled()
+            DebugLog.log("scroll: copy-current \(shot.image.width)×\(shot.image.height)")
+        case .deliver(let shot, let action, let region):
+            deliverScroll(shot, action: action, region: region)
         }
     }
 
-    /// The 停止 button, Return, the second hotkey press, or the bottom
-    /// detector all land here.
-    private func finishScroll() {
-        scrollController?.finish()
-    }
-
-    /// 继续 (or a wheel over the finished card): keep the same stitch and pick
-    /// the page up where it stopped.
-    ///
-    /// The finished result is dropped from the coordinator's pending state —
-    /// the user is asking for more page, not for an action on the image they
-    /// just got. The session hands the wheel back to the page itself
-    /// (`resume()` re-asserts click-through + activation), so the overlay keeps
-    /// the same box, the same pod and the same accumulated rows.
-    private func resumeScroll() {
-        guard let controller = scrollController else {
-            DebugLog.log("scroll: resume ignored, no session")
-            return
-        }
-        guard controller.canResume else {
-            DebugLog.log("scroll: resume refused (frame/height ceiling reached)")
-            NSSound.beep()
-            return
-        }
-        scrollPendingAction = nil
-        scrollFinalRaw = nil
-        lastMessage = "继续滚动：长图会接着变长"
-        DebugLog.log("scroll: resume after finish")
-        controller.resume()
-    }
-
-    /// Close the overlay and release the session. Safe after the session has
-    /// finished; a running session is abandoned without reporting.
     private func closeScrollOverlay() {
-        scrollController?.abandon()
-        scrollController = nil
-        scrollOverlayView = nil
-        scrollRegion = nil
-        scrollFinalRaw = nil
-        scrollPendingAction = nil
+        scroll?.abandon()
+        scroll = nil
         if let overlay {
             overlay.close()
             self.overlay = nil
@@ -806,183 +699,33 @@ final class CaptureCoordinator {
         DebugLog.log("scroll: overlay closed")
     }
 
-    private func handleScrollCancelled(_ reason: String?) {
-        scrollController = nil
-        scrollOverlayView = nil
-        scrollRegion = nil
-        scrollFinalRaw = nil
-        scrollPendingAction = nil
-        if let overlay {
-            overlay.close()
-            self.overlay = nil
-        }
-        stopKeyDisplaySession()
-        if let reason {
-            lastErrorMessage = reason
-            lastMessage = nil
-            NSSound.beep()
-            DebugLog.log("scroll: stopped with message: \(reason)")
-        } else {
-            lastMessage = "已取消滚动截图"
-        }
-        restoreFocusAfterCapture()
-    }
-
-    /// Copy the current stitch without stopping. The annotation toolbar's
-    /// 拷贝 is non-terminal by contract, so the session keeps running.
-    private func copyScrollCurrent(_ annotations: [Annotation]) {
-        guard let region = scrollRegion, let controller = scrollController else {
-            NSSound.beep()
-            return
-        }
-        let scale = max(controller.screen.backingScaleFactor, 1)
-        // The live session only keeps an append-only store and a small band;
-        // this one action composes the whole picture on the stitch queue.
-        Task { @MainActor in
-            guard let image = await controller.snapshot() else {
-                NSSound.beep()
-                return
-            }
-            guard scrollController === controller else { return }
-            guard let flattened = scrollDeliverable(
-                image, region: region, scale: scale, annotations: annotations
-            ) else {
-                report(AnnotationRenderError())
-                return
-            }
-            let shot = CapturedScreenshot(image: flattened, scale: scale)
-            ScreenshotExport(decorated(shot)).copy(to: capturePasteboard)
-            lastErrorMessage = nil
-            lastMessage = "已拷贝当前长图（可继续滚动）"
-            playCaptureSoundIfEnabled()
-            DebugLog.log("scroll: copy-current \(shot.image.width)×\(shot.image.height)")
-        }
-    }
-
-    /// A terminal toolbar action. While the session runs, stop first and let
-    /// `handleScrollFinished` deliver; on a finished result, deliver from the
-    /// stored image. Both paths use the ordinary capture delivery so 保存 /
-    /// 另存为 / 贴图 / OCR mean exactly what they mean for a region shot.
-    private func handleScrollAction(
-        _ action: CaptureToolbarAction
-    ) {
-        guard action != .cancel, !action.keepsOverlayOpen else { return }
-        if let controller = scrollController, controller.isRunning {
-            scrollPendingAction = action
-            controller.finish()
-            return
-        }
-        if scrollController?.isComposing == true {
-            scrollPendingAction = action
-            return
-        }
-        guard let raw = scrollFinalRaw, let region = scrollRegion else {
-            NSSound.beep()
-            return
-        }
-        // Annotations may have been drawn after the session stopped; flatten
-        // the current set into the final image at its document positions.
-        let annotations = scrollOverlayView?.finishAnnotationEditing() ?? []
-        guard let flattened = scrollDeliverable(
-            raw.image, region: region, scale: raw.scale, annotations: annotations
-        ) else {
-            report(AnnotationRenderError())
-            return
-        }
-        let shot = CapturedScreenshot(image: flattened, scale: raw.scale)
-        deliverScroll(shot, action: action, region: region)
-    }
-
-    /// The scrolling session stopped on its own (bottom detector), on 停止, on
-    /// Return, or on the shortcut.
-    ///
-    /// Nothing is delivered here. The stitch becomes the *pending* result and
-    /// the overlay goes back to being an ordinary selection with its toolbar:
-    /// the user annotates if they want, then Return (or 完成 / 保存 / 拷贝)
-    /// confirms. That is the same contract as a region shot, and it is the one
-    /// the owner asked for — "回到选区 + 工具栏状态，按 Return 或完成才真正交付".
-    /// Before this, the stop path copied and wrote the file immediately and
-    /// left the finished card on screen, so the picture was already delivered
-    /// before anyone confirmed it.
-    private func handleScrollFinished(_ image: CGImage, scale: CGFloat, frames: Int) {
-        guard scrollOverlayView != nil, scrollRegion != nil else {
-            handleScrollCancelled("滚动截图的选区已丢失。")
-            return
-        }
-        let pending = scrollPendingAction
-        scrollPendingAction = nil
-        scrollFinalRaw = (image, scale)
-        if let pending {
-            // Keep the result and its editor available if composition fails.
-            overlay?.presentScrollResult(image, resumable: scrollController?.canResume ?? false)
-            handleScrollAction(pending)
-            return
-        }
-
-        // 停止 / bottom reached / Return: hold the result. The selection, the
-        // toolbar and the viewfinder stay live so the user can annotate, 继续,
-        // press Return, or press Esc to throw it away.
-        let resumable = scrollController?.canResume ?? false
-        overlay?.presentScrollResult(image, resumable: resumable)
-        let size = CapturedScreenshot(image: image, scale: scale).pointSize
-        let dimensions = "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
-        lastErrorMessage = nil
-        lastMessage = "长图 \(dimensions) · 空格拷贝，回车保存"
-        DebugLog.log(
-            "scroll: awaiting confirmation frames=\(frames) size=\(dimensions) "
-                + "resumable=\(resumable)"
-        )
-    }
-
-    private func confirmScroll() {
-        handleScrollAction(.copyClosing)
-    }
-
     private func deliverScroll(
         _ shot: CapturedScreenshot,
         action: CaptureToolbarAction,
         region: CGRect?
     ) {
-        guard let delivery = CaptureDelivery(action: action) else { return }
-        let surface = overlay
-        surface?.suspendScrollControls()
+        guard let delivery = CaptureDelivery(action: action), let surface = overlay, let session = scroll else { return }
+        surface.suspendScrollControls()
         do {
             try deliver(shot, as: delivery, pinFrame: delivery == .pin ? nil : region)
         } catch is SavePanelCancelled {
+            guard overlay === surface, scroll === session else { return }
             lastMessage = "已取消保存，可继续编辑长图"
             lastErrorMessage = nil
-            surface?.restoreScrollControls()
+            surface.restoreScrollControls()
             return
         } catch {
+            guard overlay === surface, scroll === session else { return }
             report(error)
-            surface?.restoreScrollControls()
+            guard overlay === surface, scroll === session else { return }
+            surface.restoreScrollControls()
             return
         }
+        guard overlay === surface, scroll === session else { return }
         closeScrollOverlay()
         if delivery != .ocr {
             restoreFocusAfterCapture()
         }
-    }
-
-    /// Apply edits at their document positions before the export decoration.
-    private func scrollDeliverable(
-        _ image: CGImage,
-        region: CGRect,
-        scale: CGFloat,
-        annotations: [Annotation]
-    ) -> CGImage? {
-        flattenScrollAnnotations(image, region: region, scale: scale, annotations: annotations)
-    }
-
-    private func flattenScrollAnnotations(
-        _ image: CGImage,
-        region: CGRect,
-        scale: CGFloat,
-        annotations: [Annotation]
-    ) -> CGImage? {
-        AnnotationRenderer.flattened(base: image, annotations: annotations,
-                                     referencePointSize: region.size,
-                                     viewportHeight: Int((region.height * scale).rounded()))
     }
 
     // MARK: - Delayed screenshot
@@ -996,7 +739,7 @@ final class CaptureCoordinator {
             delayController.cancel()
             return
         }
-        guard !isBusy, overlay == nil, scrollController == nil else {
+        guard !isBusy, overlay == nil, scroll == nil else {
             DebugLog.log("capture: ignored delay, already busy")
             return
         }
@@ -1026,7 +769,7 @@ final class CaptureCoordinator {
     /// Highlight every capturable window, let the user click several, then
     /// composite them at their screen positions.
     func startMultiWindow() {
-        guard !isBusy, overlay == nil, scrollController == nil, delayController == nil else {
+        guard !isBusy, overlay == nil, scroll == nil, delayController == nil else {
             DebugLog.log("capture: ignored multi-window, already busy")
             return
         }
@@ -1040,7 +783,7 @@ final class CaptureCoordinator {
     /// Region selection pre-filled with the configured width/height, centred on
     /// the screen under the mouse. Still fully adjustable before confirming.
     func startPreset() {
-        guard !isBusy, overlay == nil, scrollController == nil, delayController == nil else {
+        guard !isBusy, overlay == nil, scroll == nil, delayController == nil else {
             DebugLog.log("capture: ignored preset, already busy")
             return
         }
@@ -1088,7 +831,7 @@ final class CaptureCoordinator {
             DebugLog.log("recording: ignored region request, already recording")
             return
         }
-        guard !isBusy, overlay == nil, scrollController == nil, delayController == nil else {
+        guard !isBusy, overlay == nil, scroll == nil, delayController == nil else {
             DebugLog.log("recording: ignored region request, already busy")
             return
         }
@@ -1111,7 +854,7 @@ final class CaptureCoordinator {
         guard !isBusy,
               colorPicker == nil,
               delayController == nil,
-              scrollController == nil else {
+              scroll == nil else {
             DebugLog.log("recording: ignored start, another capture surface is open")
             return
         }
@@ -1532,33 +1275,14 @@ final class CaptureCoordinator {
             self.stopKeyDisplaySession()
             self.capturePickedWindowNow(windowID, snapshot: snapshot)
         }
-        controller.onScrollSessionStarted = { [weak self] rect, screen, view in
-            guard let self else { return }
-            // Deliberately does NOT clear `overlay`: the panels are the
-            // scrolling interface now.
+        controller.onScrollSessionStarted = { [weak self, weak controller] rect, screen, view in
+            guard let self, let controller, self.overlay === controller else { return }
             self.beginScroll(rect, screen: screen, view: view)
         }
-        controller.onScrollToggleAuto = { [weak self] in self?.toggleScrollAuto() }
-        controller.onScrollStop = { [weak self] in self?.finishScroll() }
-        controller.onScrollConfirm = { [weak self] in self?.confirmScroll() }
-        controller.onScrollClose = { [weak self] in
-            self?.closeScrollOverlay()
-            self?.restoreFocusAfterCapture()
-        }
-        controller.onScrollResume = { [weak self] in self?.resumeScroll() }
-        controller.onScrollAction = { [weak self] action in self?.handleScrollAction(action) }
-        controller.onScrollCopyCurrent = { [weak self] annotations in
-            self?.copyScrollCurrent(annotations)
-        }
-        controller.onScrollRegionCommitted = { [weak self] rect, _ in
-            guard let self, let controller = self.scrollController,
-                  controller.isRunning else { return }
-            self.scrollRegion = rect
-            controller.updateRegion(rect)
-        }
-        controller.onScrollControlWheel = { [weak self] event in self?.scrollController?.forwardControlWheel(event) }
-        controller.onScrollWheel = { [weak self] event in
-            self?.scrollController?.forwardWheel(event)
+        controller.onScrollClose = { [weak self, weak controller] in
+            guard let self, let controller, self.overlay === controller else { return }
+            self.closeScrollOverlay()
+            self.restoreFocusAfterCapture()
         }
         controller.onBeautifyRegionConfirmed = { [weak self] rect, snapshot in
             guard let self else { return }
@@ -1566,17 +1290,11 @@ final class CaptureCoordinator {
             self.stopKeyDisplaySession()
             self.beginBeautify(rect, snapshot: snapshot)
         }
-        controller.onCancelled = { [weak self] in
-            guard let self else { return }
-            // Esc / right-click closes the scrolling UI too; the session must
-            // not keep sampling an overlay that no longer exists.
-            let hadScroll = self.scrollController != nil
-            self.scrollController?.abandon()
-            self.scrollController = nil
-            self.scrollOverlayView = nil
-            self.scrollRegion = nil
-            self.scrollFinalRaw = nil
-            self.scrollPendingAction = nil
+        controller.onCancelled = { [weak self, weak controller] in
+            guard let self, let controller, self.overlay === controller else { return }
+            let hadScroll = self.scroll != nil
+            self.scroll?.abandon()
+            self.scroll = nil
             self.overlay = nil
             self.stopKeyDisplaySession()
             DebugLog.log("capture: cancelled scroll=\(hadScroll)")
@@ -1606,7 +1324,7 @@ final class CaptureCoordinator {
                        startsInWindowPick: windowMode, panelsForTestingOn: screen, testSnapshot: snapshot)
     }
 
-    var scrollSessionForTesting: ScrollCaptureController? { scrollController }
+    var scrollSessionForTesting: ScrollCaptureController? { scroll?.controller }
 
     /// Self-test hook: the shipping region-recording entry point with its real
     /// panels and every production callback, for the end-to-end 录制中 test.

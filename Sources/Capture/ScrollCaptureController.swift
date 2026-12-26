@@ -222,7 +222,7 @@ final class ScrollCaptureController {
     private let prepareReader: PrepareReader?
     private var frameSignal: AsyncStream<Void>.Continuation?
     private var readFrame: FrameReader?
-    private var generation = UUID()
+    private(set) var generation = UUID()
     private var rejectedFrames = 0
     private var autoStartPending = false
     private var awaitingResumedViewport = false

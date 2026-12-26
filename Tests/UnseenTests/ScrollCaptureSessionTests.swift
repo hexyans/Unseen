@@ -1,0 +1,63 @@
+import CoreGraphics
+import Testing
+@testable import Unseen
+
+struct ScrollCaptureSessionTests {
+    private func screenshot() throws -> CapturedScreenshot {
+        let bitmap = try #require(CGContext(
+            data: nil, width: 10, height: 90, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        return CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 2)
+    }
+
+    @Test func confirmationDuringCompositionUsesLastActionOnce() throws {
+        var state = ScrollConfirmation.collecting(nil)
+        #expect(state.request(.copyClosing) == .stop)
+        #expect(state.request(.saveAs) == .wait)
+        #expect(state.request(.copyKeeping) == .ignore)
+        #expect(state.request(.cancel) == .ignore)
+        let shot = try screenshot()
+        #expect(state.completed(shot) == .deliver(.saveAs))
+        #expect(state.completed(shot) == .ignore)
+        guard case .editing(let original) = state else {
+            Issue.record("Save As must retain an editable original")
+            return
+        }
+        #expect(original.image === shot.image && original.scale == shot.scale)
+        #expect(state.request(.ocr) == .deliver(.ocr))
+        #expect(state.request(.pin) == .deliver(.pin))
+    }
+
+    @Test func ordinaryStopOnlyPresentsAndResumeReleasesTheOldImage() throws {
+        var state = ScrollConfirmation.collecting(nil)
+        let first = try screenshot()
+        #expect(state.completed(first) == .review)
+        #expect(state.request(.copyKeeping) == .ignore)
+        state.resume()
+        #expect(state.request(.save) == .stop)
+        let second = try screenshot()
+        #expect(state.completed(second) == .deliver(.save))
+        guard case .editing(let current) = state else {
+            Issue.record("missing second image")
+            return
+        }
+        #expect(current.image === second.image && current.image !== first.image)
+    }
+
+    @Test func resumingBeforeCompositionReturnsClearsThePendingExport() throws {
+        var state = ScrollConfirmation.collecting(nil)
+        #expect(state.request(.save) == .stop)
+        state.resume()
+        #expect(state.completed(try screenshot()) == .review)
+    }
+
+    @Test func discardedSessionIgnoresLateResultAndFurtherCommands() throws {
+        var state = ScrollConfirmation.collecting(nil)
+        #expect(state.request(.pin) == .stop)
+        state = .discarded
+        state.resume()
+        #expect(state.completed(try screenshot()) == .ignore)
+        #expect(state.request(.save) == .ignore)
+    }
+}
