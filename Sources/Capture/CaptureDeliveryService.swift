@@ -25,12 +25,38 @@ struct SavePanelCancelled: LocalizedError {
     var errorDescription: String? { "已取消保存。" }
 }
 
+/// A rejected clipboard write does not invalidate an already published file.
+struct ScreenshotCopyFailure: LocalizedError {
+    let savedURL: URL?
+
+    var errorDescription: String? {
+        if let savedURL { return "截图已保存到 \(savedURL.lastPathComponent)，但未能拷贝到剪贴板。" }
+        return "无法将截图拷贝到剪贴板，请重试。"
+    }
+}
+
+@MainActor
+protocol CapturePasteboard: ClipboardDestination {
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: CapturePasteboard {}
+
+extension CapturePasteboard {
+    func writeOCRText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        clearContents()
+        return setString(text, forType: .string)
+    }
+}
+
 /// A delivery owns its rendered output until the last destination has consumed it.
 /// The coordinator manages presentation, sound and the lifetime of the editor.
 @MainActor
 struct CaptureDeliveryService {
     enum Outcome {
         case completed(String)
+        case savedWithoutCopy(URL)
         case recognize(CapturedScreenshot)
     }
 
@@ -41,10 +67,10 @@ struct CaptureDeliveryService {
     private let preferences: CapturePreferences
     private let directory: () -> URL
     private let prepare: Prepare
-    private let copy: (ScreenshotExport) -> Void
+    private let copy: (ScreenshotExport) throws -> Void
     private let pin: ((NSImage, CGRect?) -> Bool)?
 
-    init(settings: AppSettings, prepare: Prepare? = nil, copy: @escaping (ScreenshotExport) -> Void,
+    init(settings: AppSettings, prepare: Prepare? = nil, copy: @escaping (ScreenshotExport) throws -> Void,
          pin: ((NSImage, CGRect?) -> Bool)? = nil) {
         preferences = settings.capture
         directory = { settings.captureDirectory }
@@ -64,7 +90,7 @@ struct CaptureDeliveryService {
         try validate(isCurrent)
         let output = try await prepare(shot, preferences.screenshotDecoration, .clipboard)
         try validate(isCurrent)
-        copy(output)
+        try copy(output)
     }
 
     /// Snapshot the optional second destination before yielding. Copy first,
@@ -75,9 +101,13 @@ struct CaptureDeliveryService {
         let folder = preferences.instantCaptureAlsoSave ? directory() : nil
         let clipboard = try await prepare(shot, style, .clipboard)
         try Task.checkCancellation()
-        copy(clipboard)
-
-        guard let folder else { return nil }
+        // An optional file is still useful when the clipboard refuses the image.
+        let copyResult = Result { try copy(clipboard) }
+        guard let folder else {
+            try copyResult.get()
+            return nil
+        }
+        let saved: URL?
         do {
             let export: ScreenshotExport
             if format == .png {
@@ -90,11 +120,13 @@ struct CaptureDeliveryService {
                 )
             }
             try Task.checkCancellation()
-            return try export.saveNew(in: folder, format: format)
+            saved = try export.saveNew(in: folder, format: format)
         } catch {
             DebugLog.log("instant: save failed: \(error.localizedDescription)")
-            return nil
+            saved = nil
         }
+        if case .failure = copyResult { throw ScreenshotCopyFailure(savedURL: saved) }
+        return saved
     }
 
     func deliver(
@@ -135,7 +167,8 @@ struct CaptureDeliveryService {
                 url = target
             }
             if alsoCopy {
-                copy(export)
+                do { try copy(export) }
+                catch { return .savedWithoutCopy(url) }
                 return .completed("已保存到 \(url.lastPathComponent)，并拷贝到剪贴板")
             }
             return .completed("已保存到 \(url.lastPathComponent)")
