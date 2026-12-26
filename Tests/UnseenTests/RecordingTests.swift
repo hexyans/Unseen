@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Unseen
@@ -55,6 +56,39 @@ struct RecordingTests {
         #expect(try Data(contentsOf: record) == bytes)
     }
 
+    @MainActor @Test func discardedRecordingRetriesWhenStorageReturns() async throws {
+        let folder = try makeTestDirectory()
+        let files = FileManager.default
+        defer { try? files.removeItem(at: folder) }
+        let registry = folder.appendingPathComponent("recovery")
+        let volume = folder.appendingPathComponent("volume")
+        let detached = folder.appendingPathComponent("detached")
+        try files.createDirectory(at: volume, withIntermediateDirectories: true)
+        let file = RecordingFile(directory: volume, date: Date(), format: .mov)
+        let entry = registry.appendingPathComponent(file.id.uuidString)
+        let media = [file.workingURL] + RecordingAudioSource.allCases.map { file.audioURL(for: $0) }
+        let published = file.suggestedURL
+        do {
+            let lease = try RecordingRecovery.register(file, in: registry)
+            for url in media { try Data([1]).write(to: url) }
+            try Data([2]).write(to: published)
+            try lease.markDiscarded()
+            RecordingRecovery.retryDiscarded(in: registry)
+            withExtendedLifetime(lease) {}
+            #expect(files.fileExists(atPath: entry.path))
+        }
+        #expect(await !RecordingRecovery.hasPending(in: registry))
+        #expect(media.allSatisfy { files.fileExists(atPath: $0.path) })
+        try files.moveItem(at: volume, to: detached)
+        RecordingRecovery.retryDiscarded(in: registry)
+        #expect(files.fileExists(atPath: entry.path))
+        try files.moveItem(at: detached, to: volume)
+        RecordingRecovery.retryDiscarded(in: registry)
+        #expect(!files.fileExists(atPath: entry.path))
+        #expect(media.allSatisfy { !files.fileExists(atPath: $0.path) })
+        #expect(try Data(contentsOf: published) == Data([2]))
+    }
+
     @Test(arguments: RecordingFormat.allCases)
     func publishesWithoutReplacingEarlierClips(_ format: RecordingFormat) throws {
         let folder = try makeTestDirectory()
@@ -69,4 +103,30 @@ struct RecordingTests {
         #expect(try Data(contentsOf: original) == Data([1]))
         #expect(!FileManager.default.fileExists(atPath: file.workingURL.path))
     }
+}
+
+@MainActor
+@Test func recordingRecoveryMenus() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    let delegate = AppDelegate()
+    func status() -> NSMenu { AppMenuBuilder.statusMenu(settings: settings, target: delegate) }
+    let menu = status()
+    let action = #selector(AppDelegate.recoverRecordingFromMenu)
+    let item = try #require(menu.items.first { $0.action == action })
+    let capture = try #require(AppMenuBuilder.captureMenu(delegate: delegate).submenu)
+    let other = try #require(capture.items.first { $0.action == action })
+    #expect(item.isHidden && other.isHidden)
+    delegate.recoveryMenu.setAvailable(true)
+    #expect(!item.isHidden && !other.isHidden)
+    let rebuilt = status()
+    let replacement = try #require(rebuilt.items.first { $0.action == action })
+    #expect(!replacement.isHidden)
+    settings.setMenuBarEntry(.recording, hidden: true)
+    #expect(!status().items.contains { $0.action == action })
+    #expect(!other.isHidden)
+    delegate.recoveryMenu.setAvailable(false)
+    #expect(replacement.isHidden && other.isHidden)
 }

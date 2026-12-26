@@ -19519,10 +19519,14 @@ enum OverlaySelfTest {
                     let fragment = fixtures.appendingPathComponent("separate.\(format.fileExtension)-\(audio.rawValue).mp4")
                     try files.copyItem(at: fragment, to: session.audioURL(for: audio))
                 }
+                let activeVisible = await RecordingRecovery.hasPending(in: registry)
+                check("recovery: \(format.rawValue) menu visibility (active)", !activeVisible)
                 let active = await RecordingRecovery.pending(in: registry)
                 check("recovery: \(format.rawValue) never offers a writer whose lease is held", live != nil && active.isEmpty)
                 live = nil
 
+                let pendingVisible = await RecordingRecovery.hasPending(in: registry)
+                check("recovery: \(format.rawValue) menu visibility (pending)", pendingVisible)
                 let pending = await RecordingRecovery.pending(in: registry)
                 guard let candidate = pending.first, pending.count == 1 else {
                     check("recovery: \(format.rawValue) can read fragments after its writer was killed", false)
@@ -19540,6 +19544,8 @@ enum OverlaySelfTest {
                 let audio = try await asset.loadTracks(withMediaType: .audio)
                 let duration = try await asset.load(.duration).seconds
                 let preserved = try Data(contentsOf: original) == collision
+                let afterVisible = await RecordingRecovery.hasPending(in: registry)
+                check("recovery: \(format.rawValue) menu visibility (after)", !afterVisible)
                 let after = await RecordingRecovery.pending(in: registry)
                 check("recovery: \(format.rawValue) publishes one playable movie without overwriting an existing file",
                       video.count == 1 && audio.count == 1 && abs(duration - candidate.duration) < 0.1

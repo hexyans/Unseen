@@ -13,6 +13,7 @@ final class AppContainer {
     private lazy var windowResizePanel = WindowResizePanel()
     private lazy var windowPlacement = WindowPlacementController(report: AppContainer.reportPlacementError)
     private var isRecoveringRecording = false
+    var onRecoveryChanged: (() -> Void)?
     var onMenuChanged: (() -> Void)?
 
     init() {
@@ -163,7 +164,10 @@ final class AppContainer {
         isRecoveringRecording = true
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isRecoveringRecording = false }
+            defer {
+                self.isRecoveringRecording = false
+                self.onRecoveryChanged?()
+            }
             let candidates = await RecordingRecovery.pending()
             let alert = NSAlert()
             alert.messageText = "恢复上次录屏"
