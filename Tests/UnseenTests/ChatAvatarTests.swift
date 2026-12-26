@@ -422,6 +422,30 @@ struct ChatAvatarTests {
         #expect(masks == [avatar])
     }
 
+    @Test func darkPaneFadingInwardIsNotAWindowShadow() throws {
+        let c = try #require(CGContext(data: nil, width: 864, height: 384, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: 384)
+        c.scaleBy(x: 1, y: -1)
+        let pane = CGRect(x: 32, y: 32, width: 800, height: 320)
+        c.addPath(CGPath(roundedRect: pane, cornerWidth: 12, cornerHeight: 12, transform: nil))
+        c.clip()
+        let colors = [CGColor(gray: 0, alpha: 0.4), CGColor(gray: 0, alpha: 0.12)]
+        let gradient = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1]))
+        c.drawLinearGradient(gradient, start: CGPoint(x: 32, y: 32), end: CGPoint(x: 152, y: 32),
+                             options: [.drawsAfterEndLocation])
+        let avatar = CGRect(x: 48, y: 92, width: 44, height: 44)
+        c.setFillColor(gray: 0.88, alpha: 1)
+        c.addPath(CGPath(roundedRect: avatar, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        let name = CGRect(x: 106, y: 95, width: 84, height: 14)
+        let preview = CGRect(x: 106, y: 122, width: 110, height: 12)
+        let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: [name, preview])
+        #expect(masks.contains { $0.contains(avatar.insetBy(dx: 1, dy: 1)) })
+        #expect(masks.contains(name))
+        #expect(!masks.contains { $0.intersects(preview) })
+    }
+
     @Test(arguments: [false, true], [0.12, 0.25, 0.4, 0.6, 0.8, 0.95])
     func translucentPaneRetainsOpaqueAvatars(single: Bool, alpha: Double) throws {
         try checkTranslucentPane(single: single, alpha: alpha, gradient: false)

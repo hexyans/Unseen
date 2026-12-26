@@ -145,11 +145,14 @@ enum PrivacyScan {
         }
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
-            // A rounded edge can span two samples after downscaling.
-            let after = length - 1 - offset
-            return fades(i, toward: step, available: after) || fades(i-step, toward: -step, available: offset-1)
-                || (after > 0 && fades(i+step, toward: step, available: after-1))
-                || (offset > 1 && fades(i-2*step, toward: -step, available: offset-2))
+            // A shadow fades toward the nearest edge of the screenshot.
+            // A rounded corner may cover two pixels after downscaling.
+            let leading = offset <= length / 2
+            let outer = leading ? i - step : i
+            let direction = leading ? -step : step
+            let remaining = leading ? offset - 1 : length - 1 - offset
+            return fades(outer, toward: direction, available: remaining)
+                || (remaining > 0 && fades(outer + direction, toward: direction, available: remaining - 1))
         }
         var firstVisible = h, lastVisible = -1
         for y in 0..<h {
