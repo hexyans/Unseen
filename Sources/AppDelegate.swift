@@ -28,7 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         applyHotKeys()
         AppMenuBuilder.install(appName: "Unseen", delegate: self)
-        recoveryMenu.refresh()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(recordingStorageAvailable),
+            name: NSWorkspace.didMountNotification, object: nil
+        )
+        recordingStorageAvailable()
         applyActivationPolicy()
         model.permissions.refreshAccessibilityStatus()
         DebugLog.log("accessibility trusted at launch: \(model.permissions.accessibilityTrusted)")
@@ -58,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if ProcessInfo.processInfo.environment["UNSEEN_DEBUG"] != nil {
             scheduleDebugProbe()
         }
+    }
+
+    @objc private func recordingStorageAvailable() {
+        RecordingRecovery.retryDiscarded()
+        recoveryMenu.refresh()
     }
 
     @objc private func applicationBecameActive() {

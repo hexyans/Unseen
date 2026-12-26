@@ -56,6 +56,38 @@ struct RecordingTests {
         #expect(try Data(contentsOf: record) == bytes)
     }
 
+    @MainActor @Test func discardedRecordingRetriesWhenStorageReturns() async throws {
+        let folder = try makeTestDirectory()
+        let files = FileManager.default
+        defer { try? files.removeItem(at: folder) }
+        let registry = folder.appendingPathComponent("recovery")
+        let volume = folder.appendingPathComponent("volume")
+        let detached = folder.appendingPathComponent("detached")
+        try files.createDirectory(at: volume, withIntermediateDirectories: true)
+        let file = RecordingFile(directory: volume, date: Date(), format: .mov)
+        let entry = registry.appendingPathComponent(file.id.uuidString)
+        let media = [file.workingURL] + RecordingAudioSource.allCases.map { file.audioURL(for: $0) }
+        do {
+            let lease = try RecordingRecovery.register(file, in: registry)
+            for url in media { try Data([1]).write(to: url) }
+            try Data([2]).write(to: file.suggestedURL)
+            try lease.markDiscarded()
+            RecordingRecovery.retryDiscarded(in: registry)
+            withExtendedLifetime(lease) {}
+            #expect(files.fileExists(atPath: entry.path))
+        }
+        #expect(await !RecordingRecovery.hasPending(in: registry))
+        #expect(media.allSatisfy { files.fileExists(atPath: $0.path) })
+        try files.moveItem(at: volume, to: detached)
+        RecordingRecovery.retryDiscarded(in: registry)
+        #expect(files.fileExists(atPath: entry.path))
+        try files.moveItem(at: detached, to: volume)
+        RecordingRecovery.retryDiscarded(in: registry)
+        #expect(!files.fileExists(atPath: entry.path))
+        #expect(media.allSatisfy { !files.fileExists(atPath: $0.path) })
+        #expect(try Data(contentsOf: file.suggestedURL) == Data([2]))
+    }
+
     @Test(arguments: RecordingFormat.allCases)
     func publishesWithoutReplacingEarlierClips(_ format: RecordingFormat) throws {
         let folder = try makeTestDirectory()

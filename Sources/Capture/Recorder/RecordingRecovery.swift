@@ -99,6 +99,23 @@ enum RecordingRecovery {
         return false
     }
 
+    // A cancelled recording never makes the recovery menu visible. Retry
+    // interrupted discards independently when storage becomes available.
+    static func retryDiscarded(in root: URL? = nil) {
+        let entries = (try? FileManager.default.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
+        for directory in entries {
+            guard let lease = try? Lease(directory: directory), lease.discarded,
+                  let file = registeredFile(in: directory) else { continue }
+            cleanDiscarded(file, lease: lease)
+        }
+    }
+
+    private static func cleanDiscarded(_ file: RecordingFile, lease: Lease) {
+        guard FileManager.default.fileExists(atPath: file.directory.path),
+              (try? removeWorkingFiles(for: file)) != nil else { return }
+        lease.clear()
+    }
+
     static func pending(in root: URL? = nil) async -> [Candidate] {
         let files = FileManager.default
         let entries = (try? files.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
@@ -108,10 +125,7 @@ enum RecordingRecovery {
                   let file = registeredFile(in: directory) else { continue }
             defer { withExtendedLifetime(lease) {} }
             if lease.discarded {
-                // A disconnected destination can be retried when it returns.
-                if files.fileExists(atPath: file.directory.path), (try? removeWorkingFiles(for: file)) != nil {
-                    lease.clear()
-                }
+                cleanDiscarded(file, lease: lease)
                 continue
             }
             guard files.fileExists(atPath: file.workingURL.path),
