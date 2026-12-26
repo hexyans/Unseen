@@ -50,7 +50,7 @@ enum AnnotationRenderer {
     ) {
         guard renderSize.width > 0, renderSize.height > 0 else { return }
 
-        for annotation in annotations {
+        for annotation in annotations where !annotation.isPrivacyMask {
             guard annotation.points.count >= 2, annotation.effectiveAlpha > 0 else { continue }
             // A fine stroke can be a fraction of a pixel at the current scale.
             // Preserve the one-pixel fallback for older zero-width strokes.
@@ -134,6 +134,32 @@ enum AnnotationRenderer {
                     scale: scale,
                     in: context
                 )
+            }
+        }
+
+        // Paint last so a later manual mosaic sampling the original cannot reveal masked pixels.
+        for mask in annotations where mask.isPrivacyMask {
+            for i in stride(from: 1, to: mask.points.count, by: 2) {
+                let box = rect(from: mask.points[i-1], to: mask.points[i])
+                let area = box.applying(CGAffineTransform(scaleX: renderSize.width, y: renderSize.height))
+                drawPrivacyTiles(area, scale: scale, in: context)
+            }
+        }
+    }
+
+    private static func drawPrivacyTiles(_ area: CGRect, scale: CGFloat, in context: CGContext) {
+        let box = area.integral
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setShouldAntialias(false)
+        context.clip(to: box)
+        let side = max(4, (6 * scale).rounded())
+        for row in 0..<Int(ceil(box.height / side)) {
+            for col in 0..<Int(ceil(box.width / side)) {
+                let shade = (row * 7 + col * 3 + row * col) % 5
+                context.setFillColor(gray: 0.21 + CGFloat(shade) * 0.055, alpha: 1)
+                context.fill(CGRect(x: box.minX + CGFloat(col) * side, y: box.minY + CGFloat(row) * side,
+                                    width: side, height: side))
             }
         }
     }

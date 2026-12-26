@@ -467,6 +467,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbar.onToolSelected = { [weak self] tool in
             self?.selectTool(tool)
         }
+        if !scrollMode && !recordingMode && !windowConfirmationOnly {
+            toolbar.onPrivacyScan = { [weak self] chat in self?.scanPrivacy(chat: chat) }
+        }
         toolbar.onUndo = { [weak self] in
             self?.undoAnnotation()
         }
@@ -816,7 +819,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// would hide the toolbar behind the user's next move. A dragged box keeps
     /// iShot's delayed reveal.
     private func layoutCommittedChrome(for rect: CGRect, revealImmediately: Bool) {
-        toolbar.canStartScroll = onStartScroll != nil && selectionBorder.hasSelection && !isScrollActive
+        toolbar.canStartScroll = canStartScroll
         if toolbarSuppressed {
             cancelToolbarReveal()
             toolbar.isHidden = true
@@ -1454,6 +1457,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard privacyReview == nil else { return }
         pendingToolbarControlTap = false
         cancelRegionHover()
         // The panels are click-through for a live recording; if an event does
@@ -2415,7 +2419,44 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         layoutSelection()
     }
 
+    private var hasPrivacyMask: Bool { annotationStore.annotations.contains { $0.isPrivacyMask } }
+
+    private var canStartScroll: Bool {
+        onStartScroll != nil && selectionBorder.hasSelection && !isScrollActive && !hasPrivacyMask
+    }
+
+    private var privacyReview: PrivacyReviewView?
+
+    private func scanPrivacy(chat: Bool) {
+        guard privacyReview == nil, !scrollMode, !isScrollActive, !recordingMode else { return }
+        selectTool(.move)
+        guard let rect = committedRect, !rect.isEmpty else { return }
+        let image: CGImage?
+        if let recovered = annotationCanvas.recoveredRegion, recovered.rect == rect {
+            image = recovered.image
+        } else if let base = annotationCanvas.mosaicBaseImage {
+            image = CaptureOverlayController.crop(CapturedScreenshot(image: base, scale: 1),
+                                                  localRect: rect, screenSize: bounds.size)
+        } else {
+            image = nil
+        }
+        let review = PrivacyReviewView(frame: bounds, selection: rect)
+        review.onFinish = { [weak self] regions in
+            guard let self else { return }
+            self.privacyReview?.removeFromSuperview()
+            self.privacyReview = nil
+            if self.committedRect == rect, !regions.isEmpty {
+                self.annotationStore.add(.privacyMask(regions))
+            }
+        }
+        privacyReview = review
+        addSubview(review)
+        window?.makeFirstResponder(self)
+        review.start(image: image, chat: chat)
+    }
+
     private func annotationsChanged() {
+        toolbar.canStartScroll = canStartScroll
         annotationCanvas.annotations = annotationStore.annotations
         let review: ScrollPreviewPod.Review?
         if let image = reviewImage, let rect = committedRect, reviewViewportRows > 0 {
@@ -2458,6 +2499,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard privacyReview == nil else { return }
         guard !isRecordingLive else { return }
         // A coalesced move may already be behind the native cursor when
         // AppKit delivers it. Only hover samples the latest position; clicks
@@ -2719,6 +2761,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     // MARK: - Keyboard
 
     override func keyDown(with event: NSEvent) {
+        if let privacyReview {
+            if event.keyCode == 53 { privacyReview.cancel() }
+            if event.keyCode == 36 || event.keyCode == 76 { privacyReview.apply() }
+            return
+        }
         // If Carbon couldn't claim Return, the focused overlay can still
         // request a save. Only the recorder may tear down the live selection.
         if isRecordingLive {
@@ -2897,6 +2944,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if let privacyReview { privacyReview.cancel(); return }
         guard !isRecordingLive else { return }
         if sizeEditActive {
             cancelSizeEdit()
@@ -2972,6 +3020,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func toolbarAction(_ action: CaptureToolbarAction) {
+        guard privacyReview == nil else { return }
         dismissStickerPicker()
         if action == .cancel {
             cancelSizeEdit()
@@ -3141,7 +3190,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Full window selections can use the window's actual alpha contour.
     /// Partial selections still sample the display at their selected bounds.
     func wholeWindowID(for rect: CGRect) -> CGWindowID? {
-        guard allowsWindowPick, !windowConfirmationOnly else { return nil }
+        // A live isolated window may have changed since the user reviewed the display crop.
+        guard !hasPrivacyMask, allowsWindowPick, !windowConfirmationOnly else { return nil }
         if let selectedWindowCrop, selectedWindowCrop.rect == rect { return selectedWindowCrop.windowID }
         let pixel = selectionBorder.pixelSide
         func matches(_ frame: CGRect) -> Bool {
