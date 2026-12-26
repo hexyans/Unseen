@@ -10227,6 +10227,11 @@ enum OverlaySelfTest {
             check("settings: sidebar exposes its native vertical scroll view", false)
             return
         }
+        let rows = NavItem.groups.flatMap(\.1).count
+        let expectedHeight = HomeLayout.columnInset + CGFloat(rows) * HomeLayout.navigationHeight
+        let actualHeight = sidebar.documentView?.bounds.height ?? 0
+        check("settings: accessibility groups leave no extra gap between sidebar rows",
+              abs(actualHeight - expectedHeight) < 1, "height=\(actualHeight) expected=\(expectedHeight)")
         scroll(sidebar, fraction: 0)
         let initial = sidebar.documentVisibleRect.minY
         scroll(sidebar, fraction: 0.5)
@@ -10272,7 +10277,7 @@ enum OverlaySelfTest {
                 check("settings: \(page.title) has a native middle-column scroll view", false)
             }
         }
-        let shortcutRow = GroupRow(symbol: "keyboard", title: "调整窗口大小") {
+        let shortcutRow = GroupRow(symbol: "keyboard", title: HotKeyBindingID.windowPlacement.title) {
             Color.clear.frame(width: HotKeyListMetrics.shortcutColumn + HotKeyListMetrics.controlGap + HotKeyListMetrics.defaultColumn, height: 28)
         }
         .environment(\.usesAdaptiveSettingsRows, true)
@@ -10330,14 +10335,14 @@ enum OverlaySelfTest {
             "rows=\(listedRows.map(\.rawValue))"
         )
         check(
-            "settings: 截图 is the first row in the left column",
-            NavItem.groups.first?.0 == "截图与录屏" && NavItem.groups.first?.1.first == .capture,
+            "settings: 历史记录 opens at the top of the left column",
+            NavItem.groups.first?.0 == "资料库" && listedRows.first == .history,
             "first=\(NavItem.groups.first?.0 ?? "-") "
                 + "rows=\(NavItem.groups.first?.1.map(\.rawValue) ?? [])"
         )
         check(
-            "settings: capture, auxiliary tools, library and application settings have distinct groups",
-            NavItem.groups.map(\.0) == ["截图与录屏", "辅助工具", "资料库", "应用设置"],
+            "settings: library, capture, auxiliary tools and application settings keep their navigation order",
+            NavItem.groups.map(\.0) == ["资料库", "截图与录屏", "辅助工具", "应用设置"],
             "order=\(NavItem.groups.map(\.0))"
         )
         check(
@@ -10696,13 +10701,7 @@ enum OverlaySelfTest {
                     == ["标注工具", "截图", "工具", "应用"],
             "groups=\(SettingsSection.hotkeys.pageGroups.map(\.id))"
         )
-        // 2026-10-24 width pass, part two: every page now shares ONE middle
-        // column. 历史记录/钉图 (292) and 截图 (272) used to differ from the
-        // settings pages (260); the three cards visibly changed width when the
-        // owner switched sections. The sidebar is frozen at 182 pt (the
-        // owner's standing requirement) and the right pane is the flexible
-        // remainder, so 182 / 260 / 538 at the owner's saved 1020 pt window is
-        // the same on 通用, 快捷键, 截图 and 历史记录.
+        // The fixed sidebar and middle column leave the remaining width for detail.
         let paneWidthAt1020: (CGFloat) -> CGFloat = { middle in
             1020 - 2 * MainColumnMetrics.outerPadding
                 - MainColumnMetrics.navigation
@@ -10710,11 +10709,11 @@ enum OverlaySelfTest {
                 - middle
         }
         check(
-            "settings: every page uses one 260 pt middle column (182 / 260 / 538)",
-            MainColumnMetrics.navigation == 182
+            "settings: every page uses one 260 pt middle column (144 / 260 / 576)",
+            MainColumnMetrics.navigation == 144
                 && MainColumnMetrics.middle == 260
-                && paneWidthAt1020(332) == 466
-                && paneWidthAt1020(MainColumnMetrics.middle) == 538,
+                && paneWidthAt1020(332) == 504
+                && paneWidthAt1020(MainColumnMetrics.middle) == 576,
             "nav=\(MainColumnMetrics.navigation) middle=\(MainColumnMetrics.middle) "
                 + "was=\(paneWidthAt1020(332)) now=\(paneWidthAt1020(MainColumnMetrics.middle))"
         )
@@ -14092,7 +14091,7 @@ enum OverlaySelfTest {
             AppearanceRuntime.backgroundStyle = background
             let root = ZStack {
                 Color(white: 0.55)
-                Color.clear.background { PreviewActionBarSurface() }
+                Color.clear.background { GlassCapsuleTint() }
             }
             return samples(root)
         }
@@ -14113,7 +14112,7 @@ enum OverlaySelfTest {
                 let host = NSHostingView(
                     rootView: ZStack {
                         Color(white: 0.55)
-                        Color.clear.background { PreviewActionBarSurface() }
+                        Color.clear.background { GlassCapsuleTint() }
                     }.frame(width: size.width, height: size.height)
                 )
                 host.frame = CGRect(origin: .zero, size: size)

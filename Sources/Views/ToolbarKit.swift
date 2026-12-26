@@ -34,12 +34,7 @@ struct NeutralSwitchStyle: ToggleStyle {
     }
 }
 
-/// A compact segmented control with a **neutral** selected pill.
-///
-/// AppKit/SwiftUI's `.pickerStyle(.segmented)` paints the selection with the
-/// system accent colour, which is exactly the blue slab the user rejected. This
-/// control uses the same `SelectionStyle` wash + hairline as the navigation and
-/// history rows, so every "selected" state in the app reads the same.
+/// Segments use the same translucent selected surface as the navigation rows.
 struct NeutralSegmentedControl<Item: Hashable>: View {
     let items: [Item]
     @Binding var selection: Item
@@ -525,6 +520,30 @@ struct NeutralStepper: View {
     }
 }
 
+/// Keep the full count up to the 20,000 item retention limit, including
+/// locales where grouping separators would cost another character.
+struct HistoryFilterLabel: View {
+    let title: String
+    let count: Int
+    let selected: Bool
+
+    var body: some View {
+        let compact = count >= 1000
+        let label = compact ? HomeFont.caption : HomeFont.label
+        HStack(spacing: Space.unit) {
+            Text(title)
+                .font(label.weight(selected ? .semibold : .regular))
+            if count > 0 {
+                Text(verbatim: String(count))
+                    .font(compact ? HomeFont.compactCount : HomeFont.badge)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+}
+
 /// The segmented control from the reference: a rounded container with a single
 /// pill that *slides* to the selected segment.
 ///
@@ -545,78 +564,42 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
     @State private var hovered: Item?
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(items) { item in
                 let isSelected = item == selection
                 Button {
                     withAnimation(.snappy(duration: 0.22, extraBounce: 0.05)) { selection = item }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(title(item))
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                            .lineLimit(1)
-                            // The bar is exactly as wide as the search field, so
-                            // a growing count has to shrink the label a little
-                            // rather than truncate it. At today's three-digit
-                            // counts the factor is inert: the text still draws
-                            // at its full 12 pt / 10 pt measure.
-                            .minimumScaleFactor(0.8)
-                        if let count {
-                            let value = count(item)
-                            if value > 0 {
-                                Text("\(value)")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                    HistoryFilterLabel(title: title(item), count: count?(item) ?? 0, selected: isSelected)
+                        // Equal share of the row. The frame comes *before* the
+                        // background so the moving pill is exactly one segment
+                        // wide, not the width of its label.
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .background {
+                            if isSelected {
+                                SelectedSurface(shape: Capsule(style: .continuous))
+                                    .matchedGeometryEffect(id: "segment-pill", in: pill)
+                            } else if hovered == item {
+                                Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
                             }
                         }
-                    }
-                    .padding(.horizontal, 4)
-                    // 3, not 5, so the bar is exactly as tall as the search
-                    // field above it. That field is a 12 pt line box plus 6 pt
-                    // above and below — 27 pt. The bar is the same line box
-                    // plus this 3 pt, the outer 3 pt `padding(3)` below, and
-                    // the 1 pt hairline: 15 + 3 + 3 + 3 + 3 = 27 pt, and the
-                    // selected capsule is the 21 pt segment itself. The 12 pt
-                    // label still clears its line box (21 > 15), so nothing is
-                    // cropped; the 5 pt it had before made the bar 31 pt and
-                    // broke the row's height (see the measured check in
-                    // `runHistoryHeaderWidthTests`).
-                    .padding(.vertical, 3)
-                    // Equal share of the row. The frame comes *before* the
-                    // background so the moving pill is exactly one segment
-                    // wide, not the width of its label.
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                    .background {
-                        if isSelected {
-                            Capsule(style: .continuous)
-                                .fill(SelectionStyle.fill)
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(SelectionStyle.stroke, lineWidth: 1)
-                                )
-                                .matchedGeometryEffect(id: "segment-pill", in: pill)
-                        } else if hovered == item {
-                            Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
-                        }
-                    }
-                    .contentShape(Capsule(style: .continuous))
+                        .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
             }
         }
-        .padding(3)
+        .padding(Space.unit)
+        .frame(height: HomeLayout.searchHeight)
         // Same width as the search field above: both sit in a column with one
         // shared horizontal inset, so their left and right edges line up.
         .frame(maxWidth: .infinity)
         .background(
-            Capsule(style: .continuous).fill(Color.primary.opacity(0.055))
+            Capsule(style: .continuous).fill(HomeInk.filter)
         )
         .overlay(
-            Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            Capsule(style: .continuous).strokeBorder(HomeInk.fieldStroke, lineWidth: HomeLayout.line)
         )
     }
 }
@@ -737,15 +720,15 @@ struct CapsuleToolbarButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: Space.unit) {
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(HomeFont.icon)
                 if let title {
-                    Text(title).font(.system(size: 12))
+                    Text(title).font(HomeFont.label)
                 }
                 if showsChevron {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(HomeFont.smallIcon.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -774,17 +757,17 @@ struct CapsuleSearchField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+                .font(HomeFont.label)
                 .foregroundStyle(.secondary)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(HomeFont.label)
                 .focused($focused)
             if text.isEmpty, let shortcutHint {
                 Text(shortcutHint)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(HomeFont.badge)
                     .foregroundStyle(.tertiary)
             } else if !text.isEmpty {
                 Button {
@@ -792,19 +775,19 @@ struct CapsuleSearchField: View {
                     focused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(HomeFont.metadata)
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Space.xs)
+        .frame(height: HomeLayout.searchHeight)
         .background(
-            Capsule(style: .continuous).fill(Color.primary.opacity(0.06))
+            Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
         )
         .overlay(
-            Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            Capsule(style: .continuous).strokeBorder(HomeInk.fieldStroke, lineWidth: HomeLayout.line)
         )
     }
 }
