@@ -113,6 +113,9 @@ enum SensitiveText {
         // Common lead-ins may also be uppercase. Keep bracketed values
         // and codes following the label eligible even for these words.
         let leadingLetters = #"(?!(?:here|this|that|what)\h+is\h)\#(capitals)"#
+        let expiry = #"(?:valid\h+(?:for|until)|expire[sd]\h+(?:in|on|at))\b"#
+        let trailingLetters = #"(?!\#(expiry))\#(capitals)"#
+        let codeEnd = #"(?![a-z0-9]|[:/-][0-9])"#
         let chinesePrefix = #"\#(chineseCode)\h*+[是为為]?\h*+"#
         let chineseLink = #"[是为為]\h*+(?:[您你]的?)?\h*+(?:登录|登錄|登入|短信|簡訊)?"#
         let beforeLabel = #"""
@@ -121,7 +124,15 @@ enum SensitiveText {
         """#
         // In an all-caps introduction, prefer the value actually supplied
         // after the label over a preceding word such as "CODE".
-        let followingValue = #"\h*+[:=]\h*+[【\[(]?\h*+(?:\#(code)|\#(capitals))(?![a-z0-9])"#
+        // A bracketed code is unambiguous. For a bare word, check the
+        // same boundaries as the actual value rules, including dates.
+        let followingValue = #"""
+            \h*+[:=]\h*+ (?:
+                [【\[(]?\h*+ (?:\#(code))\#(codeEnd)
+              | [【\[(]\h*+ \#(capitals)\h*+ [】\])]
+              | \#(trailingLetters) (?![a-z0-9])
+            )
+            """#
         let octet = #"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"#
         let birth = #"(?:19|20)[0-9]{2}[\h-]?(?:0[1-9]|1[012])[\h-]?(?:0[1-9]|[12][0-9]|3[01])"#
         let credential = #"(?:密\h*码|password|secret|token|(?:api|access|secret)[\h_-]*key)\h*(?:[:=]|[是为]\h*[:=]?)"#
@@ -134,13 +145,14 @@ enum SensitiveText {
             // Require an explicit delimiter for letters alone. In English, avoid
             // mistaking ordinary status words such as "expired" for a code.
             #"\#(chinesePrefix)[:=]\h* ([a-z]{4,8}) (?![a-z0-9])"#,
-            #"(?:\#(codeLabel))\h*[:=]\h* (\#(capitals)) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\h*[:=]\h* (\#(trailingLetters)) (?![a-z0-9])"#,
             #"\#(chinesePrefix)[:=]?\h*+ [【\[(]\h* ([a-z]{4,8}) \h*[】\])]"#,
             #"[【\[(]\h* ([a-z]{4,8}) \h*[】\])]\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
             #"(?:\#(codeLabel))\#(label) [【\[(]\h* (\#(capitals)) \h*[】\])]"#,
-            #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) (?![a-z0-9]|[:/-][0-9])"#,
+            #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) \#(codeEnd)"#,
             #"(?<![a-z0-9_-]) (\#(code)) \h*+ (?:[】\])]\h*+)? \#(beforeLabel)"#,
-            #"(?<![a-z0-9_-]) (\#(leadingLetters)) \h*+ (?:[】\])]\h*+)? \#(beforeLabel) (?!\#(followingValue))"#,
+            #"[【\[(]\h* (\#(capitals)) \h*[】\])]\h* \#(beforeLabel)"#,
+            #"(?<![a-z0-9_-]) (\#(leadingLetters)) \h*+ \#(beforeLabel) (?!\#(followingValue))"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,
             #"(?<![0-9]) ([1-9][0-9]{5}[\h-]?\#(birth)[\h-]?[0-9]{3}[0-9x]) (?![0-9])"#,

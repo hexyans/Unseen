@@ -97,6 +97,14 @@ struct SensitiveTextTests {
         check("[THIS] is your OTP. OTP: HERE", ["THIS", "HERE"])
         check("CODE IS YOUR OTP: 123456", ["123456"])
         check("ABCD is your OTP: do not share.", ["ABCD"])
+        for token in ["[QWER]", "QWER"] {
+            check("\(token) is your OTP: VALID FOR 5 MINUTES", ["QWER"])
+            check("\(token) is your OTP: EXPIRES IN 1 MINUTE", ["QWER"])
+            check("\(token) is your OTP: 2026-12-25", ["QWER"])
+            check("\(token) is your OTP: 2026/12/25", ["QWER"])
+        }
+        check("[QWER] is your OTP: 563872", ["QWER", "563872"])
+        check("OTP: VALID UNTIL 10:20. Your OTP: [VALID].", ["VALID"])
         check("验证码：[ ABCD ]，( 123456 ) is your OTP.", ["ABCD", "123456"])
         for text in ["OTP: expired.", "OTP is [sent]", "This is your verification code.",
                      "Time is your OTP.", "验证码已发送", "验证码：[ABCDEFghi]", "10:20 is your OTP."] {
