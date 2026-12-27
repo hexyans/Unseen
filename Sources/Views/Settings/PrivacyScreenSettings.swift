@@ -12,7 +12,7 @@ extension SettingsView {
         ) {
             GroupRow(
                 symbol: HotKeyBindingID.privacyScreen.symbol, color: .blue,
-                title: "遮挡所有屏幕", subtitle: "始终拦截鼠标和键盘输入"
+                title: "遮挡所有屏幕", subtitle: "拦截键鼠输入，后台任务继续运行"
             ) {
                 NeutralCapsuleButton(title: "立即开启", emphasis: .primary) {
                     model.onRequestPrivacyScreen?()
@@ -44,11 +44,11 @@ extension SettingsView {
             }
         }
 
-        group("屏保壁纸", footer: "自动适配会按每块屏幕的比例选择内置壁纸。支持一次导入多张图片，点选缩略图即可切换。") {
+        group("屏保壁纸", footer: "自动适配会按各屏幕的比例选择内置壁纸。") {
             PrivacyWallpaperPicker(settings: settings)
         }
 
-        group("显示与电源", footer: "这些设置仅在隐私屏保期间生效。") {
+        group("显示与电源", footer: "仅在隐私屏保期间生效。") {
             GroupRow(symbol: "cursorarrow", color: .gray, title: "隐藏鼠标指针") {
                 toggle(binding(\.privacy.hidesCursor))
             }

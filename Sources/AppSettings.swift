@@ -8,12 +8,49 @@ enum AppAppearanceTheme: String, CaseIterable, Sendable {
     case system
     case light
     case dark
+    case harborSystem
+    case harborLight
+    case harborDark
 
-    var title: String {
-        switch self {
-        case .system: "跟随系统"
-        case .light: "浅色"
-        case .dark: "深色"
+    enum Mode: String, CaseIterable {
+        case system = "跟随系统"
+        case light = "浅色"
+        case dark = "深色"
+    }
+
+    enum Palette: String, CaseIterable {
+        case standard = "默认"
+        case harbor = "港湾"
+    }
+
+    // Both controls edit the existing preference. Keep the original raw values
+    // for everyone on the standard palette, including imported settings.
+    var mode: Mode {
+        get {
+            switch self {
+            case .system, .harborSystem: .system
+            case .light, .harborLight: .light
+            case .dark, .harborDark: .dark
+            }
+        }
+        set { self = .init(mode: newValue, palette: palette) }
+    }
+
+    var palette: Palette {
+        get {
+            switch self {
+            case .system, .light, .dark: .standard
+            case .harborSystem, .harborLight, .harborDark: .harbor
+            }
+        }
+        set { self = .init(mode: mode, palette: newValue) }
+    }
+
+    init(mode: Mode, palette: Palette) {
+        switch mode {
+        case .system: self = palette == .harbor ? .harborSystem : .system
+        case .light: self = palette == .harbor ? .harborLight : .light
+        case .dark: self = palette == .harbor ? .harborDark : .dark
         }
     }
 }

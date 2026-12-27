@@ -5,7 +5,7 @@ extension SettingsView {
     // MARK: - 标注
 
     var annotationTab: some View {
-        page("下一次标注使用的颜色、线宽、字号，以及工具栏里显示哪些工具。") {
+        page {
             if isSelected(PageGroupID.annotationStyle) { annotationStyleGroup }
             if isSelected(PageGroupID.annotationTools) { annotationToolsGroup }
         }
@@ -14,14 +14,14 @@ extension SettingsView {
     private var annotationStyleGroup: some View {
         group(
             "默认样式",
-            footer: "只影响之后画出的标注，已经画好的内容不会变。"
+            footer: "仅对新标注生效。"
         ) {
             GroupRow(
                 symbol: "paintpalette.fill",
                 color: .pink,
                 title: "默认颜色",
                 subtitle: settings.annotation.colorHex.isEmpty
-                    ? "跟随各工具的内置颜色"
+                    ? "跟随工具"
                     : "#\(settings.annotation.colorHex.uppercased())"
             ) {
                 AnnotationColorSwatches(
@@ -43,10 +43,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "line.diagonal",
                 color: .orange,
-                title: "默认线宽",
-                subtitle: settings.annotation.lineWidth > 0
-                    ? "\(String(format: "%.1f", settings.annotation.lineWidth)) pt"
-                    : "跟随各工具的内置线宽"
+                title: "默认线宽"
             ) {
                 NeutralCapsuleMenu(
                     items: [0.0, 1.5, 2.0, 2.5, 3.0, 4.0, 6.0, 8.0, 12.0],
@@ -78,8 +75,8 @@ extension SettingsView {
 
     private var annotationToolsGroup: some View {
         group(
-            "工具栏",
-            footer: "移动工具不能隐藏；隐藏的工具只是不出现在截图工具栏里，已有标注与撤销不受影响。"
+            "工具",
+            footer: "移动工具始终显示。隐藏工具不影响已有标注。"
         ) {
             ForEach(Array(orderedAnnotationTools.enumerated()), id: \.element) { index, tool in
                 annotationToolRow(tool)

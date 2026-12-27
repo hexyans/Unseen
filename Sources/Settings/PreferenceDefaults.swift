@@ -235,7 +235,7 @@ extension AppSettings {
             Key.pinCommandScrollOpacity: true,
             Key.pinScrollInverted: false,
             Key.appearanceStyle: "glass",
-            Key.appearanceTheme: AppAppearanceTheme.system.rawValue,
+            Key.appearanceTheme: AppAppearanceTheme.harborDark.rawValue,
             Key.backgroundStyle: AppBackgroundStyle.defaultValue.rawValue,
             Key.monochromeIcons: true,
             Key.panelOpacity: GlassOpacityRuntime.panelDefaultValue,

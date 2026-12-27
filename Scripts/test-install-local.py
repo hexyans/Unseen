@@ -131,12 +131,13 @@ class InstallTests(unittest.TestCase):
         with patch.object(install, "fingerprint", verify):
             self.assert_preserves_current(swapped=True)
 
-    def simulate_install(self, instance="123:456", *, fail_deploy=False, fail_restart=False):
+    def simulate_install(self, instance="123:456", *, fail_deploy=False, fail_restart=False, options=()):
         sha = "a" * 40
         source = Path(__file__).resolve().parents[1]
         signed = ("identity", (source / "Resources/Info.plist").read_bytes(), "digest")
         self.events = []
         self.output = StringIO()
+        self.run_command = Mock()
 
         def simulate_git(*args):
             if args[0] == "remote":
@@ -162,15 +163,37 @@ class InstallTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, args)
 
         with patch.multiple(install, APP=self.current, BACKUPS=self.backups, git=simulate_git,
-                            snapshot=Mock(), run=Mock(), build=Mock(return_value=signed), deploy=simulate_deploy), \
+                            snapshot=Mock(), run=self.run_command, build=Mock(return_value=signed), deploy=simulate_deploy), \
                 patch.object(sys, "platform", "darwin"), patch.dict(os.environ, CI=""), \
                 patch.object(os, "chown"), patch.object(subprocess, "check_output", identify), \
                 patch.object(subprocess, "run", simulate_restart), redirect_stdout(self.output):
-            install.install(sha)
+            install.main([sha, *options])
 
     def test_installed_copy_restarts_only_after_verified_deploy(self):
         self.simulate_install()
         self.assertEqual(self.events, ["identify", "deploy", "restart"])
+
+    def test_no_restart_skips_process_handling_but_still_installs(self):
+        self.simulate_install(options=["--no-restart"])
+        self.assertEqual(self.events, ["deploy"])
+        self.run_command.assert_not_called()
+        self.assertIn("Installed ", self.output.getvalue())
+        self.assertIn("--no-restart", self.output.getvalue())
+        self.assertNotIn("was not running", self.output.getvalue())
+        self.assertFalse(list(self.backups.glob(".stage-*")))
+
+    def test_no_restart_propagates_install_failure(self):
+        with self.assertRaisesRegex(RuntimeError, "verification failed"), redirect_stderr(StringIO()):
+            self.simulate_install(options=["--no-restart"], fail_deploy=True)
+        self.assertEqual(self.events, ["deploy"])
+        self.assertNotIn("Installed ", self.output.getvalue())
+
+    def test_partial_restart_flag_does_not_start_installation(self):
+        with patch.object(install, "install") as deploy, redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                install.main(["a" * 40, "--no-rest"])
+        self.assertEqual(error.exception.code, 2)
+        deploy.assert_not_called()
 
     def test_closed_app_stays_closed(self):
         self.simulate_install(instance="")
