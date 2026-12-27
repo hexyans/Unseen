@@ -227,6 +227,46 @@ final class Database: @unchecked Sendable {
         }
     }
 
+    /// Mirror fetch's retention and stable sort without materialising older text or blobs.
+    func historyIndex(after offset: Int, retentionDays: Int, now: Date) throws -> HistoryIndex {
+        let threshold = retentionDays > 0 ? cutoff(retentionDays, now) : 0
+        return try query("""
+            SELECT id, kind, hasImage, fileURLs IS NOT NULL AND fileURLs != '[]'
+            FROM items WHERE pinned = 1 OR updatedAt >= ?
+            ORDER BY pinned DESC, updatedAt DESC, id DESC LIMIT -1 OFFSET ?;
+            """, [.real(threshold), .integer(Int64(offset))]) { row in
+            var result = HistoryIndex()
+            while try row.next() {
+                result.append(id: row.integer(0), kind: ClipKind(rawValue: row.text(1) ?? "") ?? .text,
+                              image: row.integer(2) != 0, file: row.integer(3) != 0)
+            }
+            return result
+        }
+    }
+
+    func historyPage(_ ids: ArraySlice<Int64>) throws -> [ClipItem] {
+        guard !ids.isEmpty else { return [] }
+        let parameters = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let sql = Self.selectItems + " WHERE id IN (\(parameters)) ORDER BY pinned DESC, updatedAt DESC, id DESC;"
+        return try query(sql, ids.map(SQLiteStatement.Value.integer)) { row in
+            var items: [ClipItem] = []
+            while try row.next() { items.append(item(from: row)) }
+            return items
+        }
+    }
+
+    func newestImage(retentionDays: Int, now: Date = Date()) throws -> ClipItem? {
+        let threshold = retentionDays > 0 ? cutoff(retentionDays, now) : 0
+        let sql = """
+            \(Self.selectItems)
+            WHERE hasImage = 1 AND (pinned = 1 OR updatedAt >= ?)
+            ORDER BY updatedAt DESC, id DESC LIMIT 1;
+            """
+        return try query(sql, [.real(threshold)]) { row in
+            try row.next() ? item(from: row) : nil
+        }
+    }
+
     func loadImage(id: Int64, thumbnail: Bool = false) throws -> Data? {
         let column = thumbnail ? "thumb" : "image"
         return try query("SELECT \(column) FROM items WHERE id = ?;", [.integer(id)]) { row in

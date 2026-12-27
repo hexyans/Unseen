@@ -191,7 +191,10 @@ struct HistoryPanel: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.selection.filteredItems.isEmpty {
+        if model.selection.filteredItems.isEmpty && model.selection.isSearching {
+            ProgressView("正在搜索历史…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.selection.filteredItems.isEmpty {
             emptyState
         } else {
             ScrollViewReader { proxy in
@@ -212,6 +215,10 @@ struct HistoryPanel: View {
                             if index < model.selection.filteredItems.count - 1 {
                                 Divider().padding(.leading, HomeLayout.historyTextStart)
                             }
+                        }
+                        if model.selection.hasMore {
+                            Color.clear.frame(height: 1)
+                                .onAppear { model.selection.loadMore() }
                         }
                     }
                 }

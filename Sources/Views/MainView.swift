@@ -241,7 +241,10 @@ struct MainView: View {
 
     @ViewBuilder
     private var historyList: some View {
-        if model.selection.filteredItems.isEmpty {
+        if model.selection.filteredItems.isEmpty && model.selection.isSearching {
+            ProgressView("正在搜索历史…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.selection.filteredItems.isEmpty {
             columnPlaceholder(
                 symbol: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
                 title: model.selection.searchText.isEmpty ? "还没有记录" : "没有匹配的记录"
@@ -268,6 +271,10 @@ struct MainView: View {
                                 .frame(height: HomeLayout.line)
                                 .padding(.leading, HomeLayout.historyTextStart)
                         }
+                    }
+                    if model.selection.hasMore {
+                        Color.clear.frame(height: 1)
+                            .onAppear { model.selection.loadMore() }
                     }
                 }
                 .padding(.vertical, HomeLayout.plateInset)

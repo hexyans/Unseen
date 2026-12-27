@@ -4,7 +4,7 @@ import Observation
 @MainActor
 @Observable
 final class ClipboardStore {
-    let selection = HistorySelection()
+    let selection: HistorySelection
     let storageURL: URL
     private let settings: ClipboardPreferences
     private let reportError: (String) -> Void
@@ -32,6 +32,7 @@ final class ClipboardStore {
     init(directory: URL, settings: ClipboardPreferences, reportError: @escaping (String) -> Void) {
         self.settings = settings
         self.reportError = reportError
+        self.selection = HistorySelection(reportError: reportError)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.storageURL = directory.appendingPathComponent("history.sqlite")
 
@@ -92,15 +93,24 @@ final class ClipboardStore {
     func reload() {
         guard let database else { return }
         do {
-            let fetched = try database.fetch(limit: 500, retentionDays: settings.retentionDays)
+            let now = Date()
+            let days = settings.retentionDays
+            let fetched = try database.fetch(limit: HistorySelection.pageSize, retentionDays: days, now: now)
             let count = try database.count()
-            selection.replaceItems(fetched)
+            let older = count > fetched.count
+                ? try database.historyIndex(after: fetched.count, retentionDays: days, now: now)
+                : HistoryIndex()
+            selection.replaceItems(fetched, older: older, database: database)
             totalCount = count
             DebugLog.log("reload: fetched=\(items.count) total=\(totalCount) filtered=\(selection.filteredItems.count)")
         } catch {
             reportError(error.localizedDescription)
             DebugLog.log("reload failed: \(error.localizedDescription)")
         }
+    }
+
+    func newestImage() throws -> ClipItem? {
+        try database?.newestImage(retentionDays: settings.retentionDays)
     }
 
     /// Cached, already-decoded thumbnail for a list row.

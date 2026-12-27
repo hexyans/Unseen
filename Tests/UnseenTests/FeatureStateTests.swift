@@ -30,6 +30,120 @@ struct FeatureStateTests {
         #expect(state.selectedItem == nil && state.selectedIndex == 0)
     }
 
+    @Test func retainedHistoryBeyondFiveHundredIsSearchable() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.retained.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.clipboard.maxItems = 501
+        let db = try Database(path: root.appendingPathComponent("history.sqlite").path)
+        let at = Date()
+        let pinned = try db.upsert(payload: ClipPayload(kind: .text, text: "saved", fileURLs: []),
+                                   at: at.addingTimeInterval(-172_800))
+        try db.setPinned(id: pinned, pinned: true)
+        let oldImage = try db.upsert(payload: ClipPayload(kind: .mixed, text: "合成样本", imagePNG: Data([1]),
+                                                         fileURLs: ["/test/Archived.png"], sourceApp: "Example"),
+                                     at: at.addingTimeInterval(-60))
+        for n in 1...500 {
+            try db.upsert(payload: ClipPayload(kind: .text, text: "row \(n)", fileURLs: []), at: at)
+        }
+        let history = ClipboardStore(directory: root, settings: settings.clipboard) { Issue.record("\($0)") }
+        let selection = history.selection
+        #expect(history.totalCount == 502)
+        #expect(selection.count(for: .all) == 502)
+        #expect(selection.count(for: .text) == 501)
+        #expect(selection.items.first?.id == pinned)
+        #expect(try history.newestImage()?.id == oldImage)
+        #expect(selection.filteredItems.count == 500 && selection.hasMore)
+        selection.moveSelection(by: 499)
+        selection.moveSelection(by: 1)
+        #expect(selection.selectedItem?.text == "row 1")
+        #expect(selection.filteredItems.count == 502 && !selection.hasMore)
+        #expect(Set(selection.filteredItems.map(\.id)).count == 502)
+        selection.filter = .image
+        #expect(selection.selectedItem?.id == oldImage)
+        for term in ["archived.png", "合成", "exaMPLE", "混合内容"] {
+            selection.searchText = term
+            await selection.searchTask?.value
+            #expect(selection.count(for: .file) == 1)
+            #expect(selection.selectedItem?.id == oldImage)
+        }
+        selection.searchText = "sample"
+        let stale = selection.searchTask
+        selection.searchText = "archived"
+        selection.filter = .file
+        await selection.searchTask?.value
+        await stale?.value
+        #expect(selection.selectedItem?.id == oldImage)
+        selection.searchText = "row 500"
+        let cancelled = selection.searchTask
+        selection.reset()
+        await cancelled?.value
+        #expect(selection.selectedItem?.text == "saved" && selection.count(for: .all) == 502)
+        selection.searchText = "row 500"
+        #expect(selection.selectedItem?.text == "row 500")
+        await selection.searchTask?.value
+        #expect(selection.count(for: .all) == 1 && !selection.isSearching)
+        selection.searchText = "archived"
+        let beforeDelete = selection.searchTask
+        history.delete(try #require(try db.item(id: oldImage)))
+        await beforeDelete?.value
+        await selection.searchTask?.value
+        #expect(selection.filteredItems.isEmpty && selection.count(for: .all) == 0)
+    }
+
+    @Test func refreshingADeepSelectionKeepsItsRowUntilRemoved() async throws {
+        let db = try Database(path: ":memory:")
+        let now = Date()
+        for i in 1...1_002 {
+            try db.upsert(payload: ClipPayload(kind: .text, text: "sample \(i)", fileURLs: []), at: now)
+        }
+        let selection = HistorySelection()
+        func reload() throws {
+            let rows = try db.fetch(limit: HistorySelection.pageSize)
+            let index = try db.historyIndex(after: rows.count, retentionDays: 0, now: now)
+            selection.replaceItems(rows, older: index, database: db)
+        }
+        try reload()
+        selection.loadMore()
+        selection.loadMore()
+        #expect(selection.filteredItems.count == 1_002 && !selection.hasMore)
+        let item = selection.filteredItems[799]
+        selection.select(item)
+        try reload()
+        #expect(selection.selectedIndex == 799 && selection.selectedItem?.id == item.id)
+        selection.searchText = "sample"
+        await selection.searchTask?.value
+        selection.loadMore()
+        selection.select(item)
+        let neighbor = selection.filteredItems[798]
+        try db.delete(ids: [neighbor.id])
+        try reload()
+        #expect(selection.selectedItem == nil)
+        await selection.searchTask?.value
+        #expect(selection.selectedIndex == 798 && selection.selectedItem?.id == item.id)
+        try reload()
+        let clicked = selection.filteredItems[7]
+        selection.select(clicked)
+        await selection.searchTask?.value
+        #expect(selection.selectedItem?.id == clicked.id)
+        selection.loadMore()
+        selection.select(item)
+        try reload()
+        selection.moveSelection(by: 1)
+        await selection.searchTask?.value
+        #expect(selection.selectedItem?.id == selection.items.first?.id)
+        selection.loadMore()
+        selection.select(item)
+        try db.delete(ids: [item.id])
+        try reload()
+        #expect(selection.selectedItem == nil)
+        await selection.searchTask?.value
+        #expect(selection.selectedIndex == 798 && selection.selectedItem?.text == "sample 202")
+    }
+
     @Test func committedCopyRemainsVisibleWhenRetentionFails() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

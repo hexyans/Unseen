@@ -205,6 +205,29 @@ struct HistoryTests {
         #expect(HistorySearch(items: items, query: "nothing").count(for: .all) == 0)
     }
 
+    @Test func historyIndexAndNewestImageRespectRetentionPinsAndTies() throws {
+        let db = try Database(path: ":memory:")
+        let image = ClipPayload(kind: .image, imagePNG: Data([1]), fileURLs: [])
+        let older = now.addingTimeInterval(-3 * 86_400)
+        let pin = try db.upsert(hash: "pinned", payload: image, at: older)
+        try db.setPinned(id: pin, pinned: true)
+        try db.upsert(hash: "expired", payload: image, at: older.addingTimeInterval(1))
+        #expect(try db.newestImage(retentionDays: 1, now: now)?.id == pin)
+        let olderImage = try db.upsert(hash: "first", payload: image, at: now)
+        let newerImage = try db.upsert(hash: "second", payload: image, at: now)
+        try db.setPinned(id: olderImage, pinned: true)
+        #expect(try db.newestImage(retentionDays: 1, now: now)?.id == newerImage)
+        let rich = try db.upsert(payload: ClipPayload(kind: .richText, text: "Résumé", fileURLs: []), at: now)
+        let index = try db.historyIndex(after: 1, retentionDays: 1, now: now)
+        #expect(index[.all] == [pin, rich, newerImage])
+        #expect(index[.image] == [pin, newerImage])
+        #expect(index[.file].isEmpty)
+        #expect(index[.text] == [rich])
+        #expect(try index.searching("RE\u{301}SUMÉ", in: db)[.all] == [rich])
+        let records = try db.historyPage(index[.all][...])
+        #expect(records.map(\.id) == index[.all])
+    }
+
     @Test func trimmingBreaksTimestampTiesInDisplayOrder() throws {
         let db = try Database(path: ":memory:")
         for value in ["first", "second", "third"] {
