@@ -1160,7 +1160,6 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         let overlay = makeOverlay(settings: settings)
         overlay.applySelectionForTesting(CGRect(x: 200, y: 200, width: 400, height: 300))
-        // The toolbar puts line before ellipse, unlike the fixed Command shortcuts.
         let visible = overlay.toolbarToolFramesForTesting().map(\.tool)
         check("tool hotkey: the default toolbar has ten numbered positions", visible.count >= 10)
         for (digit, tool) in zip([1, 2, 3, 4, 5, 6, 7, 8, 9, 0], visible) {
@@ -1168,10 +1167,12 @@ enum OverlaySelfTest {
             check("tool hotkey: bare \(digit) selects \(tool.title)", overlay.currentToolForTesting == tool)
         }
         do {
-            let hidden = AnnotationToolbarLayout.hidden
-            let order = AnnotationToolbarLayout.order
-            defer { AnnotationToolbarLayout.rebuild(hidden: hidden, order: order) }
-            AnnotationToolbarLayout.rebuild(hidden: [.move], order: [.move, .pencil, .arrow])
+            defer {
+                settings.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
+                settings.annotation.hiddenTools = []
+            }
+            settings.annotation.toolOrder = ["arrow", "pencil", "move"]
+            settings.annotation.hiddenTools = AnnotationTool.allCases.filter { ![.pencil, .move].contains($0) }.map(\.rawValue)
             overlay.keyDown(with: digitEvent(1))
             check("tool hotkey: 1 selects the first visible tool after reordering",
                   overlay.currentToolForTesting == .pencil)
@@ -1194,6 +1195,14 @@ enum OverlaySelfTest {
         locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 300, y: 250)))
         locked.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: 300, y: 250)))
         check("tool hotkey: a square crop retains its lock", locked.lockedAspectForTesting == 1)
+        settings.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_0), modifiers: 0), for: .arrow
+        )
+        locked.keyDown(with: digitEvent(0))
+        check("tool hotkey: explicitly assigning zero still takes priority",
+              locked.lockedAspectForTesting == 1 && locked.currentToolForTesting == .arrow)
+        settings.restoreDefaultHotKey(.toolArrow)
+        locked.keyDown(with: digitEvent(1))
         locked.keyDown(with: digitEvent(0))
         check("tool hotkey: first zero releases the lock without changing tools",
               locked.lockedAspectForTesting == nil && locked.currentToolForTesting == .move)
@@ -1226,11 +1235,14 @@ enum OverlaySelfTest {
             keyEvent(keyCode: digitEvent(digit).keyCode, modifiers: .command, characters: String(digit))
         }
         for (digit, tool) in digits {
+            let custom = HotKeyConfiguration(keyCode: UInt32(digitEvent(digit).keyCode), modifiers: UInt32(cmdKey))
+            settings.setAnnotationToolConfiguration(custom, for: tool)
             overlay.keyDown(with: commandDigit(digit))
             check("tool hotkey: selected region maps ⌘\(digit) to \(tool.title)",
                   overlay.currentToolForTesting == tool && overlay.lockedAspectForTesting == nil)
         }
 
+        settings.resetAnnotationToolHotKeys()
         // Explicit bindings take precedence over the toolbar position.
         settings.setAnnotationToolConfiguration(
             HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_5), modifiers: 0), for: .pencil
@@ -1238,7 +1250,9 @@ enum OverlaySelfTest {
         overlay.keyDown(with: digitEvent(5))
         check("tool hotkey: a custom bare digit selects a tool inside the crop", overlay.currentToolForTesting == .pencil)
         settings.setAnnotationToolConfiguration(.unbound, for: .pencil)
-        overlay.keyDown(with: commandDigit(2))
+        overlay.keyDown(with: digitEvent(2))
+        overlay.keyDown(with: digitEvent(6))
+        check("tool hotkey: a cleared tool does not accept its positional digit", overlay.currentToolForTesting == .arrow)
         let crop = overlay.selectionRectForTesting
         overlay.keyDown(with: digitEvent(5))
         check("tool hotkey: clearing the override restores the fifth tool without changing the crop",
@@ -1246,11 +1260,13 @@ enum OverlaySelfTest {
                   && overlay.lockedAspectForTesting == nil)
         settings.resetAnnotationToolHotKeys()
         overlay.keyDown(with: commandDigit(6))
-        check("tool hotkey: resetting restores ⌘6 for the pencil", overlay.currentToolForTesting == .pencil)
+        check("tool hotkey: resetting drops the custom ⌘6", overlay.currentToolForTesting == .ellipse)
+        overlay.keyDown(with: digitEvent(6))
+        check("tool hotkey: resetting restores 6 for the pencil", overlay.currentToolForTesting == .pencil)
 
         let shot = makeOverlay(settings: settings)
         shot.applySelectionForTesting(CGRect(x: 360, y: 240, width: 720, height: 440))
-        shot.keyDown(with: commandDigit(2))
+        shot.keyDown(with: digitEvent(2))
         let canvas = TestCanvasView(frame: CGRect(origin: .zero, size: canvasSize))
         canvas.addSubview(shot)
         shot.layoutSubtreeIfNeeded()
@@ -8981,13 +8997,14 @@ enum OverlaySelfTest {
             toolbarToggle.isToolbarVisibleForTesting
         )
         toolbarToggle.flagsChanged(with: flagsEvent([.control]))
+        toolbarToggle.flagsChanged(with: flagsEvent([]))
         check(
             "ishot toolbar: tapping Control hides it",
             toolbarToggle.isToolbarSuppressedForTesting
                 && !toolbarToggle.isToolbarVisibleForTesting
         )
-        toolbarToggle.flagsChanged(with: flagsEvent([]))
         toolbarToggle.flagsChanged(with: flagsEvent([.control]))
+        toolbarToggle.flagsChanged(with: flagsEvent([]))
         check(
             "ishot toolbar: a second tap shows it again",
             !toolbarToggle.isToolbarSuppressedForTesting
@@ -11234,7 +11251,7 @@ enum OverlaySelfTest {
         }
         check(
             "hotkeys: 标注工具 导出 / 导入 carries an unbound tool slot",
-            !settings.annotationToolConfiguration(.arrow).isBound,
+            settings.annotationToolConfiguration(.arrow) == .unbound,
             "config=\(settings.annotationToolConfiguration(.arrow).displayString)"
         )
         try? FileManager.default.removeItem(at: toolBackupURL)
@@ -16679,7 +16696,7 @@ enum OverlaySelfTest {
         /// writes it: modifiers in system order, then the key.
         func text(_ item: NSMenuItem?) -> String {
             guard let item else { return "missing" }
-            guard !item.keyEquivalent.isEmpty else { return item.badge?.stringValue ?? "" }
+            guard !item.keyEquivalent.isEmpty else { return "" }
             var symbols = ""
             let mask = item.keyEquivalentModifierMask
             if mask.contains(.control) { symbols += "⌃" }
@@ -16702,7 +16719,7 @@ enum OverlaySelfTest {
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
-            (.windowPlacement, "", [], "按住 ⌃"),
+            (.windowPlacement, "⌃", [], "⌃"),
             (.camera, "t", [.option], "⌥T"),
             (.privacyScreen, "p", [.option], "⌥P"),
             (.capturePreset, "d", [.option], "⌥D"),
@@ -16742,7 +16759,7 @@ enum OverlaySelfTest {
             "empty=" + unboundEntries.map { "\($0.rawValue):\(text(find($0, in: status)))" }.joined(separator: " ")
         )
 
-        // The globally-bound rows must read exactly like the settings page.
+        // The menu uses the modifier glyph alone. The tooltip carries its full settings label.
         var drifting: [String] = []
         var boundRows = 0
         for entry in MenuBarEntry.allCases {
@@ -16750,14 +16767,18 @@ enum OverlaySelfTest {
             let state = settings.hotKeyState(id)
             guard state.enabled, state.configuration.isBound else { continue }
             if state.configuration.isControlOnly {
-                check("status menu: a held modifier is described in the placement tooltip",
-                      entry == .windowPlacement && find(entry, in: status)?.toolTip?.contains(state.configuration.displayString) == true)
-                continue
+                let item = find(entry, in: status)
+                check("status menu: a held modifier uses the shortcut column and explains the gesture on hover",
+                      entry == .windowPlacement && item?.badge == nil &&
+                          item?.toolTip?.contains(state.configuration.displayString) == true)
             }
             boundRows += 1
             let shown = text(find(entry, in: status))
-            if shown != state.configuration.displayString {
-                drifting.append("\(entry.rawValue)=\(shown)≠\(state.configuration.displayString)")
+            let label = state.configuration.isControlOnly
+                ? KeyCodeFormatter.modifierSymbols(state.configuration.modifiers)
+                : state.configuration.displayString
+            if shown != label {
+                drifting.append("\(entry.rawValue)=\(shown)≠\(label)")
             }
         }
         check(
@@ -17460,6 +17481,16 @@ enum OverlaySelfTest {
         let buttons = toolbar.subviews.compactMap { $0 as? CaptureToolbarToolButton }
         check("annotation toolbar: the default shortcut is advertised",
               buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == true)
+        settings.setAnnotationToolConfiguration(base, for: .pencil)
+        toolbar.setToolShortcuts(settings: settings)
+        let duplicates = [HotKeyBindingID.toolArrow, .toolPencil].map {
+            HotKeyBinding(id: $0.rawValue, title: $0.title, configuration: settings.hotKeyState($0).configuration, isEnabled: true)
+        }
+        check("annotation toolbar: only the explicit winner advertises a duplicate digit",
+              buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == false
+                  && buttons.first { $0.tool == .pencil }?.toolTip?.contains(base.displayString) == true
+                  && HotKeyConflicts.conflictingIDs(in: duplicates).count == 2)
+        settings.restoreDefaultHotKey(.toolPencil)
         let keys: [(HotKeyBindingID, AnnotationTool, Int, String?)] = [
             (.toolArrow, .arrow, cmdKey, "撤销"),
             (.toolRectangle, .rectangle, cmdKey | shiftKey, "重做"),
@@ -17496,9 +17527,434 @@ enum OverlaySelfTest {
         }
     }
 
-    /// Drive the local monitor's key-down handler without ordering a window,
-    /// installing a monitor or posting events to the application.
+    @MainActor private final class NavigationTarget: NSObject {
+        var visits: [String] = []
+        @objc func visit(_ sender: NSMenuItem) { visits.append(sender.keyEquivalent) }
+    }
+
+    /// Exercise AppKit's key-equivalent path without ordering a panel, posting
+    /// an event, or invoking an action on the application's real main menu.
+    private static func runAnnotationMenuShortcutTests() {
+        let suite = "UnseenAnnotationMenu-\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("annotation menu: isolated defaults", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let target = NavigationTarget()
+        let menu = NSMenu(title: "Test")
+        for key in ["1", "2", "3", "4", "k"] {
+            let item = menu.addItem(withTitle: key, action: #selector(NavigationTarget.visit(_:)), keyEquivalent: key)
+            item.target = target
+        }
+        let frame = CGRect(origin: .zero, size: canvasSize)
+        let panel = CaptureOverlayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        let overlay = makeOverlay(settings: settings)
+        panel.contentView = overlay
+        let focused = panel.makeFirstResponder(overlay)
+        let rect = CGRect(x: 200, y: 200, width: 600, height: 400)
+        func commandDigit(_ digit: Int) -> NSEvent {
+            keyEvent(keyCode: digitEvent(digit).keyCode, modifiers: .command, characters: String(digit))
+        }
+        func route(_ event: NSEvent) -> Bool {
+            if panel.performKeyEquivalent(with: event) { return true }
+            if menu.performKeyEquivalent(with: event) { return false }
+            overlay.keyDown(with: event)
+            return true
+        }
+
+        check("annotation menu: before selection the menu still owns the key",
+              focused && !route(commandDigit(2)) && target.visits == ["2"])
+        target.visits.removeAll()
+        overlay.applySelectionForTesting(rect)
+        check("annotation menu: factory defaults leave command digits with the menu after selection",
+              !route(commandDigit(2)) && target.visits == ["2"] && overlay.currentToolForTesting == .move)
+        for (offset, tool) in [AnnotationTool.move, .arrow, .rectangle, .ellipse, .line].enumerated() {
+            target.visits.removeAll()
+            overlay.selectToolForTesting(.pencil)
+            let digit = offset + 1
+            let custom = HotKeyConfiguration(keyCode: UInt32(digitEvent(digit).keyCode), modifiers: UInt32(cmdKey))
+            settings.setAnnotationToolConfiguration(custom, for: tool)
+            check("annotation menu: ⌘\(digit) selects \(tool.rawValue) before navigation",
+                  route(commandDigit(digit)) && overlay.currentToolForTesting == tool && target.visits.isEmpty)
+        }
+
+        settings.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey)), for: .arrow
+        )
+        check("annotation menu: a reassigned shortcut has precedence",
+              route(keyEvent(keyCode: UInt16(kVK_ANSI_K), modifiers: .command, characters: "k"))
+                  && overlay.currentToolForTesting == .arrow && target.visits.isEmpty)
+        target.visits.removeAll()
+        check("annotation menu: the old shortcut goes back to the menu",
+              !route(commandDigit(2)) && target.visits == ["2"])
+        overlay.selectToolForTesting(.line)
+        stroke(overlay, points: [CGPoint(x: 300, y: 300), CGPoint(x: 420, y: 400)])
+        stroke(overlay, points: [CGPoint(x: 350, y: 320), CGPoint(x: 460, y: 420)])
+        check("annotation menu: undo handles one stroke only",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+                  && overlay.annotationCountForTesting == 1)
+        check("annotation menu: redo restores that stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+                  && overlay.annotationCountForTesting == 2)
+        check("annotation menu: bare digits still fall through to keyDown",
+              !panel.performKeyEquivalent(with: digitEvent(1)) && overlay.currentToolForTesting == .line)
+
+        overlay.revealToolbarForTesting()
+        let tools = findSubview(CaptureToolbarView.self, in: overlay)
+        tools?.onStyle?()
+        target.visits.removeAll()
+        check("annotation menu: an unbound command stays with the menu while adjusting style",
+              panel.firstResponder is NSSlider && !route(commandDigit(2)) && target.visits == ["2"])
+        target.visits.removeAll()
+        check("annotation menu: undo with a focused style slider removes only one stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+                  && overlay.annotationCountForTesting == 1)
+        check("annotation menu: redo with a focused style slider restores that stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+                  && overlay.annotationCountForTesting == 2)
+        check("annotation menu: tool shortcuts still work on the style slider",
+              route(commandDigit(3)) && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+        tools?.onStyle?()
+        check("annotation menu: hiding the style bar returns keyboard focus to the canvas",
+              panel.firstResponder is NSSlider && route(commandDigit(1)) && overlay.currentToolForTesting == .move
+                  && panel.firstResponder === overlay && target.visits.isEmpty)
+        check("annotation menu: the next shortcut still works after hiding the slider",
+              route(commandDigit(4)) && overlay.currentToolForTesting == .ellipse && target.visits.isEmpty)
+
+        tools?.onStyle?()
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: hiding the focused slider with Control returns focus to the canvas",
+              overlay.isToolbarSuppressedForTesting && panel.firstResponder === overlay)
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: Control shows the tools again and the next shortcut works",
+              overlay.isToolbarVisibleForTesting && route(commandDigit(3))
+                  && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+
+        let otherSlider = NSSlider(frame: .zero)
+        overlay.addSubview(otherSlider)
+        overlay.selectToolForTesting(.line)
+        check("annotation menu: an unrelated slider keeps its focus",
+              panel.makeFirstResponder(otherSlider) && !panel.performKeyEquivalent(with: commandDigit(3))
+                  && panel.firstResponder === otherSlider && overlay.currentToolForTesting == .line)
+        panel.makeFirstResponder(overlay)
+        otherSlider.removeFromSuperview()
+
+        let editor = NSTextView(frame: .zero)
+        overlay.addSubview(editor)
+        let editing = panel.makeFirstResponder(editor)
+        check("annotation menu: a field editor keeps its keyboard focus",
+              editing && !panel.performKeyEquivalent(with: commandDigit(3))
+                  && panel.firstResponder === editor && overlay.currentToolForTesting == .line)
+        panel.makeFirstResponder(overlay)
+        editor.removeFromSuperview()
+        overlay.revealToolbarForTesting()
+        overlay.beginSizeEditingForTesting()
+        check("annotation menu: shortcuts do not commit or interrupt the size editor",
+              !panel.performKeyEquivalent(with: commandDigit(3)) && overlay.isSizeEditingForTesting)
+        overlay.keyDown(with: keyEvent(keyCode: 53, modifiers: [], characters: "\u{1B}"))
+        findSubview(CaptureToolbarView.self, in: overlay)?.onPrivacyScan?()
+        check("annotation menu: a privacy review keeps control of the editor",
+              findSubview(PrivacyReviewView.self, in: overlay) != nil &&
+                  !panel.performKeyEquivalent(with: commandDigit(3)) && overlay.currentToolForTesting == .move)
+        overlay.keyDown(with: keyEvent(keyCode: 53, modifiers: [], characters: ""))
+        for mode in ["window", "record", "scroll"] {
+            let other = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: false, rendersOffscreen: true,
+                                           startsInWindowPick: mode == "window", scrollMode: mode == "scroll",
+                                           recordingMode: mode == "record", settings: settings)
+            panel.contentView = other
+            panel.makeFirstResponder(other)
+            other.applySelectionForTesting(rect)
+            if mode == "scroll" { other.beginScrollSessionForTesting() }
+            check("annotation menu: no shortcut while preparing \(mode)",
+                  !panel.performKeyEquivalent(with: commandDigit(3)) && other.currentToolForTesting != .rectangle)
+            if mode == "scroll" {
+                other.presentScrollResult(solidImage(width: 600, height: 800, color: .blue))
+                check("annotation menu: shortcuts are available again on the completed long image",
+                      panel.performKeyEquivalent(with: commandDigit(3)) && other.currentToolForTesting == .rectangle)
+            }
+        }
+        check("annotation menu: panel and menu stay detached",
+              !panel.isVisible && !panel.isKeyWindow && menu !== NSApp.mainMenu)
+        panel.contentView = nil
+    }
+
+    private static func runToolbarControlShortcutTests() {
+        let suite = "UnseenControlChord-\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("toolbar: isolated Control defaults", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey)), for: .arrow
+        )
+        let key = keyEvent(keyCode: UInt16(kVK_ANSI_K), modifiers: .control, characters: "k")
+        func selected() -> CaptureOverlayView {
+            let view = makeOverlay(settings: settings)
+            view.applySelectionForTesting(CGRect(x: 300, y: 300, width: 600, height: 400))
+            return view
+        }
+        let view = selected()
+        guard let toolbar = findSubview(CaptureToolbarView.self, in: view),
+              let arrow = toolbar.subviews.compactMap({ $0 as? CaptureToolbarToolButton }).first(where: { $0.tool == .arrow }),
+              arrow.onRightClick != nil else { return check("toolbar: arrow has a style action", false) }
+        let inside = arrow.convert(CGPoint(x: arrow.bounds.midX, y: arrow.bounds.midY), to: view)
+        let outside = CGPoint(x: 500, y: 500)
+        check("toolbar: pointer positions are distinct", toolbar.frame.contains(inside) && !toolbar.frame.contains(outside))
+        for point in [outside, inside] {
+            let editor = selected()
+            editor.flagsChanged(with: flagsEvent(.control, at: point))
+            check("toolbar: pressing Control leaves tools visible", editor.isToolbarVisibleForTesting)
+            editor.keyDown(with: key)
+            editor.flagsChanged(with: flagsEvent([], at: point))
+            check("toolbar: ⌃K selects arrow and preserves visibility",
+                  editor.currentToolForTesting == .arrow && editor.isToolbarVisibleForTesting)
+
+            for commandFirst in [true, false] {
+                let history = selected()
+                history.selectToolForTesting(.line)
+                stroke(history, points: [CGPoint(x: 350, y: 350), CGPoint(x: 450, y: 400)])
+                history.selectToolForTesting(.move)
+                let first = commandFirst ? kVK_Command : kVK_Control
+                let other = commandFirst ? kVK_Control : kVK_Command
+                let held: NSEvent.ModifierFlags = commandFirst ? .command : .control
+                history.flagsChanged(with: flagsEvent(held, at: point, code: first))
+                history.flagsChanged(with: flagsEvent([.control, .command], at: point, code: other))
+                history.keyDown(with: keyEvent(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .command]))
+                history.flagsChanged(with: flagsEvent(held, at: point, code: other))
+                history.flagsChanged(with: flagsEvent([], at: point, code: first))
+                check("toolbar: ⌃⌘Z undoes without hiding, Command first=\(commandFirst)",
+                      history.annotationCountForTesting == 0 && history.isRedoEnabledForTesting && history.isToolbarVisibleForTesting)
+            }
+        }
+
+        func interrupted(_ label: String, by interrupt: (CaptureOverlayView) -> Void) {
+            let editor = selected()
+            editor.flagsChanged(with: flagsEvent(.control, at: inside))
+            interrupt(editor)
+            editor.flagsChanged(with: flagsEvent([]))
+            check("toolbar: \(label) cancels a Control tap", editor.isToolbarVisibleForTesting)
+        }
+        interrupted("switching modifiers") {
+            $0.flagsChanged(with: flagsEvent([.control, .option], code: kVK_Option))
+            $0.flagsChanged(with: flagsEvent(.control, code: kVK_Option))
+        }
+        interrupted("holding both Controls") {
+            $0.flagsChanged(with: flagsEvent(.control, code: kVK_RightControl))
+            $0.flagsChanged(with: flagsEvent(.control, code: kVK_RightControl))
+        }
+        interrupted("a key equivalent") { _ = $0.performKeyEquivalent(with: key) }
+        interrupted("a scroll") { $0.scrollWheel(with: scrollEvent(deltaY: 2, modifiers: .maskControl)) }
+        interrupted("a canvas drag") { drag($0, from: outside, to: CGPoint(x: 520, y: 500)) }
+
+        let panel = CaptureOverlayPanel(contentRect: view.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        let panelView = selected()
+        panel.contentView = panelView
+        panel.makeFirstResponder(panelView)
+        panelView.selectToolForTesting(.line)
+        stroke(panelView, points: [CGPoint(x: 350, y: 350), CGPoint(x: 450, y: 400)])
+        panelView.flagsChanged(with: flagsEvent(.control))
+        let undo = panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.control, .command]))
+        panelView.flagsChanged(with: flagsEvent([]))
+        check("toolbar: a handled key equivalent prevents a Control tap without keyDown",
+              undo && panelView.annotationCountForTesting == 0 && panelView.isRedoEnabledForTesting
+                && panelView.isToolbarVisibleForTesting)
+        panelView.flagsChanged(with: flagsEvent(.control))
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: panel)
+        panelView.flagsChanged(with: flagsEvent([]))
+        check("toolbar: losing the key window cancels a pending tap",
+              panelView.isToolbarVisibleForTesting && !panel.isVisible && !panel.isKeyWindow)
+
+        let digit = digitEvent(3)
+        panelView.keyDown(with: digit)
+        panelView.flagsChanged(with: flagsEvent(.control))
+        let release = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: .control,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: digit.keyCode)!
+        panel.sendEvent(release)
+        panelView.flagsChanged(with: flagsEvent([]))
+        check("toolbar: releasing a previously held key interrupts Control", panelView.isToolbarVisibleForTesting)
+
+        let held = selected()
+        panel.contentView = held
+        panel.makeFirstResponder(held)
+        panel.sendEvent(digit)
+        check("toolbar: the panel delivers the initial digit to the canvas", held.currentToolForTesting == .rectangle)
+        held.flagsChanged(with: flagsEvent(.control))
+        held.flagsChanged(with: flagsEvent([]))
+        check("toolbar: releasing Control before a held key keeps tools visible", held.isToolbarVisibleForTesting)
+        panel.sendEvent(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: digit.keyCode)!)
+        held.flagsChanged(with: flagsEvent(.control))
+        held.flagsChanged(with: flagsEvent([]))
+        check("toolbar: Control works again when the held key is up", held.isToolbarSuppressedForTesting)
+
+        panel.sendEvent(digit)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: panel)
+        held.flagsChanged(with: flagsEvent(.control))
+        held.flagsChanged(with: flagsEvent([]))
+        check("toolbar: losing focus clears keys whose releases went elsewhere", held.isToolbarVisibleForTesting)
+
+        for first in [kVK_Control, kVK_RightControl] {
+            let last = first == kVK_Control ? kVK_RightControl : kVK_Control
+            let both = selected()
+            panel.contentView = both
+            panel.makeFirstResponder(both)
+            both.flagsChanged(with: flagsEvent(.control, code: first))
+            both.flagsChanged(with: flagsEvent(.control, code: last))
+            panel.sendEvent(scrollEvent(deltaY: 3, modifiers: .maskControl))
+            both.flagsChanged(with: flagsEvent(.control, code: first))
+            both.flagsChanged(with: flagsEvent([], code: last))
+            check("toolbar: both Controls released after scrolling stay interrupted, first=\(first)",
+                  both.isToolbarVisibleForTesting)
+            both.flagsChanged(with: flagsEvent(.control, code: first))
+            both.flagsChanged(with: flagsEvent([], code: first))
+            check("toolbar: a fresh Control tap after scrolling still works, first=\(first)",
+                  both.isToolbarSuppressedForTesting)
+        }
+        panel.contentView = panelView
+        panel.makeFirstResponder(panelView)
+
+        let scrolling = CaptureOverlayView(frame: CGRect(origin: .zero, size: canvasSize), mode: .region,
+                                           showCrosshair: false, rendersOffscreen: true, scrollMode: true)
+        panel.contentView = scrolling
+        panel.makeFirstResponder(scrolling)
+        scrolling.applySelectionForTesting(CGRect(x: 300, y: 300, width: 600, height: 400))
+        scrolling.beginScrollSessionForTesting()
+        for (start, end) in [(true, true), (false, true), (true, false), (false, false)] {
+            let before = scrolling.isToolbarSuppressedForTesting
+            panel.ignoresMouseEvents = start
+            scrolling.flagsChanged(with: flagsEvent(.control))
+            panel.ignoresMouseEvents = end
+            scrolling.flagsChanged(with: flagsEvent([]))
+            check("toolbar: scrolling only accepts Control while interactive, passthrough=\(start)→\(end)",
+                  (before != scrolling.isToolbarSuppressedForTesting) == (!start && !end))
+        }
+        scrolling.setScrollPointerOverToolbar(true)
+        let beforeRoundTrip = scrolling.isToolbarSuppressedForTesting
+        scrolling.flagsChanged(with: flagsEvent(.control))
+        for hot in [false, true] {
+            scrolling.setScrollPointerOverToolbar(hot)
+            panel.ignoresMouseEvents = !hot
+        }
+        scrolling.flagsChanged(with: flagsEvent([]))
+        check("toolbar: passing through to the page mid-hold cancels a tap even after returning",
+              scrolling.isToolbarSuppressedForTesting == beforeRoundTrip)
+        scrolling.flagsChanged(with: flagsEvent(.control))
+        scrolling.flagsChanged(with: flagsEvent([]))
+        check("toolbar: the next tap on the scroll toolbar still works",
+              scrolling.isToolbarSuppressedForTesting != beforeRoundTrip)
+        panel.contentView = panelView
+        panel.makeFirstResponder(panelView)
+
+        let field = NSTextView(frame: .zero)
+        panelView.addSubview(field)
+        panelView.flagsChanged(with: flagsEvent(.control))
+        let edit = panel.makeFirstResponder(field) && panel.makeFirstResponder(panelView)
+        panelView.flagsChanged(with: flagsEvent([]))
+        check("toolbar: a focus change interrupts a tap", edit && panelView.isToolbarVisibleForTesting)
+        field.removeFromSuperview()
+
+        // A previous scroll's inertia is not part of this new gesture.
+        let wheel = scrollEvent(deltaY: 4).cgEvent!
+        wheel.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2)
+        let continuation = NSEvent(cgEvent: wheel)!
+        panelView.flagsChanged(with: flagsEvent(.control))
+        panel.sendEvent(continuation)
+        panelView.scrollWheel(with: continuation)
+        panelView.flagsChanged(with: flagsEvent([]))
+        check("toolbar: old momentum doesn't cancel a standalone tap",
+              !continuation.momentumPhase.isEmpty && panelView.isToolbarSuppressedForTesting)
+
+        // Hidden panels don't deliver real pointer events to their children.
+        // Exercise both stages without opening a menu or posting any event.
+        for scroll in [false, true] {
+            let canvas = selected()
+            panel.contentView = canvas
+            panel.makeFirstResponder(canvas)
+            canvas.selectToolForTesting(.arrow)
+            canvas.layoutSubtreeIfNeeded()
+            guard let styles = findSubview(AnnotationStyleBar.self, in: canvas) else {
+                return check("toolbar: arrow has a style bar", false)
+            }
+            let point = styles.convert(CGPoint(x: 3, y: 3), to: nil)
+            canvas.flagsChanged(with: flagsEvent(.control, at: point))
+            if scroll {
+                let wheel = scrollEvent(deltaY: 4, modifiers: .maskControl)
+                panel.sendEvent(wheel)
+                styles.scrollWheel(with: wheel)
+            } else {
+                let click = event(.leftMouseDown, at: point, modifiers: .control)
+                panel.sendEvent(click)
+                check("toolbar: style menu remains available", styles.menu(for: click) != nil)
+            }
+            canvas.flagsChanged(with: flagsEvent([]))
+            check("toolbar: a child control keeps the toolbar visible, scroll=\(scroll)",
+                  canvas.isToolbarVisibleForTesting && panel.firstResponder === canvas && !panel.isVisible && !panel.isKeyWindow)
+        }
+
+        // Control pressed during an automatic review is not a pending toolbar tap.
+        settings.capture.autoPrivacyScan = true
+        let scanned = makeOverlay(settings: settings)
+        panel.installOverlay(scanned)
+        drag(scanned, from: CGPoint(x: 120, y: 160), to: CGPoint(x: 620, y: 480))
+        let preview = findSubview(PrivacyReviewView.self, in: scanned)
+        let box = CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.25)
+        preview?.show([box])
+        let commandZ = keyEvent(keyCode: UInt16(kVK_ANSI_Z), modifiers: .command)
+        check("toolbar: the preview owns history until the mask is applied",
+              preview != nil && !panel.performKeyEquivalent(with: commandZ))
+        panel.sendEvent(flagsEvent(.control))
+        scanned.pressReturnForTesting()
+        panel.sendEvent(flagsEvent([]))
+        check("toolbar: leaving review while holding Control keeps the toolbar visible",
+              scanned.isToolbarVisibleForTesting && scanned.annotationCountForTesting == 1)
+        check("toolbar: the first menu undo after automatic review removes the applied mask",
+              panel.performKeyEquivalent(with: commandZ) && scanned.annotationCountForTesting == 0
+                  && scanned.isRedoEnabledForTesting && scanned.isToolbarVisibleForTesting)
+        settings.capture.autoPrivacyScan = false
+        panel.contentView = nil
+
+        view.flagsChanged(with: flagsEvent(.control, at: inside))
+        arrow.mouseDown(with: event(.leftMouseDown, at: inside, modifiers: .control))
+        view.flagsChanged(with: flagsEvent([]))
+        check("toolbar: Control-click opens arrow styles without hiding",
+              view.currentToolForTesting == .arrow && toolbar.styleBar?.isHidden == false && view.isToolbarVisibleForTesting)
+        view.flagsChanged(with: flagsEvent(.control, code: kVK_RightControl))
+        check("toolbar: right Control waits for release", view.isToolbarVisibleForTesting)
+        view.flagsChanged(with: flagsEvent([], code: kVK_RightControl))
+        check("toolbar: right Control hides after a style click", !view.isToolbarVisibleForTesting)
+        view.selectToolForTesting(.line)
+        stroke(view, points: [CGPoint(x: 350, y: 350), CGPoint(x: 450, y: 400)])
+        view.flagsChanged(with: flagsEvent(.control))
+        view.keyDown(with: keyEvent(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .command]))
+        view.flagsChanged(with: flagsEvent([]))
+        check("toolbar: undo preserves a hidden toolbar", view.annotationCountForTesting == 0
+              && view.isRedoEnabledForTesting && view.isToolbarSuppressedForTesting)
+        view.selectToolForTesting(.move)
+        view.flagsChanged(with: flagsEvent(.control))
+        view.keyDown(with: key)
+        view.flagsChanged(with: flagsEvent([]))
+        check("toolbar: ⌃K selects arrow without showing a hidden toolbar",
+              view.currentToolForTesting == .arrow && !view.isToolbarVisibleForTesting)
+        view.flagsChanged(with: flagsEvent(.control))
+        view.flagsChanged(with: flagsEvent([]))
+        check("toolbar: standalone Control restores a hidden toolbar", view.isToolbarVisibleForTesting)
+    }
+
+    /// Drive the recorder and the overlay directly with synthetic events.
+    /// No windows are ordered and no events are posted to the application.
     private static func runHotKeyRecorderOffscreenTests() {
+        runAnnotationMenuShortcutTests()
+        runToolbarControlShortcutTests()
         runAnnotationShortcutRecordingTests()
         runAnnotationHistoryTests()
 
@@ -22373,7 +22829,7 @@ enum OverlaySelfTest {
               visibleBar() != nil && overlay.isToolbarVisibleForTesting && overlay.style(for: .rectangle) == editedCustomStyle)
         select(.move)
         check("style bar: returning to move hides the subtoolbar", visibleBar() == nil)
-        overlay.keyDown(with: keyEvent(keyCode: digitEvent(3).keyCode, modifiers: .command, characters: "3"))
+        overlay.keyDown(with: digitEvent(3))
         check("style bar: an annotation shortcut opens the same tool and accessory",
               overlay.currentToolForTesting == .rectangle && visibleBar() != nil)
 
@@ -22534,6 +22990,12 @@ enum OverlaySelfTest {
         check("toolbar preferences: secondary-click options honor which tools were checked",
               options.contains(AnnotationTool.sticker.title) && !options.contains(AnnotationTool.arrow.title)
               && options.contains("另存为…"))
+        check("toolbar preferences: settings use only the visible positions",
+              reopened.annotationToolConfiguration(.sticker).annotationDigitIndex == 0
+                  && reopened.annotationToolConfiguration(.arrow) == .unbound)
+        reopened.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(cmdKey)), for: .arrow
+        )
         few.keyDown(with: keyEvent(keyCode: digitEvent(2).keyCode, modifiers: .command, characters: "2"))
         check("toolbar preferences: a hidden tool's shortcut still works without changing the strip",
               few.currentToolForTesting == .arrow && few.toolbarToolFramesForTesting().map(\.tool) == custom)
@@ -23217,7 +23679,7 @@ enum OverlaySelfTest {
     }
 
     /// Synthetic modifier change for the iShot "tap Control" toolbar toggle.
-    private static func flagsEvent(_ modifiers: NSEvent.ModifierFlags, at point: CGPoint = .zero) -> NSEvent {
+    private static func flagsEvent(_ modifiers: NSEvent.ModifierFlags, at point: CGPoint = .zero, code: Int = kVK_Control) -> NSEvent {
         NSEvent.keyEvent(
             with: .flagsChanged,
             location: point,
@@ -23228,7 +23690,7 @@ enum OverlaySelfTest {
             characters: "",
             charactersIgnoringModifiers: "",
             isARepeat: false,
-            keyCode: 59
+            keyCode: UInt16(code)
         )!
     }
 

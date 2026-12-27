@@ -5,17 +5,46 @@ import SwiftUI
 /// A Control chord can also be recorded here. Commit Control alone only when
 /// its release closes a press that no other key or mouse button interrupted.
 struct ControlShortcutRecording {
-    private var candidate = false
+    private enum Phase {
+        case idle, pressed(UInt16), chord
+    }
+    private var phase = Phase.idle
+    private var keysDown = Set<UInt16>()
 
-    mutating func releasedAlone(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
-        let isControl = keyCode == kVK_Control || keyCode == kVK_RightControl
-        let held = flags.intersection([.control, .shift, .option, .command, .function])
-        let complete = isControl && held.isEmpty && candidate
-        candidate = isControl && held == .control
-        return complete
+    /// Track only keys delivered to this interaction. A held key may repeat
+    /// with new modifiers, but only a fresh press can start a shortcut.
+    @discardableResult
+    mutating func keyChanged(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .keyDown: keysDown.insert(event.keyCode)
+        case .keyUp: keysDown.remove(event.keyCode)
+        default: return false
+        }
+        interrupt()
+        return event.type == .keyDown && !event.isARepeat
     }
 
-    mutating func interrupt() { candidate = false }
+    mutating func releasedAlone(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+        let held = flags.intersection([.control, .shift, .option, .command, .function])
+        if held.contains(.control) {
+            // AppKit reports .control until both keys are up. An intervening
+            // modifier change must never rearm a tap on the first release.
+            let isControl = keyCode == kVK_Control || keyCode == kVK_RightControl
+            if case .idle = phase, isControl, held == .control, keysDown.isEmpty {
+                phase = .pressed(keyCode)
+            } else {
+                phase = .chord
+            }
+            return false
+        }
+
+        defer { phase = .idle }
+        guard case .pressed(let down) = phase else { return false }
+        return held.isEmpty && keyCode == down
+    }
+
+    mutating func interrupt() { phase = .idle }
+    mutating func reset() { self = Self() }
 }
 
 /// Click-to-record control for a global hotkey.
@@ -133,7 +162,7 @@ struct HotKeyRecorderView: View {
                 title: "默认",
                 height: NeutralControlMetrics.compactHeight,
                 width: 46,
-                help: defaultConfiguration.isBound
+                help: (isAnnotationTool ? defaultConfiguration.isAnnotationShortcut : defaultConfiguration.isBound)
                     ? "恢复默认快捷键（\(defaultConfiguration.displayString)）"
                     : "清除快捷键（这一项没有默认键位）"
             ) {
@@ -233,7 +262,9 @@ struct HotKeyRecorderView: View {
             report(handleShortcut(pressed, key: KeyCodeFormatter.keySymbol(pressed.keyCode), finish: stopRecording))
         }
 
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+        var events: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if allowsControlOnly { events.insert(.keyUp) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: events) { event in
             switch event.type {
             case .flagsChanged:
                 if allowsControlOnly, controlRecording.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) {
@@ -241,7 +272,10 @@ struct HotKeyRecorderView: View {
                 }
                 return nil
             case .keyDown:
-                controlRecording.interrupt()
+                if allowsControlOnly, !controlRecording.keyChanged(event) { return nil }
+            case .keyUp:
+                controlRecording.keyChanged(event)
+                return event
             default:
                 controlRecording.interrupt()
                 return event
@@ -306,7 +340,7 @@ struct HotKeyRecorderView: View {
         monitor = nil
         isRecording = false
         reservedAction = nil
-        controlRecording.interrupt()
+        controlRecording.reset()
         Self.endActiveRecording = nil
         GlobalHotKeyCenter.shared.setShortcutRecorder(nil)
     }

@@ -139,15 +139,35 @@ extension AppSettings {
 
     // MARK: - 标注工具快捷键（overlay-local）
 
-    /// The stored shortcut for one annotation tool, with the shipped default
-    /// when the preference has no entry.
+    // Read the observable preferences so reordering or hiding tools also refreshes Settings.
+    private var visibleAnnotationTools: [AnnotationTool] {
+        let layout = AnnotationToolbarLayout.normalized(hiddenTools: annotation.hiddenTools, toolOrder: annotation.toolOrder)
+        return layout.order.filter { !layout.hidden.contains($0) }
+    }
+
+    /// Keep hidden tools editable below the rows that mirror the toolbar.
+    var annotationShortcutRows: [HotKeyBindingID] {
+        let members = HotKeyGroup.annotationTools.members
+        let visible = visibleAnnotationTools.compactMap { tool in members.first { $0.annotationTool == tool } }
+        return visible + members.filter { !visible.contains($0) }
+    }
+
+    func defaultAnnotationToolConfiguration(_ tool: AnnotationTool) -> HotKeyConfiguration {
+        .annotationTool(tool, in: visibleAnnotationTools)
+    }
+
     func annotationToolConfiguration(_ tool: AnnotationTool) -> HotKeyConfiguration {
+        annotationToolOverride(tool) ?? defaultAnnotationToolConfiguration(tool)
+    }
+
+    /// An explicit clear is an override too. Only a missing entry inherits a digit.
+    private func annotationToolOverride(_ tool: AnnotationTool) -> HotKeyConfiguration? {
         if let entry = shortcuts.annotationToolHotKeys[tool.rawValue],
            let keyCode = entry["keyCode"].flatMap(UInt16.init(exactly:)),
            let modifiers = entry["modifiers"].flatMap(UInt32.init(exactly:)) {
             return HotKeyConfiguration(keyCode: UInt32(keyCode), modifiers: modifiers)
         }
-        return .annotationTool(tool)
+        return nil
     }
 
     func setAnnotationToolConfiguration(
@@ -162,14 +182,17 @@ extension AppSettings {
         shortcuts.annotationToolHotKeys = updated
     }
 
-    /// The tool whose stored combination is `configuration`, if any. Used by
-    /// the capture overlay's own `keyDown`; the first match wins when two tools
-    /// were deliberately bound together (the settings table flags that).
-    func annotationTool(matching configuration: HotKeyConfiguration) -> AnnotationTool? {
+    /// Explicit bindings win, including a hidden tool assigned a visible tool’s digit.
+    func annotationTool(matching configuration: HotKeyConfiguration, allowDefault: Bool = true) -> AnnotationTool? {
         guard configuration.isAnnotationShortcut else { return nil }
-        return AnnotationTool.allCases.first {
-            annotationToolConfiguration($0) == configuration
+        if let custom = AnnotationTool.allCases.first(where: { annotationToolOverride($0) == configuration }) {
+            return custom
         }
+        guard allowDefault, let index = configuration.annotationDigitIndex,
+              let tool = visibleAnnotationTools.dropFirst(index).first, annotationToolOverride(tool) == nil else {
+            return nil
+        }
+        return tool
     }
 
     func resetAnnotationToolHotKeys() {

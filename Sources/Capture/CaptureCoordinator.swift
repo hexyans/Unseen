@@ -58,6 +58,7 @@ enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
 final class CaptureCoordinator {
     private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
+    private let captureSound = CaptureSound()
     private let capturePasteboard: any CapturePasteboard
     private let frontmostPID: () -> pid_t?
     private let editorCopy = EditorCopySession()
@@ -245,13 +246,7 @@ final class CaptureCoordinator {
         let cueEnabled = settings.capture.instantCaptureVisualCue
         let saved = try await deliveryService.deliverInstant(shot)
 
-        if soundEnabled {
-            if let sound = NSSound(named: NSSound.Name("Grab")) {
-                sound.play()
-            } else {
-                NSSound.beep()
-            }
-        }
+        captureSound.play(.screenshot, enabled: soundEnabled)
 
         if cueEnabled, let screen = InstantCaptureSession.screen(under: point) {
             let cue = InstantCaptureCueController()
@@ -387,7 +382,7 @@ final class CaptureCoordinator {
         OverlayActivation.activate()
         lastErrorMessage = nil
         lastMessage = "套壳预览：调整留白 / 圆角 / 阴影后拷贝或保存"
-        playCaptureSoundIfEnabled()
+        playCaptureSound(.tool)
         DebugLog.log(
             "beautify: opening preview for \(shot.image.width)×\(shot.image.height) px"
         )
@@ -779,7 +774,7 @@ final class CaptureCoordinator {
                 lastMessage = "录屏已中断，" + (lastMessage ?? "")
                 showInterruptedRecording(interruption, result: result)
             } else {
-                playCaptureSoundIfEnabled()
+                playCaptureSound(.tool)
             }
             restoreFocusAfterCapture()
         }
@@ -809,7 +804,7 @@ final class CaptureCoordinator {
             return
         }
         guard ensureScreenAccess() else { return }
-        let controller = prepareColorPicker { [weak self] in self?.playCaptureSoundIfEnabled() }
+        let controller = prepareColorPicker { [weak self] in self?.playCaptureSound(.tool) }
         controller.present()
     }
 
@@ -1021,7 +1016,7 @@ final class CaptureCoordinator {
             view?.setCopyFailureHint(nil)
             lastErrorMessage = nil
             lastMessage = message
-            playCaptureSoundIfEnabled()
+            playCaptureSound(.screenshot)
             DebugLog.log("capture: copy-keeping")
         } onError: { [weak self, weak view] error in
             guard let self else { return }
@@ -1144,7 +1139,7 @@ final class CaptureCoordinator {
             report(ScreenshotCopyFailure(savedURL: url), title: "拷贝失败")
         case .completed(let message):
             lastMessage = message
-            playCaptureSoundIfEnabled()
+            playCaptureSound(.screenshot)
             DebugLog.log("capture: delivered \(String(describing: delivery)) \(message)")
         }
     }
@@ -1236,7 +1231,7 @@ final class CaptureCoordinator {
             // No result card is going to stay on screen, so hand the keyboard
             // back now instead of leaving the app active with no front window.
             restoreFocusAfterCapture()
-            playCaptureSoundIfEnabled()
+            playCaptureSound(.tool)
             return
         }
 
@@ -1244,7 +1239,7 @@ final class CaptureCoordinator {
         let activating = !superseded && request.canActivate(currentPID: frontmostPID())
         lastMessage = superseded && request.autoCopy ? "剪贴板已更新，请手动复制识别结果" : "识别到 \(summary)"
         showResult(items, activating ? .active : .passive)
-        playCaptureSoundIfEnabled()
+        playCaptureSound(.tool)
     }
 
     /// Only an active card owns the capture's focus until it closes. A passive
@@ -1293,13 +1288,8 @@ final class CaptureCoordinator {
         return panel.url
     }
 
-    private func playCaptureSoundIfEnabled() {
-        guard settings.capture.sound else { return }
-        if let sound = NSSound(named: NSSound.Name("Grab")) {
-            sound.play()
-        } else {
-            NSSound.beep()
-        }
+    private func playCaptureSound(_ event: CaptureSound.Event) {
+        captureSound.play(event, enabled: settings.capture.sound)
     }
 
     // MARK: - Errors

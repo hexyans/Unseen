@@ -48,6 +48,9 @@ final class CapturePreferences {
     var showLoupe: Bool {
         didSet { defaults.set(showLoupe, forKey: Key.showLoupe) }
     }
+    var autoPrivacyScan: Bool {
+        didSet { defaults.set(autoPrivacyScan, forKey: Key.autoPrivacyScan) }
+    }
 
     // MARK: 截图输出：圆角 + 阴影（只作用于导出图）
 
@@ -162,6 +165,7 @@ final class CapturePreferences {
         shadowStyle = defaults.string(forKey: Key.captureShadowStyle).flatMap(ScreenshotShadowStyle.init(rawValue:)) ?? .light
         showCrosshair = defaults.bool(forKey: Key.showCrosshair)
         showLoupe = defaults.bool(forKey: Key.showLoupe)
+        autoPrivacyScan = AppSettings.preferenceBoolean(defaults.object(forKey: Key.autoPrivacyScan)) ?? false
         timeOfDelayScreenshots = defaults.integer(forKey: Key.timeOfDelayScreenshots)
         presetCaptureWidth = defaults.double(forKey: Key.presetCaptureWidth)
         presetCaptureHeight = defaults.double(forKey: Key.presetCaptureHeight)
@@ -187,6 +191,7 @@ final class CapturePreferences {
         shadowStyle = stored.shadowStyle
         showCrosshair = stored.showCrosshair
         showLoupe = stored.showLoupe
+        autoPrivacyScan = stored.autoPrivacyScan
         timeOfDelayScreenshots = stored.timeOfDelayScreenshots
         presetCaptureWidth = stored.presetCaptureWidth
         presetCaptureHeight = stored.presetCaptureHeight

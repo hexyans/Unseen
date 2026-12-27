@@ -258,8 +258,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private var selectionSnapping: SelectionSnapping?
     /// iShot's "tap Control to hide the toolbar" state.
     private var toolbarSuppressed = false
-    private var controlWasDown = false
-    private var pendingToolbarControlTap = false
+    private var toolbarControlTap = ControlShortcutRecording()
     enum PointerCursorMode {
         case overlay, crosshair, arrow, iBeam
     }
@@ -509,11 +508,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbar.onUserMoved = { [weak self] in
             self?.layoutSelection()
         }
-        toolbar.onControlClick = { [weak self] in
-            self?.pendingToolbarControlTap = false
-            // AppKit can consume the key-up while a context menu is tracking.
-            self?.controlWasDown = false
-        }
+        // AppKit can consume the key-up while a context menu is tracking.
+        toolbar.onControlClick = { [weak self] in self?.resetToolbarControlTap() }
         let radius: CGFloat = settings?.capture.cornerRadiusEnabled == true ? (settings?.capture.exportCornerRadius ?? 0) : 0
         indicator.cornerRadiusValue = radius
         selectionBorder.cornerRadius = radius
@@ -752,11 +748,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         indicator.isHidden = !hasChrome
         crosshair.isHidden = !crosshairWanted
 
-        guard hasChrome else {
+        // A quick drag can enter review before the delayed toolbar reveal fires.
+        guard hasChrome, privacyReview == nil else {
             cancelToolbarReveal()
             toolbar.isHidden = true
-            toolbarIsRevealed = false
-            toolbar.resetUserOffset()
+            if !hasChrome {
+                toolbarIsRevealed = false
+                toolbar.resetUserOffset()
+            }
             indicator.isHidden = true
             refreshCrosshairExclusions()
             return
@@ -823,6 +822,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // Assigning either flag invalidates every button even when only the origin moves.
         let scrollAvailable = canStartScroll
         if toolbar.canStartScroll != scrollAvailable { toolbar.canStartScroll = scrollAvailable }
+        let hadSliderFocus = styleSliderHasFocus
         if toolbarSuppressed {
             cancelToolbarReveal()
             toolbar.isHidden = true
@@ -837,6 +837,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         if toolbar.isScrollingCapture != isScrollActive { toolbar.isScrollingCapture = isScrollActive }
         updateAnnotationStyleBar()
+        // AppKit leaves the panel itself as first responder when a focused
+        // slider disappears. Keep subsequent shortcuts on this canvas.
+        if hadSliderFocus, let window, window.firstResponder === window {
+            window.makeFirstResponder(self)
+        }
         let placement = toolbar.placement(for: rect, screenBounds: bounds)
         if toolbar.frame.size != placement.size {
             toolbar.frame = placement
@@ -1212,6 +1217,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// ever arrives to clear it.
     func setScrollPointerOverToolbar(_ over: Bool) {
         guard scrollPointerIsOverToolbar != over else { return }
+        // A hold can reach window placement while the page owns the pointer.
+        interruptToolbarControlTap()
         scrollPointerIsOverToolbar = over
         if !over { toolbar.clearPointerHover() }
     }
@@ -1397,7 +1404,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// It also steps aside for every piece of chrome it could cover (toolbar,
     /// size chip, viewfinder), because those are click targets.
     private func updateLoupe(at point: CGPoint?) {
-        guard showLoupe,
+        guard showLoupe, privacyReview == nil,
               mode == .region,
               !windowConfirmationOnly,
               // The magnifier is a selection tool. A recording's box is locked
@@ -1466,7 +1473,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         guard privacyReview == nil else { return }
-        pendingToolbarControlTap = false
+        interruptToolbarControlTap()
         cancelRegionHover()
         // The panels are click-through for a live recording; if an event does
         // arrive (test seam, a synthetic click), the rectangle is frozen.
@@ -1538,11 +1545,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
            event.modifierFlags.contains(.shift),
            !selectionBorder.hasSelection {
             if !usesInjectedWindowCandidates { refreshCandidateWindowsIfStale() }
-            if let target = pickWindowUnderPoint(point).pick?.candidate {
-                // The composer only accepts isolated windows, just like multi-window mode.
-                if candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
-                    toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
-                }
+            let target = pickWindowUnderPoint(point).pick?.candidate
+            // The composer only accepts isolated windows, just like multi-window mode.
+            if let target, candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
+                toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
+            }
+            // A Shift-drag on empty space must not create a hidden crop behind the selected windows.
+            if target != nil || !windowSelection.windows.isEmpty {
                 suppressMouseUp = true
                 return
             }
@@ -1796,6 +1805,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         } else if isScrollActive {
             // A moved/resized selection is only settled at mouse-up.
             scheduleScrollRegionCommit(selectionBorder.selectionRect)
+        } else if wasCreating, selectionIsValid {
+            scanPrivacyIfEnabled()
         }
     }
 
@@ -2373,6 +2384,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    // Control-clicking a tool transfers keyboard focus to its style slider.
+    private var styleSliderHasFocus: Bool {
+        guard let slider = window?.firstResponder as? NSSlider, let bar = toolbar.styleBar else { return false }
+        return slider.isDescendant(of: bar)
+    }
+
     private func updateAnnotationStyleBar() {
         let canEdit = !recordingMode && !windowConfirmationOnly && (!isScrollActive || isEditingLongImage)
         toolbar.setAnnotationStyle(canEdit && currentTool.supportsStyle ? style(for: currentTool) : nil)
@@ -2385,9 +2402,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// defaults are the fallback. Bare digits keep their aspect-lock role until
     /// the user finishes selecting a region.
     private func handleAnnotationToolShortcut(_ event: NSEvent) -> Bool {
-        guard !windowConfirmationOnly, !recordingMode, (!isScrollActive || scrollPhase == .finished), textInputField == nil else {
-            return false
-        }
         let carbon = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
         let pressed = HotKeyConfiguration(
             keyCode: UInt32(event.keyCode),
@@ -2396,15 +2410,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         guard pressed.isAnnotationShortcut else { return false }
         if pressed.annotationDigitIndex != nil, !selectionBorder.hasSelection || selectionBorder.isCreatingSelection { return false }
 
-        var tool: AnnotationTool?
+        // An explicit binding wins, otherwise 0 first releases an active aspect lock.
+        let unlocksAspect = lockedAspect != nil && event.charactersIgnoringModifiers == "0"
+        let tool: AnnotationTool?
         if let settings {
-            tool = settings.annotationTool(matching: pressed)
+            tool = settings.annotationTool(matching: pressed, allowDefault: !unlocksAspect)
         } else {
-            tool = AnnotationTool.allCases.first { HotKeyConfiguration.annotationTool($0) == pressed }
-        }
-        // Explicit bindings win. Keep 0 available to release an active aspect lock.
-        if tool == nil, let index = pressed.annotationDigitIndex {
-            if lockedAspect != nil, event.charactersIgnoringModifiers == "0" { return false }
+            guard !unlocksAspect, let index = pressed.annotationDigitIndex else { return false }
             tool = AnnotationToolbarLayout.visibleTools.dropFirst(index).first
         }
         guard let tool else { return false }
@@ -2440,6 +2452,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     private var privacyReview: PrivacyReviewView?
 
+    // Only new, user-selected crops start a review. Layout, moves and resizes
+    // must leave an applied or cancelled review alone.
+    private func scanPrivacyIfEnabled() {
+        guard settings?.capture.autoPrivacyScan == true, mode == .region, windowSelection.windows.isEmpty,
+              !selectionBorder.isCreatingSelection, !autoConfirmOnSelectionEnd, !windowConfirmationOnly else { return }
+        scanPrivacy()
+    }
+
     private func scanPrivacy() {
         guard privacyReview == nil, !scrollMode, !isScrollActive, !recordingMode else { return }
         selectTool(.move)
@@ -2455,8 +2475,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         let blockSize = style(for: .mosaic).lineWidth
         let review = PrivacyReviewView(frame: bounds, selection: rect, offscreen: rendersOffscreen)
-        toolbar.isHidden = true
-        indicator.isHidden = true
         review.onPreview = { [weak self] regions in
             self?.annotationCanvas.draft = regions.isEmpty ? nil : .privacyMask(regions, blockSize: blockSize)
         }
@@ -2465,12 +2483,15 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             self.privacyReview?.removeFromSuperview()
             self.privacyReview = nil
             self.annotationCanvas.draft = nil
+            self.toolbarIsRevealed = true
             self.layoutSelection()
             if self.committedRect == rect, !regions.isEmpty {
                 self.annotationStore.add(.privacyMask(regions, blockSize: blockSize))
             }
         }
         privacyReview = review
+        updateLoupe(at: nil)
+        layoutSelection()
         addSubview(review)
         window?.makeFirstResponder(self)
         review.start(image: image)
@@ -2644,6 +2665,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     /// iShot: the scroll wheel adjusts the highlighter's opacity.
     override func scrollWheel(with event: NSEvent) {
+        if event.momentumPhase.isEmpty { interruptToolbarControlTap() }
         // Whether the wheel reaches the overlay at all is the whole question
         // behind "长截图滑不动", so arrival is traced before any policy runs.
         DebugLog.log(
@@ -2783,7 +2805,33 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard
 
+    // The main menu owns ⌘1–4 unless the user assigned one to a tool.
+    // Give the focused canvas the first chance to handle custom shortcuts and history.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        interruptToolbarControlTap()
+        if event.type == .keyDown, event.modifierFlags.contains(.command),
+           window?.firstResponder === self || styleSliderHasFocus, selectionBorder.hasSelection,
+           !selectionBorder.isCreatingSelection, handleAnnotationShortcut(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func handleAnnotationShortcut(_ event: NSEvent) -> Bool {
+        guard !windowConfirmationOnly, !recordingMode, !isScrollActive || isEditingLongImage,
+              privacyReview == nil, !sizeEditActive, textInputField == nil else { return false }
+        if let history = AnnotationHistoryShortcut(event: event) {
+            switch history {
+            case .undo: undoAnnotation()
+            case .redo: redoAnnotation()
+            }
+            return true
+        }
+        return handleAnnotationToolShortcut(event)
+    }
+
     override func keyDown(with event: NSEvent) {
+        interruptToolbarControlTap()
         if let privacyReview {
             if event.keyCode == 53 { privacyReview.cancel() }
             if event.keyCode == 36 || event.keyCode == 76 { privacyReview.apply() }
@@ -2843,22 +2891,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // ⌘Z / ⇧⌘Z for the annotation history. Handled before the key-code
-        // switch so the text input path never sees it.
-        if let history = AnnotationHistoryShortcut(event: event) {
-            switch history {
-            case .undo: undoAnnotation()
-            case .redo: redoAnnotation()
-            }
-            return
-        }
-
-        // 设置 → 快捷键 → 标注工具. These are overlay-local: the overlay
-        // matches the stored combination itself, so they never become global
-        // Carbon hotkeys. During selection the aspect-ratio keys receive the digits.
-        if handleAnnotationToolShortcut(event) {
-            return
-        }
+        // Bare digits and combinations that did not go through menu dispatch.
+        if handleAnnotationShortcut(event) { return }
 
         if !isScrollActive, !recordingMode, !windowConfirmationOnly, mode == .region,
            textInputField == nil, committedRect != nil,
@@ -2907,6 +2941,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             selectionBorder.setSelection(bounds)
             lockedAspect = nil
             layoutSelection()
+            scanPrivacyIfEnabled()
             return
         }
 
@@ -2974,29 +3009,37 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         requestCancel("cancelOperation")
     }
 
-    /// iShot: tapping Control hides/shows the annotation toolbar.
+    @objc private func windowResignedKey(_ notification: Notification) {
+        resetToolbarControlTap()
+    }
+
+    func trackToolbarKey(_ event: NSEvent) {
+        toolbarControlTap.keyChanged(event)
+    }
+
+    func interruptToolbarControlTap() {
+        toolbarControlTap.interrupt()
+    }
+
+    private func resetToolbarControlTap() {
+        toolbarControlTap.reset()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        resetToolbarControlTap()
+        return super.resignFirstResponder()
+    }
+
+    /// Commit only on release. A modifier change while Control stays down
+    /// (including a second Control key) interrupts the whole gesture.
     override func flagsChanged(with event: NSEvent) {
-        guard !isRecordingLive else { return }
-        let down = event.modifierFlags.contains(.control)
-        guard down != controlWasDown else { return }
-        controlWasDown = down
-        if down {
-            guard selectionBorder.hasSelection else { return }
-            let point: CGPoint
-            if let window, !rendersOffscreen {
-                point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            } else {
-                point = localPoint(for: event)
-            }
-            // Keep a visible tool under the pointer until Control-click has
-            // had a chance to request its context menu or annotation style.
-            pendingToolbarControlTap = isPointOnToolbar(point)
-            if pendingToolbarControlTap { return }
-        } else {
-            guard pendingToolbarControlTap else { return }
-            pendingToolbarControlTap = false
-            guard selectionBorder.hasSelection else { return }
+        guard selectionBorder.hasSelection, !isRecordingLive, privacyReview == nil,
+              window?.ignoresMouseEvents != true, !sizeEditActive, textInputField == nil,
+              rendersOffscreen || NSEvent.pressedMouseButtons == 0 else {
+            interruptToolbarControlTap()
+            return
         }
+        guard toolbarControlTap.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) else { return }
         toolbarSuppressed.toggle()
         if !toolbarSuppressed {
             cancelToolbarReveal()
@@ -3112,6 +3155,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        resetToolbarControlTap()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         // Tear down the inline field (and its local key monitor) if the
         // overlay is closed while the user is still editing, plus any open
         // emoji grid.
@@ -3124,11 +3170,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             dismissStickerPicker()
             return
         }
+        center.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                           name: NSWindow.didResignKeyNotification, object: window)
         if mode == .multiWindow { refreshCandidateWindows() }
         resyncPointerAfterActivation()
     }
 
     @objc private func applicationActivityChanged(_ notification: Notification) {
+        resetToolbarControlTap()
         if notification.name == NSApplication.didBecomeActiveNotification {
             resyncPointerAfterActivation()
             return
@@ -3449,6 +3498,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             selectedWindowCrop = (selectionBorder.selectionRect, whole ? target.isolatedWindowID : nil)
             layoutSelection()
             freezeCrosshair(for: rect, releasedAt: point)
+            scanPrivacyIfEnabled()
             return
         }
         let armedAt = CFAbsoluteTimeGetCurrent()

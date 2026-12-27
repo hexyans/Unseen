@@ -35,19 +35,8 @@ enum AnnotationDefaults {
         self.fontSize = min(max(CGFloat(fontSize), AnnotationStyle.fontSizeRange.lowerBound),
                             AnnotationStyle.fontSizeRange.upperBound)
 
-        // Move must stay available: without it the selection cannot be moved.
-        let hidden = Set(hiddenTools.compactMap(AnnotationTool.init(rawValue:)))
-            .subtracting([.move])
+        let (hidden, order) = AnnotationToolbarLayout.normalized(hiddenTools: hiddenTools, toolOrder: toolOrder)
         self.hiddenTools = hidden
-
-        var order: [AnnotationTool] = []
-        for raw in toolOrder {
-            guard let tool = AnnotationTool(rawValue: raw), !order.contains(tool) else { continue }
-            order.append(tool)
-        }
-        for tool in AnnotationTool.allCases where !order.contains(tool) {
-            order.append(tool)
-        }
         self.toolOrder = order
         AnnotationToolbarLayout.rebuild(hidden: hidden, order: order)
     }
@@ -95,6 +84,24 @@ enum AnnotationToolbarLayout {
 
     static var visibleTools: [AnnotationTool] {
         order.filter { !hidden.contains($0) }
+    }
+
+    static func normalized(
+        hiddenTools: [String], toolOrder: [String]
+    ) -> (hidden: Set<AnnotationTool>, order: [AnnotationTool]) {
+        // Move must stay available: without it the selection cannot be moved.
+        let hidden = Set(hiddenTools.compactMap(AnnotationTool.init(rawValue:)))
+            .subtracting([.move])
+
+        var order: [AnnotationTool] = []
+        for raw in toolOrder {
+            guard let tool = AnnotationTool(rawValue: raw), !order.contains(tool) else { continue }
+            order.append(tool)
+        }
+        for tool in AnnotationTool.allCases where !order.contains(tool) {
+            order.append(tool)
+        }
+        return (hidden, order)
     }
 
     static func rebuild(hidden: Set<AnnotationTool>, order: [AnnotationTool]) {
