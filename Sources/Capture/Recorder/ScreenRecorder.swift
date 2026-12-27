@@ -376,6 +376,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         var warnings = warning.map { [$0] } ?? []
 
         guard let writer, let file else {
+            lease?.markFailed()
             throw RecordingError.writerUnavailable("录像写入器已释放")
         }
         if writer.status == .writing {
@@ -399,7 +400,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         onStateChange?(state)
 
         guard status == .completed else {
-            let recoveryHint = lease == nil ? "" : "。可在「恢复上次录屏」查看已写入的片段。"
+            lease?.markFailed()
+            let recoveryHint = lease == nil ? "" : "。一小时内可从「恢复上次录屏」查看可播放的片段。"
             throw RecordingError.encoderFailed(
                 (writer.error?.localizedDescription ?? "AVAssetWriter 状态 \(status.rawValue)") + recoveryHint
             )
@@ -418,7 +420,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let published: RecordingRecovery.Result
         do { published = try await RecordingRecovery.finalize(file, remuxVideo: false) }
         catch {
-            let hint = lease == nil ? "临时录像保留在 \(file.workingURL.path)。" : "可从「恢复上次录屏」重试。"
+            lease?.markFailed()
+            let hint = lease == nil ? "临时录像保留在 \(file.workingURL.path)。" : "一小时内可从「恢复上次录屏」重试。"
             throw RecordingError.writerUnavailable("\(error.localizedDescription)。\(hint)")
         }
         warnings.append(contentsOf: published.warnings)
