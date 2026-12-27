@@ -12,6 +12,7 @@ extension SettingsView {
         let modifiers: Binding<Int>
         let defaultConfiguration: HotKeyConfiguration
         let isEnabled: Bool
+        var restoreAnnotationDefault: (() -> Void)?
     }
 
     /// The conflict scan needs values only. Building live SwiftUI bindings
@@ -48,7 +49,8 @@ extension SettingsView {
                 defaultConfiguration: settings.defaultAnnotationToolConfiguration(tool),
                 // Overlay-local: there is no feature switch to gate it, and the
                 // overlay simply matches it while it is open.
-                isEnabled: true
+                isEnabled: true,
+                restoreAnnotationDefault: { settings.restoreDefaultHotKey(id) }
             )
         }
 
@@ -64,15 +66,17 @@ extension SettingsView {
         )
     }
 
-    func shortcutRecorder(_ id: HotKeyBindingID) -> some View {
+    func shortcutRecorder(_ id: HotKeyBindingID) -> HotKeyRecorderView {
         let slot = hotKeySlot(id)
         return HotKeyRecorderView(
             keyCode: slot.keyCode, modifiers: slot.modifiers,
             defaultConfiguration: slot.defaultConfiguration,
             conflictLabel: conflictLabel(for: id),
             layoutRevision: shortcutLayoutRevision,
-            isAnnotationTool: id.annotationTool != nil
-        ) { model.hotKeySettingsDidChange() }
+            isAnnotationTool: id.annotationTool != nil,
+            restoreAnnotationDefault: slot.restoreAnnotationDefault,
+            onChange: { model.hotKeySettingsDidChange() }
+        )
     }
 
     private func conflictLabel(for id: HotKeyBindingID, among bindings: [HotKeyBinding]? = nil) -> String? {
@@ -198,8 +202,10 @@ extension SettingsView {
                     isEnabled: slot.isEnabled,
                     showsDefaultButton: false,
                     isAnnotationTool: slot.id.annotationTool != nil,
-                    allowsControlOnly: slot.id == .windowPlacement
-                ) { model.hotKeySettingsDidChange() }
+                    allowsControlOnly: slot.id == .windowPlacement,
+                    restoreAnnotationDefault: slot.restoreAnnotationDefault,
+                    onChange: { model.hotKeySettingsDidChange() }
+                )
                 .frame(width: HotKeyListMetrics.shortcutColumn, alignment: .leading)
                 .overlay(alignment: .leading) {
                     HotKeyListColumnMarker.anchor(.shortcut)

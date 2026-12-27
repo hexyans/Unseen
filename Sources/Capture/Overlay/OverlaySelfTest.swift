@@ -16904,6 +16904,26 @@ enum OverlaySelfTest {
             try? FileManager.default.removeItem(at: tempHome)
         }
 
+        // Drive the actual settings bindings, then reopen the isolated preference suite.
+        do {
+            let view = SettingsView(model: model, section: .hotkeys)
+            let custom = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey))
+            settings.setAnnotationToolConfiguration(custom, for: .pencil)
+            settings.setAnnotationToolConfiguration(.unbound, for: .rectangle)
+            settings.setAnnotationToolConfiguration(.ocr, for: .arrow)
+            view.shortcutRecorder(.toolPencil).applyDefault()
+            let reopened = AppSettings(defaults: defaults)
+            check("hotkey-list: context-menu reset removes only the selected override",
+                  reopened.shortcuts.annotationToolHotKeys[AnnotationTool.pencil.rawValue] == nil
+                      && reopened.annotationToolConfiguration(.arrow) == .ocr
+                      && reopened.annotationToolConfiguration(.rectangle) == .unbound)
+            reopened.annotation.toolOrder = ["pencil", "move", "arrow"]
+            check("hotkey-list: after reopening the reset tool follows its new position",
+                  reopened.annotationToolConfiguration(.pencil).annotationDigitIndex == 0)
+            reopened.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
+            settings.resetAnnotationToolHotKeys()
+        }
+
         let lightGround = NSColor(srgbRed: 0.965, green: 0.965, blue: 0.972, alpha: 1)
         let darkGround = NSColor(srgbRed: 0.118, green: 0.118, blue: 0.125, alpha: 1)
         func ground(_ appearance: NSAppearance.Name) -> NSColor {
