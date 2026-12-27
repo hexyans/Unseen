@@ -58,6 +58,7 @@ enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
 final class CaptureCoordinator {
     private let deliveryService: CaptureDeliveryService
     private let settings: AppSettings
+    private let captureSound = CaptureSound()
     private let capturePasteboard: any CapturePasteboard
     private let frontmostPID: () -> pid_t?
     private let editorCopy = EditorCopySession()
@@ -245,13 +246,7 @@ final class CaptureCoordinator {
         let cueEnabled = settings.capture.instantCaptureVisualCue
         let saved = try await deliveryService.deliverInstant(shot)
 
-        if soundEnabled {
-            if let sound = NSSound(named: NSSound.Name("Grab")) {
-                sound.play()
-            } else {
-                NSSound.beep()
-            }
-        }
+        captureSound.play(enabled: soundEnabled)
 
         if cueEnabled, let screen = InstantCaptureSession.screen(under: point) {
             let cue = InstantCaptureCueController()
@@ -1294,12 +1289,7 @@ final class CaptureCoordinator {
     }
 
     private func playCaptureSoundIfEnabled() {
-        guard settings.capture.sound else { return }
-        if let sound = NSSound(named: NSSound.Name("Grab")) {
-            sound.play()
-        } else {
-            NSSound.beep()
-        }
+        captureSound.play(enabled: settings.capture.sound)
     }
 
     // MARK: - Errors
