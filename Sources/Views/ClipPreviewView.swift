@@ -22,7 +22,7 @@ struct ClipPreviewView: View {
     @State private var image: NSImage?
     var body: some View {
         // Keep the glass clear of scrolling text and interactive file rows.
-        // The main window already insets all three columns from the top.
+        // The main window already insets all three columns at both edges.
         VStack(spacing: 0) {
             PreviewMetadata(item: item)
                 .padding(.top, drawsGlassChrome ? HomeLayout.columnInset : 0)
@@ -30,6 +30,8 @@ struct ClipPreviewView: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             if showsActions {
                 PreviewActionBar(model: model, item: item)
+                    .padding(.top, HomeLayout.columnInset)
+                    .padding(.bottom, drawsGlassChrome ? HomeLayout.columnInset : 0)
             }
         }
         .background {
@@ -213,25 +215,25 @@ struct PreviewActionBar: View {
     // when the detail pane is too narrow for the full toolbar.
     func buttons(compact: Bool) -> some View {
         HStack(spacing: Space.unit) {
-            PreviewActionButton(title: "复制", symbol: "doc.on.doc", compact: compact, emphasized: true) {
+            HomeGlassButton(title: "复制", symbol: "doc.on.doc", compact: compact, emphasized: true) {
                 model.copy(item, paste: false)
             }
-            PreviewActionButton(title: "粘贴", symbol: compact ? nil : "doc.on.clipboard", compact: compact) {
+            HomeGlassButton(title: "粘贴", symbol: compact ? nil : "doc.on.clipboard", compact: compact) {
                 model.copy(item, paste: true)
             }
             if item.hasImage {
                 Divider().frame(height: HomeLayout.glyph)
-                PreviewActionButton(title: "钉在屏幕上", symbol: compact ? nil : "macwindow.on.rectangle", compact: compact) {
+                HomeGlassButton(title: "钉在屏幕上", symbol: compact ? nil : "macwindow.on.rectangle", compact: compact) {
                     model.pinToScreen(item)
                 }
                 if !model.album.isSavedToPhotos(item) {
-                    PreviewActionButton(title: "存入照片", symbol: compact ? nil : "photo", compact: compact) {
+                    HomeGlassButton(title: "存入照片", symbol: compact ? nil : "photo", compact: compact) {
                         model.album.saveToPhotos(item)
                     }
                 }
             }
             Divider().frame(height: HomeLayout.glyph)
-            PreviewActionButton(
+            HomeGlassButton(
                 title: item.pinned ? "取消固定" : "固定",
                 symbol: item.pinned ? "pin.fill" : "pin",
                 compact: compact, emphasized: item.pinned
@@ -240,47 +242,7 @@ struct PreviewActionBar: View {
         .padding(.horizontal, HomeLayout.plateInset)
         .modifier(FloatingGlassCapsule())
         .fixedSize(horizontal: true, vertical: false)
-        .padding(HomeLayout.columnInset)
-    }
-}
-
-private struct PreviewActionButton: View {
-    let title: String
-    let symbol: String?
-    let compact: Bool
-    var emphasized = false
-    let action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: Space.unit) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .font(HomeFont.metadata)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                    .font(HomeFont.metadata.weight(emphasized ? .semibold : .medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, compact && !emphasized ? Space.unit : Space.xs)
-            .frame(height: HomeLayout.capsuleHeight)
-            .background {
-                Capsule(style: .continuous).fill(
-                    isHovering ? SelectionStyle.fill : (emphasized ? SelectionStyle.hoverFill : Color.clear)
-                )
-                .padding(.vertical, HomeLayout.plateInset)
-            }
-            .contentShape(Capsule(style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(SelectionStyle.hoverAnimation) { isHovering = hovering }
-        }
+        .padding(.horizontal, HomeLayout.columnInset)
     }
 }
 

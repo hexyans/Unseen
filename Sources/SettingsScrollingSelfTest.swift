@@ -81,6 +81,9 @@ enum SettingsScrollingSelfTest {
         }
         host.rootView = AnyView(SettingsView(model: model, section: .hotkeys, groupID: PageGroupID.hotKeyGroup(.annotationTools)))
         if let scroll = await reachBottom("annotation shortcuts"), let doc = scroll.documentView {
+            let frame = scroll.convert(scroll.bounds, to: host)
+            let top = host.isFlipped ? frame.minY : host.bounds.height - frame.maxY
+            check("settings scroll: a 32 pt header and 12 pt gap stay above the scrolling rows", top == 44)
             let spots = descendants(HotKeyListColumnMarkerView.self, in: doc).filter { $0.column == .shortcut }
             let positions = spots.map { $0.convert($0.bounds, to: doc).midY }
             let last = doc.isFlipped ? positions.max() : positions.min()
@@ -93,23 +96,42 @@ enum SettingsScrollingSelfTest {
         check("settings scroll: selecting a different middle-column group replaces the shortcut rows",
               descendants(HotKeyListColumnMarkerView.self, in: host).filter { $0.column == .shortcut }.count == HotKeyGroup.tools.members.count)
 
+        func usageOffset(_ group: String) async -> CGFloat? {
+            host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: group))
+            await settle()
+            guard let scroll = scrollView(), let doc = scroll.documentView else { return nil }
+            let visible = scroll.documentVisibleRect
+            return doc.isFlipped ? visible.minY - doc.bounds.minY : doc.bounds.maxY - visible.maxY
+        }
+
         do {
             let database = try Database(path: model.history.storageURL.path)
+            // Shorten the viewport so summary and week can each reach the top.
+            window.setContentSize(CGSize(width: detailWidth, height: 240))
+            _ = await usageOffset(PageGroupID.usageHeatmap)
+            let emptyWeek = await usageOffset(PageGroupID.usageWeek)
+            let emptySummary = await usageOffset(PageGroupID.usageSummary)
+            check("settings scroll: empty summary returns to the heatmap",
+                  (emptyWeek ?? 0) > 10 && abs(emptySummary ?? .infinity) < 2)
+
             for i in 0..<24 {
                 let payload = ClipPayload(kind: .text, text: "Clip \(i)", imagePNG: nil, thumbnailPNG: nil,
                                           fileURLs: [], sourceApp: nil, bundleID: nil)
                 _ = try database.upsert(hash: "scroll-fixture-\(i)", payload: payload)
             }
             model.history.reload()
-            host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: PageGroupID.usageHeatmap))
+            let summary = await usageOffset(PageGroupID.usageSummary)
+            let weekly = await usageOffset(PageGroupID.usageWeek)
+            check("settings scroll: populated summary lies between heatmap and week",
+                  (summary ?? 0) > 10 && (weekly ?? 0) > (summary ?? 0) + 10)
+            let top = await usageOffset(PageGroupID.usageHeatmap)
+            check("settings scroll: the heatmap link returns to the first card", abs(top ?? .infinity) < 2)
+            window.setContentSize(CGSize(width: detailWidth, height: detailHeight))
             await settle()
             check("settings scroll: usage has a floating vertical scroller", scrollView().map(usesOverlay) == true)
-            let firstY = scrollView()?.documentVisibleRect.midY
-            host.rootView = AnyView(SettingsView(model: model, section: .usage, groupID: PageGroupID.usageWeek))
-            await settle()
-            let lastY = scrollView()?.documentVisibleRect.midY
+            let lastY = await usageOffset(PageGroupID.usageWeek)
             check("settings scroll: the weekly usage link moves down from the heatmap",
-                  firstY != nil && lastY != nil && abs((lastY ?? 0) - (firstY ?? 0)) > 10)
+                  (lastY ?? 0) > 10)
 
             let navigation = NavigationState()
             navigation.item = .history
@@ -147,10 +169,10 @@ enum SettingsScrollingSelfTest {
             }
             let drag = layout.dragArea
             let buttonSize: CGFloat = 32
-            check("quick clipboard: four buttons fit with symmetric edge insets",
+            check("quick clipboard: four buttons fit with matching 8 pt top and side insets",
                   layout.buttonGroup.width == 4 * buttonSize + 3 * Space.unit + 2 * HomeLayout.plateInset
-                    && layout.countCapsule.minX == Space.sm && layout.buttonGroup.maxX == host.bounds.width - Space.sm
-                    && layout.buttonGroup.minY == Space.xs && layout.countCapsule.minY == Space.xs)
+                    && layout.countCapsule.minX == 8 && layout.buttonGroup.maxX == host.bounds.width - 8
+                    && layout.buttonGroup.minY == 8 && layout.countCapsule.minY == 8)
             check("quick clipboard: 32 pt glass capsules leave a clear drag area",
                   layout.countCapsule.height == buttonSize
                     && layout.buttonGroup.height == buttonSize

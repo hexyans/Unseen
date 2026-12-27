@@ -16880,7 +16880,7 @@ enum OverlaySelfTest {
         let pane: CGFloat = 538
         // SettingsView.page's horizontal padding. Quoted here only to place the
         // name column; the anchors themselves are measured.
-        let pagePadding: CGFloat = 22
+        let pagePadding = HomeLayout.columnInset
 
         let privacy = render(section: .privacy, groupID: PageGroupID.privacyScreen, width: pane, height: 860)
         check("privacy: settings show the shortcut, wallpapers and power controls",
