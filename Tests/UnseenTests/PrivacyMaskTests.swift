@@ -13,6 +13,20 @@ struct PrivacyMaskTests {
         }
     }
 
+    @Test func dateLabelsAndPairedContactDetails() {
+        for date in ["昨天", "星期五", "周三", "Yesterday", "Mon", "Friday", "星期二 10:20", "Wednesday 4:10 PM", "：10:35"] {
+            #expect(PrivacyScan.chatTimeSuffix(date) == date.startIndex..<date.endIndex)
+            let merged = "会话示例… " + date
+            #expect(PrivacyScan.chatTimeSuffix(merged) == merged.range(of: date))
+        }
+        for text in ["昨天见过", "周末", "MondayMorning", "common", "12:92"] {
+            #expect(PrivacyScan.chatTimeSuffix(text) == nil)
+        }
+        #expect(PrivacyScan.sensitive("两个电话 13812345678 13912345678"))
+        #expect(PrivacyScan.sensitive("私信 @sample_demo"))
+        #expect(!PrivacyScan.sensitive("订单号：9876543210123456"))
+    }
+
     @Test func syntheticChat() throws {
         let c = try #require(CGContext(data: nil, width: 500, height: 400, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
