@@ -11,7 +11,7 @@ struct HomeDetailHeader: View {
             HStack(spacing: Space.xs) {
                 Image(systemName: symbol)
                     .font(HomeFont.body.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.icon)
                     .frame(width: HomeLayout.glyph)
                     .accessibilityHidden(true)
                 Text(title)

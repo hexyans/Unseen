@@ -7,6 +7,50 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct HomeDesignTests {
+    @Test func palettePreservesModeAndOriginalPreferences() {
+        for theme in AppAppearanceTheme.allCases {
+            #expect(AppAppearanceTheme(mode: theme.mode, palette: theme.palette) == theme)
+            #expect(AppAppearanceTheme(rawValue: theme.rawValue) == theme)
+            var changed = theme
+            changed.palette = .harbor
+            #expect(changed.mode == theme.mode)
+            changed.mode = .dark
+            #expect(changed == .harborDark)
+            changed.palette = .standard
+            #expect(changed == .dark)
+        }
+        #expect(AppAppearanceTheme.Mode.allCases.map {
+            AppAppearanceTheme(mode: $0, palette: .standard).rawValue
+        } == ["system", "light", "dark"])
+        #expect(AppAppearanceTheme.Mode.allCases.map {
+            AppAppearanceTheme(mode: $0, palette: .harbor).rawValue
+        } == ["harborSystem", "harborLight", "harborDark"])
+    }
+
+    @Test func themeSurvivesPreferencesBackupAndRelaunch() throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.palette.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let backup = root.appendingPathComponent("appearance.plist")
+        #expect(settings.appearanceTheme == .system)
+        for theme in AppAppearanceTheme.allCases {
+            var expected = settings.exportPreferences()
+            expected[AppSettings.Key.appearanceTheme] = theme.rawValue
+            settings.appearanceTheme = theme
+            #expect((settings.exportPreferences() as NSDictionary).isEqual(to: expected))
+            try settings.writePreferences(to: backup)
+            settings.appearanceTheme = theme == .light ? .dark : .light
+            try settings.readPreferences(from: backup)
+            #expect(settings.appearanceTheme == theme)
+            #expect(AppSettings(defaults: defaults).appearanceTheme == theme)
+        }
+        settings.resetAll()
+        #expect(settings.appearanceTheme == .system)
+    }
+
     @Test func fourPointGridPreservesDetailWidth() {
         for distance in [MainColumnMetrics.outerPadding, MainColumnMetrics.gutter,
                          HomeLayout.columnInset, HomeLayout.plateInset, HomeLayout.rowGap,

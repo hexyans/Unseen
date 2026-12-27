@@ -62,13 +62,13 @@ struct UsagePage: View {
 
     private var legend: some View {
         HStack(spacing: 4) {
-            Text("少").font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text("少").font(.system(size: 10)).foregroundStyle(HomeInk.hint)
             ForEach([0, 1, 3, 6, 10], id: \.self) { level in
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(Heatmap.color(for: level))
                     .frame(width: 11, height: 11)
             }
-            Text("多").font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text("多").font(.system(size: 10)).foregroundStyle(HomeInk.hint)
         }
     }
 
@@ -81,7 +81,7 @@ struct UsagePage: View {
                 if let busiestDay {
                     Text("· 单日最高 \(busiestDay.1) 条（\(busiestDay.0.formatted(.dateTime.month().day()))）")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                 }
             }
         }
@@ -171,7 +171,7 @@ struct Heatmap: View {
                 ForEach(0..<7, id: \.self) { row in
                     Text(["日", "", "二", "", "四", "", "六"][row])
                         .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(HomeInk.hint)
                         .frame(width: 12, height: cell)
                 }
             }

@@ -38,7 +38,7 @@ struct GroupHeader: View {
     var body: some View {
         Text(title)
             .font(HomeFont.label.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(HomeInk.secondary)
             .padding(.leading, 4)
             .padding(.bottom, 6)
     }
@@ -66,7 +66,7 @@ struct GroupSlab<Content: View>: View {
                     .font(HomeFont.metadata)
                     // The footer explains what the slab does; at `.tertiary`
                     // it read as a smudge on the dark wash.
-                    .foregroundStyle(SupportingInk.text)
+                    .foregroundStyle(HomeInk.supporting)
                     .padding(.horizontal, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -92,7 +92,7 @@ final class GroupSlabMarkerView: NSView {
 struct GroupDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.07))
+            .fill(HomeInk.groupDivider)
             .frame(height: HomeLayout.line)
             .padding(.leading, GroupMetrics.textStart)
     }
@@ -183,7 +183,7 @@ struct GroupRow<Trailing: View>: View {
                         Image(systemName: symbol)
                             .font(.system(size: 13, weight: AppearanceRuntime.monochromeIcons ? .medium : .semibold))
                             .foregroundStyle(AppearanceRuntime.monochromeIcons
-                                             ? Color.primary.opacity(0.75)
+                                             ? HomeInk.groupIcon
                                              : Color.white)
                     )
                     .opacity(isEnabled ? 1 : 0.4)
@@ -196,7 +196,7 @@ struct GroupRow<Trailing: View>: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(HomeFont.metadata)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                         .lineLimit(adaptive ? 2 : 1)
                 }
             }
@@ -211,7 +211,7 @@ struct GroupRow<Trailing: View>: View {
             if let value {
                 Text(value)
                     .font(HomeFont.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }

@@ -14888,7 +14888,7 @@ enum OverlaySelfTest {
 
         check("theme: new and reset preferences default to following macOS",
               AppSettings(defaults: defaults).appearanceTheme == .system && settings.appearanceTheme == .system
-                && AppAppearanceTheme.allCases.map(\.title) == ["跟随系统", "浅色", "深色"])
+                && AppAppearanceTheme.Mode.allCases.map(\.rawValue) == ["跟随系统", "浅色", "深色"])
         settings.appearanceTheme = .light
         check("theme: a live settings change updates AppKit and persists light mode",
               NSApp.appearance?.name == .aqua && AppSettings(defaults: defaults).appearanceTheme == .light
@@ -14910,6 +14910,21 @@ enum OverlaySelfTest {
         }
         settings.glassOpacity = GlassOpacityRuntime.defaultValue
         settings.panelOpacity = GlassOpacityRuntime.panelDefaultValue
+        settings.appearanceTheme = .harborLight
+        let day = materialSample(.solid, over: .clear)
+        check("theme: choose harbor without changing light mode",
+              AppearanceRuntime.harbor?.canvas == HarborColors.day.canvas && NSApp.appearance?.name == .aqua
+                && day?.a == 255 && (235...245).contains(day?.r ?? -1))
+        settings.appearanceTheme = .harborDark
+        let night = materialSample(.solid, over: .clear, scheme: .dark)
+        check("theme: harbor dark persists and renders a distinct dark canvas",
+              NSApp.appearance?.name == .darkAqua && AppSettings(defaults: defaults).appearanceTheme == .harborDark
+                && night?.a == 255 && (10...22).contains(night?.r ?? -1) && (26...38).contains(night?.b ?? -1))
+        settings.appearanceTheme = .harborSystem
+        check("theme: harbor can follow macOS without forcing an appearance",
+              NSApp.appearance == nil && AppearanceRuntime.harbor != nil)
+        settings.appearanceTheme = .light
+        check("theme: returning to the original palette clears the custom colors", AppearanceRuntime.harbor == nil)
         let lightTint = materialSample(.translucent, over: .clear)
         let darkTint = materialSample(.translucent, over: .clear, scheme: .dark)
         check("theme: 0% preserves a dark legibility floor and a lighter aqua wash",
@@ -14943,7 +14958,7 @@ enum OverlaySelfTest {
               Set(rows) == expectedRows && rows.count == expectedRows.count)
         let host = NSHostingView(rootView: MainView(model: model, navigation: nav))
         let frame = CGRect(x: 0, y: 0, width: 1060, height: 680)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = MainWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.frame = frame
@@ -15003,6 +15018,15 @@ enum OverlaySelfTest {
             return pixel(image, x: image.width * 22 / 100, y: image.height * 90 / 100)?.r
         }
         let forced = mainBackground()
+        let mode = settings.appearanceTheme.mode
+        settings.appearanceTheme.palette = .harbor
+        let harbor = mainBackground()
+        settings.appearanceTheme.palette = .standard
+        check("theme: a live palette change repaints the same sidebar without switching mode",
+              settings.appearanceTheme.mode == mode && mainBackground() == forced
+                && (mode == .dark ? (18...30).contains(harbor ?? -1) : (250...255).contains(harbor ?? -1))
+                && harbor != forced,
+              "standard=\(String(describing: forced)) harbor=\(String(describing: harbor))")
         settings.appearanceTheme = .system
         let inherited = mainBackground()
         check("theme: following macOS clears the application and menu overrides",
@@ -15030,6 +15054,67 @@ enum OverlaySelfTest {
                 && (system == .aqua ? ((simulated ?? 255) < 83 && (returned ?? 0) > 205)
                                     : ((simulated ?? 0) > 205 && (returned ?? 255) < 83)),
               "simulated=\(String(describing: simulated)) restored=\(String(describing: returned))")
+
+        // Use the same hidden window to check both the SwiftUI sidebar and
+        // the resolved AppKit background when Harbor follows the system.
+        let backgroundChange = NotificationCenter.default.addObserver(
+            forName: .backgroundStyleDidChange, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { window.applyBackgroundStyle(.solid) }
+        }
+        settings.appearanceTheme = .harborSystem
+        let initialHarbor = mainBackground()
+        NSApp.appearance = NSAppearance(named: system == .aqua ? .darkAqua : .aqua)
+        try? await Task.sleep(for: .milliseconds(35))
+        let oppositeHarbor = mainBackground()
+        let oppositeCanvas = window.backgroundColor
+        NSApp.appearance = nil
+        try? await Task.sleep(for: .milliseconds(35))
+        NotificationCenter.default.removeObserver(backgroundChange)
+        check("theme: Harbor follows and restores the system appearance in one window",
+              settings.appearanceTheme == .harborSystem && AppearanceRuntime.overrideAppearance == nil
+                && oppositeHarbor != nil && oppositeHarbor == harbor && oppositeHarbor != initialHarbor
+                && initialHarbor != nil && mainBackground() == initialHarbor)
+        check("theme: Harbor notifies the AppKit shell of both system changes",
+              oppositeCanvas == (system == .aqua ? HarborColors.night : HarborColors.day).canvas
+                && window.backgroundColor == (system == .aqua ? HarborColors.day : HarborColors.night).canvas)
+
+        // Compare the real separator to a palette swatch in the same color space.
+        // Keep this view mounted as the palette changes without a mode change.
+        let detail = NSHostingView(rootView: HStack(spacing: 0) {
+            GroupSlab {
+                Color.clear.frame(height: 12)
+                GroupDivider()
+                Color.clear.frame(height: 12)
+            }
+            .background(WindowMaterialTint(style: .solid))
+            HarborColors.day.border.frame(width: 12)
+            HarborColors.night.border.frame(width: 12)
+        })
+        detail.frame = CGRect(x: 0, y: 0, width: 160, height: 25)
+        for mode in [AppAppearanceTheme.Mode.light, .dark] {
+            settings.appearanceTheme = .init(mode: mode, palette: .standard)
+            let before = renderImage(of: detail)
+            settings.appearanceTheme.palette = .harbor
+            guard let before, let image = renderImage(of: detail) else {
+                check("theme: render detail group in \(mode)", false)
+                continue
+            }
+            let x = image.width / 2
+            let y = image.height / 2
+            let sample = image.width * (mode == .light ? 142 : 154) / 160
+            let line = pixel(image, x: x, y: y)
+            let reference = pixel(image, x: sample, y: y)
+            check("theme: the \(mode) detail divider matches its column border",
+                  line != nil && line?.r == reference?.r && line?.g == reference?.g && line?.b == reference?.b)
+            let old = pixel(before, x: x, y: y / 2)
+            let panel = pixel(image, x: x, y: y / 2)
+            settings.appearanceTheme.palette = .standard
+            let restored = renderImage(of: detail).flatMap { pixel($0, x: x, y: y / 2) }
+            check("theme: switching \(mode) palettes updates and restores the detail group",
+                  old != nil && panel != nil && old?.r != panel?.r && old?.r == restored?.r)
+        }
+        settings.appearanceTheme = .system
 
         let surface = GlassSurfaceContainer(frame: frame)
         surface.configure(cornerRadius: 12, style: .clear, interactive: false, tint: nil, backgroundStyle: .solid)

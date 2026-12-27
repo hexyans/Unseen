@@ -16,7 +16,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "paintbrush.fill",
                 color: .gray,
-                title: "配色"
+                title: "图标样式"
             ) {
                 NeutralSegmentedControl(
                     items: [true, false],
@@ -29,11 +29,19 @@ extension SettingsView {
 
     private var appearanceTopicGroup: some View {
         group("主题") {
-            GroupRow(symbol: "circle.lefthalf.filled", color: .gray, title: "外观") {
+            GroupRow(symbol: "circle.lefthalf.filled", color: .gray, title: "明暗模式") {
                 NeutralSegmentedControl(
-                    items: AppAppearanceTheme.allCases,
-                    selection: binding(\.appearanceTheme),
-                    title: { $0.title }
+                    items: AppAppearanceTheme.Mode.allCases,
+                    selection: binding(\.appearanceTheme.mode),
+                    title: { $0.rawValue }
+                )
+            }
+            GroupDivider()
+            GroupRow(symbol: "paintpalette", color: .gray, title: "配色") {
+                NeutralSegmentedControl(
+                    items: AppAppearanceTheme.Palette.allCases,
+                    selection: binding(\.appearanceTheme.palette),
+                    title: { $0.rawValue }
                 )
             }
             GroupDivider()
@@ -74,7 +82,7 @@ extension SettingsView {
                 if isSolidBackground {
                     Text(Self.appearanceSolidOpacityNote)
                         .font(.system(size: 11))
-                        .foregroundStyle(SupportingInk.text)
+                        .foregroundStyle(HomeInk.supporting)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -103,12 +111,12 @@ extension SettingsView {
                     .font(.system(size: 12, weight: .medium))
                 Text(detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(Self.percentLabel(value.wrappedValue))
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(SupportingInk.text)
+                    .foregroundStyle(HomeInk.supporting)
             }
             AppearanceOpacitySlider(value: value, label: label, isEnabled: isEnabled)
                 .frame(height: 16)
@@ -162,7 +170,7 @@ private struct MaterialPreview: View {
                 )
                 Text(style.title)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? Color.primary : HomeInk.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(height: 20)

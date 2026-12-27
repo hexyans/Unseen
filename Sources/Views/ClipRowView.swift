@@ -75,7 +75,7 @@ struct ClipRowView: View {
                     }
                 }
                 .font(HomeFont.metadata)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(HomeInk.secondary)
                 .lineLimit(1)
             }
 
@@ -112,7 +112,7 @@ struct ClipRowView: View {
                 .overlay(
                     Image(systemName: item.kind.symbolName)
                         .font(HomeFont.body)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : HomeInk.icon)
                 )
         }
     }

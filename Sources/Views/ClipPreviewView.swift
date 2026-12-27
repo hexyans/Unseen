@@ -71,7 +71,7 @@ struct ClipPreviewView: View {
             textContent(text)
         } else {
             Text("（空）")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -130,7 +130,7 @@ struct ClipPreviewView: View {
                                 .font(HomeFont.label)
                             Text(path)
                                 .font(HomeFont.caption.monospaced())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(HomeInk.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -161,7 +161,7 @@ struct PreviewMetadata: View {
         HStack(spacing: Space.xs) {
             HStack(spacing: Space.xs) {
                 Image(systemName: item.kind.symbolName)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.icon)
                 Text(item.kind.displayName)
                     .font(HomeFont.label.weight(.semibold))
                     .fixedSize()
@@ -172,7 +172,7 @@ struct PreviewMetadata: View {
                     .help(item.sourceApp ?? "未知来源")
                 Text(RelativeTime.string(for: item.updatedAt))
                     .font(HomeFont.metadata)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
                     .fixedSize()
             }
             .padding(.horizontal, Space.sm)

@@ -169,7 +169,7 @@ struct HistoryPanel: View {
         @Bindable var selection = model.selection
         return HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.icon)
             TextField("搜索历史…", text: $selection.searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
@@ -179,9 +179,10 @@ struct HistoryPanel: View {
                     searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
             }
         }
         .padding(.horizontal, Space.sm)
@@ -229,9 +230,9 @@ struct HistoryPanel: View {
             Spacer()
             Image(systemName: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                 .font(.system(size: 28))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(HomeInk.hint)
             Text(model.selection.searchText.isEmpty ? "还没有记录，复制点什么试试" : "没有匹配的记录")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.secondary)
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -241,7 +242,7 @@ struct HistoryPanel: View {
         HStack(spacing: Space.xs) {
             Text("\(model.history.totalCount) 条")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.secondary)
 
             Spacer()
 
@@ -252,7 +253,7 @@ struct HistoryPanel: View {
                 .font(.caption2)
                 // Keyboard help is not decoration: at `.tertiary` it sat at
                 // ~2.3:1 on the panel ground and disappeared first.
-                .foregroundStyle(SupportingInk.text)
+                .foregroundStyle(HomeInk.supporting)
 
             Spacer()
 
