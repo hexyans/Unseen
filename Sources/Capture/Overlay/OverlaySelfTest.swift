@@ -17987,6 +17987,48 @@ enum OverlaySelfTest {
               press(kVK_ANSI_B, .command, "b") == .finished && code == kVK_ANSI_B && modifiers == cmdKey
                   && press(kVK_ForwardDelete, [], "") == .finished && code == 0 && modifiers == 0
                   && changes == 4 && finishes == 5)
+
+        var actions = 0
+        let center = GlobalHotKeyCenter.forTesting(.screenshot, configuration: .screenshot) { actions += 1 }
+        center.setShortcutRecorder { pressed in
+            _ = slot.handleShortcut(pressed, key: "a") { center.setShortcutRecorder(nil) }
+        }
+        center.setPrivacyScreenActive(true)
+        _ = center.fireForTesting(.screenshot)
+        check("hotkey slot: the privacy screen blocks both dispatch paths", actions == 0 && changes == 4)
+        center.setPrivacyScreenActive(false)
+        _ = center.fireForTesting(.screenshot)
+        check("hotkey slot: the registered chord only reaches the recorder",
+              actions == 0 && changes == 5 && code == kVK_ANSI_A && modifiers == optionKey)
+        _ = center.fireForTesting(.screenshot)
+        check("hotkey slot: the next press runs normally", actions == 1 && changes == 5)
+
+        var events: [String] = []
+        let held = GlobalHotKeyCenter.forTesting(.windowPlacement, configuration: .default,
+                                                 onRelease: { events.append("release") }) { events.append("press") }
+        held.setShortcutRecorder { pressed in
+            _ = slot.handleShortcut(pressed, key: "p") { held.setShortcutRecorder(nil) }
+        }
+        _ = held.fireForTesting(.windowPlacement)
+        _ = held.fireForTesting(.windowPlacement, pressed: false)
+        check("hotkey slot: recording a held binding does not start or commit placement",
+              events.isEmpty && changes == 6 && code == kVK_ANSI_P && modifiers == cmdKey)
+        _ = held.fireForTesting(.windowPlacement)
+        _ = held.fireForTesting(.windowPlacement, pressed: false)
+        check("hotkey slot: the next hold has a matching release", events == ["press", "release"])
+
+        var annotation = slot
+        annotation.isAnnotationTool = true
+        let undo = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_Z), modifiers: UInt32(cmdKey))
+        let reserved = GlobalHotKeyCenter.forTesting(.openPanel, configuration: undo) { actions += 1 }
+        var result: HotKeyRecorderView.KeyOutcome?
+        reserved.setShortcutRecorder { pressed in
+            result = annotation.handleShortcut(pressed, key: "Z") { finishes += 1 }
+        }
+        _ = reserved.fireForTesting(.openPanel)
+        check("hotkey slot: registered undo remains reserved for annotation",
+              result == .reserved(.undo) && changes == 6 && finishes == 5 && actions == 1)
+        reserved.setShortcutRecorder(nil)
     }
 
     /// 2026-10-24: the slot carries one key label again. The `×` segment added

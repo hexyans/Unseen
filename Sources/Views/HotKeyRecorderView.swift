@@ -68,8 +68,7 @@ struct ControlShortcutRecording {
 /// prints that in one line under the last card, so the path is still discoverable
 /// without a permanent control on every row.
 ///
-/// Recording uses a *local* event monitor, so it only sees keystrokes while
-/// this control is armed and never observes other apps.
+/// Recording uses local events plus Unseen's existing Carbon shortcuts.
 struct HotKeyRecorderView: View {
     @Environment(\.colorScheme) private var scheme
     @Binding var keyCode: Int
@@ -258,7 +257,10 @@ struct HotKeyRecorderView: View {
         Self.endActiveRecording?()
         isRecording = true
         Self.endActiveRecording = { stopRecording() }
-        GlobalHotKeyCenter.shared.setModifierRecording(true)
+        GlobalHotKeyCenter.shared.setShortcutRecorder { pressed in
+            controlRecording.interrupt()
+            report(handleShortcut(pressed, key: KeyCodeFormatter.keySymbol(pressed.keyCode), finish: stopRecording))
+        }
 
         var events: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
         if allowsControlOnly { events.insert(.keyUp) }
@@ -279,14 +281,18 @@ struct HotKeyRecorderView: View {
                 return event
             }
 
-            switch handleKeyDown(event, finish: stopRecording) {
-            case .finished: return nil
-            case .invalid: reservedAction = nil
-            case .reserved(let action): reservedAction = action
-            }
-            NSSound.beep()
+            report(handleKeyDown(event, finish: stopRecording))
             return nil
         }
+    }
+
+    private func report(_ outcome: KeyOutcome) {
+        switch outcome {
+        case .finished: return
+        case .invalid: reservedAction = nil
+        case .reserved(let action): reservedAction = action
+        }
+        NSSound.beep()
     }
 
     enum KeyOutcome: Equatable {
@@ -298,18 +304,22 @@ struct HotKeyRecorderView: View {
     /// Rejections leave recording armed. The monitor supplies its teardown so
     /// detached fixtures exercise the same bindings and rejection reasons.
     func handleKeyDown(_ event: NSEvent, finish: () -> Void) -> KeyOutcome {
-        switch Int(event.keyCode) {
+        let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode),
+                                          modifiers: KeyCodeFormatter.carbonModifiers(from: event.modifierFlags))
+        return handleShortcut(pressed, key: event.charactersIgnoringModifiers, finish: finish)
+    }
+
+    func handleShortcut(_ pressed: HotKeyConfiguration, key: String?, finish: () -> Void) -> KeyOutcome {
+        switch Int(pressed.keyCode) {
         case kVK_Escape:
             finish()
         case kVK_Delete, kVK_ForwardDelete:
             record(.unbound, finish: finish)
         default:
-            let mask = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
-            let pressed = HotKeyConfiguration(keyCode: UInt32(event.keyCode), modifiers: mask)
             if isAnnotationTool {
                 guard pressed.isAnnotationShortcut else { return .invalid }
-                if let action = AnnotationHistoryShortcut(event: event) { return .reserved(action) }
-            } else if !KeyCodeFormatter.isUsableGlobalHotKey(mask) {
+                if let action = AnnotationHistoryShortcut(modifiers: pressed.modifiers, key: key) { return .reserved(action) }
+            } else if !KeyCodeFormatter.isUsableGlobalHotKey(pressed.modifiers) {
                 return .invalid
             }
             record(pressed, finish: finish)
@@ -332,7 +342,7 @@ struct HotKeyRecorderView: View {
         reservedAction = nil
         controlRecording.reset()
         Self.endActiveRecording = nil
-        GlobalHotKeyCenter.shared.setModifierRecording(false)
+        GlobalHotKeyCenter.shared.setShortcutRecorder(nil)
     }
 
     private func applyDefault() {
