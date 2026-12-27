@@ -111,14 +111,27 @@ final class AppModel {
     private func observeApplications() {
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
+            selector: #selector(applicationDeactivated(_:)),
+            name: NSWorkspace.didDeactivateApplicationNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
             selector: #selector(applicationActivated(_:)),
             name: NSWorkspace.didActivateApplicationNotification,
             object: nil
         )
     }
 
+    @objc private func applicationDeactivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        monitor?.didDeactivate((app.localizedName, app.bundleIdentifier))
+    }
+
     @objc private func applicationActivated(_ notification: Notification) {
-        rememberExternalApp(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        monitor?.didActivate((app.localizedName, app.bundleIdentifier))
+        rememberExternalApp(app)
     }
 
     private func rememberExternalApp(_ app: NSRunningApplication?) {
