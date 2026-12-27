@@ -131,22 +131,30 @@ struct PrivacyScanTests {
     @Test(arguments: [false, true], [16.0, 24.0])
     func bracketsDoNotClipTheFirstOrLastGlyph(dark: Bool, size: Double) throws {
         func verify(_ code: String, font: String, before: String = "[", after: String = "] is your OTP.",
-                    recognized: String? = nil) throws {
+                    recognized: String? = nil, contrast: CGFloat = 1) throws {
             let c = try context()
             c.setFillColor(gray: dark ? 0.12 : 1, alpha: 1)
             c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
             let text = before + code + after
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            let message = NSMutableAttributedString(string: text, attributes: [
                 NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(font as CFString, size, nil),
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: dark ? 1 : 0, alpha: 1)
-            ]))
+            ])
+            let first = before.utf16.count, last = first + code.utf16.count
+            if contrast < 1 {
+                let gray = CGColor(gray: dark ? 1 : 0, alpha: contrast)
+                for index in [first - 1, last] {
+                    message.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
+                                         value: gray, range: NSRange(location: index, length: 1))
+                }
+            }
+            let line = CTLineCreateWithAttributedString(message)
             c.textPosition = CGPoint(x: 25, y: 22)
             CTLineDraw(line, c)
             let image = try #require(c.makeImage())
             let frame = CGRect(x: 25, y: 58 - size * 0.8,
                                width: CTLineGetTypographicBounds(line, nil, nil, nil), height: size)
             func x(_ index: Int) -> CGFloat { 25 + CTLineGetOffsetForStringIndex(line, index, nil) }
-            let first = before.utf16.count, last = first + code.utf16.count
             let open = x(first - 1), start = x(first), end = x(last), close = x(last + 1)
             let value = CGRect(x: start, y: frame.minY, width: end - start, height: size)
             let wrapped = CGRect(x: open, y: frame.minY, width: close - open, height: size)
@@ -154,16 +162,27 @@ struct PrivacyScanTests {
             for word in [nil, frame, value, value.insetBy(dx: 2, dy: 0), wrapped, unrelated] {
                 let boxes = SensitiveTextBounds.boxes(in: recognized ?? text, line: frame, image: image) { _ in word }
                 try #require(boxes.count == 1)
-                // Cover all whole pixels in the field, leave the centers
-                // of both brackets visible, and allow a shared edge pixel.
-                #expect(boxes[0].minX <= ceil(start) && boxes[0].maxX >= floor(end), "\(font) \(code)")
-                #expect(boxes[0].minX > (open + start) / 2 && boxes[0].maxX <= (end + close) / 2, "\(font) \(code)")
+                // Never shrink past a whole pixel in the field. A spurious
+                // bracket in OCR has no visible tip to trim against.
+                let box = boxes[0]
+                #expect(box.minX <= ceil(start) && box.maxX >= floor(end), "\(font) \(code) \(box)")
+                if contrast > 0 {
+                    #expect(box.minX > (open + start) / 2 && box.maxX <= (end + close) / 2, "\(font) \(code) \(box)")
+                } else if word == wrapped {
+                    #expect(box.minX >= floor(open) && box.maxX <= ceil(close), "\(font) \(code) \(box)")
+                }
             }
         }
         for code in ["123456", "QWER"] { try verify(code, font: "Helvetica") }
         for code in ["IIII", "WWWW", "QWER"] { try verify(code, font: "Menlo") }
         try verify("SPECTRUM", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: ISPECTRUM].")
         try verify("QWERZXCV", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: [QWERZXCVI.")
+        for contrast in [0.2, 0.0] {
+            try verify("0000", font: "Helvetica", contrast: contrast)
+            try verify("OOOO", font: "Helvetica", before: "OTP: [", after: "]", contrast: contrast)
+            try verify("0000", font: "Menlo", before: "OTP: [", after: "] is your code.", contrast: contrast)
+        }
+        try verify("WWWW", font: "Menlo", before: "验证码： ［", after: "］，请勿泄漏")
         try verify("QWER", font: "PingFangSC-Regular", before: "验证码： ［", after: "］，请勿泄漏")
     }
 
