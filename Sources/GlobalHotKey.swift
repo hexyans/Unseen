@@ -39,6 +39,7 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let ocr = option(kVK_ANSI_W)
     static let colorPicker = option(kVK_ANSI_E)
     static let keyDisplay = option(kVK_ANSI_R)
+    static let cameraOverlay = option(kVK_ANSI_T)
     static let windowResize = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_O), modifiers: UInt32(cmdKey))
     static let controlOnly = HotKeyConfiguration(keyCode: UInt32(kVK_Control), modifiers: UInt32(controlKey))
     static let windowPlacement = controlOnly
@@ -51,7 +52,6 @@ struct HotKeyConfiguration: Hashable, Sendable {
     static let pinClipboard = HotKeyConfiguration.unbound
     static let togglePins = HotKeyConfiguration.unbound
     static let openPins = HotKeyConfiguration.unbound
-    static let cameraOverlay = HotKeyConfiguration.unbound
     static let openSettings = HotKeyConfiguration.unbound
 
     private static func option(_ code: Int) -> Self {

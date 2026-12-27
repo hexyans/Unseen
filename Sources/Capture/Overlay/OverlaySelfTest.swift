@@ -1073,7 +1073,7 @@ enum OverlaySelfTest {
         let expected: [HotKeyBindingID: String] = [
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
-            .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
+            .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R", .camera: "⌥T",
             .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥P", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
@@ -16679,8 +16679,7 @@ enum OverlaySelfTest {
         /// writes it: modifiers in system order, then the key.
         func text(_ item: NSMenuItem?) -> String {
             guard let item else { return "missing" }
-            // Separators and unbound rows have no key, so they draw no glyph.
-            guard !item.keyEquivalent.isEmpty else { return "" }
+            guard !item.keyEquivalent.isEmpty else { return item.badge?.stringValue ?? "" }
             var symbols = ""
             let mask = item.keyEquivalentModifierMask
             if mask.contains(.control) { symbols += "⌃" }
@@ -16703,14 +16702,14 @@ enum OverlaySelfTest {
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
-            (.windowPlacement, "", [], ""),
+            (.windowPlacement, "", [], "按住 ⌃"),
+            (.camera, "t", [.option], "⌥T"),
             (.privacyScreen, "p", [.option], "⌥P"),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),
             (.quit, "q", [.command], "⌘Q"),
             // No shortcut anywhere: no key, and therefore no glyph.
-            (.camera, "", [], ""),
             (.about, "", [], "")
         ]
 
@@ -16736,7 +16735,7 @@ enum OverlaySelfTest {
             mismatches.isEmpty ? "\(expected.count) rows" : mismatches.joined(separator: " ")
         )
 
-        let unboundEntries = expected.filter { $0.key.isEmpty && $0.entry != .windowPlacement }.map(\.entry)
+        let unboundEntries = expected.filter { $0.text.isEmpty }.map(\.entry)
         check(
             "status menu: an unbound row reserves no key and draws no placeholder",
             unboundEntries.allSatisfy { text(find($0, in: status)).isEmpty },
@@ -16815,7 +16814,7 @@ enum OverlaySelfTest {
         check(
             "status menu: only the rows with a real slot print a key",
             Set(MenuBarEntry.allCases.filter { !text(find($0, in: status)).isEmpty })
-                == Set(expected.filter { !$0.key.isEmpty }.map(\.entry)),
+                == Set(expected.filter { !$0.text.isEmpty }.map(\.entry)),
             "rows=" + MenuBarEntry.allCases
                 .filter { !text(find($0, in: status)).isEmpty }
                 .map(\.rawValue).joined(separator: ",")

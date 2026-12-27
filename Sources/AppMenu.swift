@@ -241,12 +241,8 @@ enum AppMenuBuilder {
         return menu
     }
 
-    /// The shortcut column of one status row.
-    ///
-    /// `nil` means "draw nothing": either the action's switch is off, its slot
-    /// is unbound, or the row simply has no shortcut (关于). No
-    /// placeholder is written in that case — a greyed-out stand-in would claim
-    /// a key that does not exist.
+    /// AppKit key equivalents require a non-modifier key. A held Control
+    /// uses a display-only badge so it cannot dispatch a menu action.
     private static func shortcut(
         for entry: MenuBarEntry,
         settings: AppSettings
@@ -279,6 +275,7 @@ enum AppMenuBuilder {
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
             if entry == .windowPlacement, settings.windowPlacementHotKeyConfiguration.isControlOnly {
+                item.badge = NSMenuItemBadge(string: "按住 ⌃")
                 item.toolTip = "按住 \(settings.windowPlacementHotKeyConfiguration.displayString)，松开放置窗口"
             }
             return
