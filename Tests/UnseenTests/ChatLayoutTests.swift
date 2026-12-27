@@ -36,6 +36,40 @@ struct ChatLayoutTests {
         }
     }
 
+    @Test func titleSplitAtEmojiKeepsBothHalvesButNotStatusOrClock() {
+        let avatar = CGRect(x: 300, y: 75, width: 38, height: 38)
+        let bubble = CGRect(x: 350, y: 75, width: 202, height: 41)
+        let left = CGRect(x: 306, y: 18, width: 45, height: 19)
+        let right = CGRect(x: 360, y: 18, width: 74, height: 20)
+        let status = CGRect(x: 307, y: 42, width: 130, height: 14)
+        let clock = CGRect(x: 441, y: 19, width: 45, height: 17)
+        let action = CGRect(x: 530, y: 18, width: 35, height: 19)
+        for parts in [[left, right], [right, left]] {
+            let masks = ChatLayout(width: 1000, components: [avatar, bubble],
+                                   lines: parts + [status, clock, action], dividers: [282], times: [clock]).regions()
+            #expect(masks.contains(left.union(right)))
+            #expect(!masks.contains { $0.intersects(status) || $0.intersects(clock) || $0.intersects(action) })
+        }
+    }
+
+    @Test func tallEmojiInNameNeedsIndependentEvidenceFromAnotherBubble() {
+        let avatar = CGRect(x: 298, y: 97, width: 39, height: 39)
+        let bubble = CGRect(x: 350, y: 75, width: 206, height: 61)
+        let name = CGRect(x: 360, y: 77, width: 45, height: 19)
+        let body = CGRect(x: 360, y: 104, width: 122, height: 20)
+        let ink = [CGRect(x: 386, y: 77, width: 19, height: 19), CGRect(x: 360, y: 105, width: 17, height: 17)]
+        let components = [avatar, bubble] + ink
+        let first = ChatLayout(width: 1000, components: components, lines: [name, body], dividers: [282]).regions()
+        #expect(first == [avatar])
+        let peer = [avatar, bubble].map { $0.offsetBy(dx: 0, dy: 168) }
+        let heading = CGRect(x: 360, y: 248, width: 38, height: 16)
+        let message = CGRect(x: 360, y: 272, width: 172, height: 24)
+        let masks = ChatLayout(width: 1000, components: components + peer, lines: [name, body, heading, message],
+                               dividers: [282]).regions()
+        #expect(masks.contains(name) && masks.contains(heading))
+        #expect(!masks.contains { $0.intersects(body) || $0.intersects(message) })
+    }
+
     @Test func bottomAlignedAvatarAndGroupNameInsideBubble() {
         let sender = CGRect(x: 370, y: 116, width: 54, height: 54)
         let bubble = CGRect(x: 444, y: 91, width: 420, height: 79)

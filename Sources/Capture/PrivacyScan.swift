@@ -110,7 +110,10 @@ enum PrivacyScan {
         // would pixelate the next word when there's no space before or after a field.
         let padded = (facesAndCodes + identities).map { r in
             let pad = max(2, min(r.width, r.height) * 0.10)
-            return r.insetBy(dx: -pad, dy: -pad)
+            // OCR coordinates can end inside an edge pixel. Leave one extra
+            // horizontal pixel for the outer strokes of wide name labels.
+            let horizontal = r.width > 2 * r.height ? pad + 1 : pad
+            return r.insetBy(dx: -horizontal, dy: -pad).integral
         }
         let normalized: [CGRect] = (padded + fields).compactMap { r in
             let box = r.intersection(bounds)

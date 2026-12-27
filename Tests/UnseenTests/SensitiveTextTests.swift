@@ -64,6 +64,33 @@ struct SensitiveTextTests {
         check("护照号：E12345678，请核对", ["E12345678"])
     }
 
+    @Test func codesBeforeTheirLabelsAndSplitDigits() {
+        check("🔑５６３８７２是您的登录验证码，五分钟内有效。", ["５６３８７２"])
+        check("【563 872】为你的短信验证码，请勿透露", ["563 872"])
+        check("123-456 is your verification code. Do not share.", ["123-456"])
+        check("654321 is your veritication code.", ["654321"])
+        check("OTP 10 20 10:20", ["10 20"])
+        check("654321 is your OTP. Your one-time code is 12 34 56.", ["654321", "12 34 56"])
+        check("验证码：【5 6 3 8 7 2】，OTP: 42 76 10:20", ["5 6 3 8 7 2", "42 76"])
+        check("OTP: 5 6 3 8 7 2 5 min left, OTP: 1234-5678", ["5 6 3 8 7 2", "1234-5678"])
+        check("订单号 123456 验证码 654321 10:20", ["654321"])
+        for text in ["123 456", "123456 验证码已发送", "订单号 1234567890 是你的验证码吗",
+                     "OTP 10:20", "验证码 2026-12-25", "OTP 2026/12/27", "hotpotp 123456"] {
+            check(text, [])
+        }
+    }
+
+    @Test func misreadMobileDigitsNeedAPhoneLabel() {
+        check("📱手机号：＋８６ １３８－１２Ｏ４－５６７８，明早联系", ["＋８６ １３８－１２Ｏ４－５６７８"])
+        check("联系电话为I38 1234 5678，邮箱alex@example.org", ["I38 1234 5678", "alex@example.org"])
+        check("Phone: 138l2345678 or mobile number: 139 1234 567O", ["138l2345678", "139 1234 567O"])
+        for text in ["138l2345678", "订单号：13812O45678", "手机订单号：13812O45678",
+                     "手机：I3IIIIIIIII 12345678", "电话：I2812345678", "电话：13812O456789",
+                     "telephonebook 13812O45678"] {
+            check(text, [])
+        }
+    }
+
     @Test func existingSecretsAndDocumentsRemainProtected() {
         check("IP 192.0.2.10:3000, Token: abcdef012345.", ["192.0.2.10", "abcdef012345"])
         check("密码：A!b#123请保密，API key = demo_123-456。", ["A!b#123", "demo_123-456"])

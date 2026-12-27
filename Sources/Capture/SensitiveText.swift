@@ -12,6 +12,11 @@ enum SensitiveText {
                 if let value = Range(match.range(at: 1), in: text) { hits.append(value) }
             }
         }
+        for match in labeledMobile.matches(in: line, range: whole) {
+            guard let value = Range(match.range(at: 1), in: text),
+                  text[value].filter(\.isLetter).count <= 3 else { continue }
+            hits.append(value)
+        }
         for match in possibleCard.matches(in: line, range: whole) {
             guard let value = Range(match.range(at: 1), in: text), passesLuhn(text[value]),
                   !hits.contains(where: { $0.contains(value.lowerBound) }) else { continue }
@@ -44,12 +49,19 @@ enum SensitiveText {
         (?:\#(card)|[0-9](?:-?[0-9]){7,})
         """#
 
+    private static let label = #"\h*+(?:(?:是|为|is\h+)\h*+)?(?:[:=]\h*+)?"#
+    private static let country = #"(?:(?:\+|00)\h*86[\h-]{0,3})?"#
+    // Only tolerate OCR lookalikes under a phone label and in an 11-digit mobile layout.
+    private static let labeledMobile = try! NSRegularExpression(pattern: #"""
+        (?:(?:手机|电话)(?:号码?)?|(?<![a-z])(?:phone|mobile|tel)(?:\h+number)?)\#(label)
+        (\#(country)[1il][3-9][0-9ilo](?:[\h-]?[0-9ilo]{4}){2}) (?![a-z0-9_])
+        """#, options: [.caseInsensitive, .allowCommentsAndWhitespace])
+
     // Each rule captures the value in group 1. Use explicit ASCII boundaries so adjacent
     // Chinese words stay outside the mask even without whitespace.
     private static let fields: [NSRegularExpression] = {
-        let label = #"\h*+(?:(?:是|为|is\h+)\h*+)?(?:[:=]\h*+)?"#
         let digit = #"(?:[\h•·-]{0,3}[0-9])"#
-        let mobile = #"(?:(?:\+|00)\h*86[\h-]{0,3})?1\h?[3-9](?:\#(digit){9}|[0-9](?:\.[0-9]{4}){2})"#
+        let mobile = #"\#(country)1\h?[3-9](?:\#(digit){9}|[0-9](?:\.[0-9]{4}){2})"#
         let area = #"0(?:10|2[0-9]|[3-9][0-9]{2})"#
         let landline = #"(?:\(\h*\#(area)\h*\)|\#(area))\#(digit){7}[0-9]?"#
         let service = #"[48]00\#(digit){7}"#
@@ -76,7 +88,16 @@ enum SensitiveText {
         // to avoid treating ordinary phrases such as "meet @ noon" as names.
         let telegram = #"@(?:\h+(?=[a-z]*[0-9_]))?[a-z](?:[a-z0-9]|\h*_){3,31}|(?:https?://)?t\.me(?:/[a-z0-9_+-]+)+"#
         let qq = #"[1-9][0-9]{4,11}|[1-9][0-9]{2,3}(?:[\h-][0-9]{2,4}){1,2}"#
-        let code = #"[0-9]{3}[\h-]+[0-9]{3}|(?=[a-z]{0,7}[0-9])[a-z0-9]{4,8}"#
+        // Vision sometimes reads 证 as 让 or f as t at small sizes. Require the rest of the label.
+        let codeLabel = #"[验驗]\h*[证證让]\h*[码碼]|(?<![a-z])(?:otp|veri[ft]ication\h+code|one[-\h]time\h+code)"#
+        // Keep spaced digits in groups of 4, 6 or 8 to leave a following "5 min" out.
+        let code = #"""
+            [0-9]{4}[\h-]+[0-9]{4}
+          | [0-9]{3}[\h-]+[0-9]{3}
+          | [0-9]{2}(?:[\h-]+[0-9]{2}){1,2}
+          | [0-9](?:\h+[0-9]\h+[0-9]){1,3}\h+[0-9]
+          | (?=[a-z]{0,7}[0-9])[a-z0-9]{4,8}
+        """#
         let octet = #"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"#
         let birth = #"(?:19|20)[0-9]{2}[\h-]?(?:0[1-9]|1[012])[\h-]?(?:0[1-9]|[12][0-9]|3[01])"#
         let credential = #"(?:密\h*码|password|secret|token|(?:api|access|secret)[\h_-]*key)\h*(?:[:=]|[是为]\h*[:=]?)"#
@@ -86,8 +107,12 @@ enum SensitiveText {
             #"(?<![a-z0-9_]) (\#(telegram)|wxid_[a-z0-9_-]{4,}) (?![a-z0-9_])"#,
             #"(?:微\h*信\h*号|wechat[\h_-]*id)\#(label) ([a-z0-9][a-z0-9_-]{2,})"#,
             #"(?<![a-z])(?:q\h*q(?:\h*(?:号码?|id))?|0q\h*号)\#(label) (\#(qq)) (?![0-9]|:[0-9]{2})"#,
-            // Vision sometimes reads 证 as 让 at small sizes. Require the rest of the label.
-            #"(?:[验驗]\h*[证證让]\h*[码碼]|otp|verification\h+code)\#(label) (\#(code)) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) (?![a-z0-9]|[:/-][0-9])"#,
+            #"""
+                (?<![a-z0-9_-]) (\#(code)) [】\])]?\h*
+                (?:[是为為]\h*(?:[您你]的?)?\h*(?:登录|短信)? | is\h+(?:(?:your|the)\h+)?)
+                (?:\#(codeLabel)) (?![a-z0-9])
+            """#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,
             #"(?<![0-9]) ([1-9][0-9]{5}[\h-]?\#(birth)[\h-]?[0-9]{3}[0-9x]) (?![0-9])"#,

@@ -56,6 +56,93 @@ struct PrivacyScanTests {
         }
     }
 
+    // Each page has four messages. Odd spans between separators need masking.
+    // Count a field as covered only when every non-space character center is covered.
+    @Test(arguments: [false, true], [16.0, 24.0])
+    func messagePages(dark: Bool, size: Double) throws {
+        let pages = [
+            ["请联系|13812345678|再确认", "发到 |alex@example.org| 就好", "我先去开会了", "今天 10:20"],
+            ["|563872| 是你的验证码", "验证码：|124 568|，别转发", "订单号：13812345678", "12:34 收到"],
+            ["Call |139 1234 5678| or |demo@example.org| today", "QQ号：|123456789|，加我", "周末一起吃饭", "2026-12-25"],
+            ["Your verification code is |348-562|", "|654321| is your verification code.", "123456", "下次再聊"],
+            ["手机：|13800138000|，邮箱 |test@example.com|", "微信号：|sample_123|，谢谢", "明天下午见", "还有别的联系方式吗？"],
+            ["联系电话 |010-12345678| 或 |400-123-4567|", "加我 |@sample_demo| 就行", "Order ID: 4111111111111111", "今天 12:30"]
+        ]
+        for page in pages {
+            let c = try #require(CGContext(data: nil, width: 720, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.setFillColor(gray: dark ? 0.12 : 1, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
+            var probes: [(String, Bool, [CGPoint])] = []
+            var rows: [SensitiveTextBounds.Fragment] = []
+            for (index, message) in page.enumerated() {
+                let parts = message.components(separatedBy: "|")
+                let text = parts.joined()
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, size, nil),
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: dark ? 1 : 0, alpha: 1)
+                ]))
+                let baseline = CGFloat(48 + index * 50)
+                c.textPosition = CGPoint(x: 25, y: CGFloat(c.height) - baseline)
+                CTLineDraw(line, c)
+                let frame = CGRect(x: 25, y: baseline - size * 0.8,
+                                   width: CTLineGetTypographicBounds(line, nil, nil, nil), height: size)
+                rows.append(.init(text: text, frame: frame) { _ in nil })
+                func x(_ offset: Int) -> CGFloat { 25 + CTLineGetOffsetForStringIndex(line, offset, nil) }
+                var offset = 0
+                for (partIndex, part) in parts.enumerated() where !part.isEmpty {
+                    var points: [CGPoint] = []
+                    for character in part {
+                        let start = x(offset)
+                        offset += character.utf16.count
+                        guard !character.isWhitespace else { continue }
+                        points.append(CGPoint(x: (start + x(offset)) / 2 / CGFloat(c.width),
+                                              y: (baseline - size * 0.33) / CGFloat(c.height)))
+                    }
+                    probes.append((part, !partIndex.isMultiple(of: 2), points))
+                }
+            }
+            let image = try #require(c.makeImage())
+            func verify(_ boxes: [CGRect]) {
+                for (part, sensitive, points) in probes {
+                    let covered = points.filter { p in boxes.contains { $0.contains(p) } }.count
+                    #expect(covered == (sensitive ? points.count : 0), "Unexpected coverage for \(part)")
+                }
+            }
+            verify(try PrivacyScan.regions(in: image, fragments: rows, times: [], facesAndCodes: [], reread: { [] }))
+            if ProcessInfo.processInfo.environment["UNSEEN_TEST_VISION"] == "1" {
+                verify(try PrivacyScan.detect(image))
+            }
+        }
+    }
+
+    @Test func cleanFieldDoesNotSuppressRetryForGarbledNeighbor() throws {
+        let image = try #require(try context().makeImage())
+        let frame = CGRect(x: 20, y: 28, width: 530, height: 24)
+        func row(_ text: String) -> SensitiveTextBounds.Fragment {
+            .init(text: text, frame: frame) { _ in nil }
+        }
+        let clean = row("Call 13912345678 or alex@example.org today")
+        let damaged = row("Call 13912S45678 or alex@example.org today")
+        #expect(!clean.needsRetry(identities: []))
+        #expect(damaged.needsRetry(identities: []))
+        #expect(row("13812345678 或 alex®example.org").needsRetry(identities: []))
+        #expect(!row("13812345678 明天下午 12:30").needsRetry(identities: []))
+        let boxes = try PrivacyScan.regions(in: image, fragments: [damaged], times: [], facesAndCodes: []) { [clean] }
+        #expect(boxes.count == 2)
+        for x: CGFloat in [150, 390] {
+            #expect(boxes.contains { $0.contains(CGPoint(x: x / 600, y: 0.5)) })
+        }
+    }
+
+    @Test func paddedRegionsCoverFractionalEdgePixels() throws {
+        let image = try #require(try context().makeImage())
+        let region = CGRect(x: 40.45, y: 20.25, width: 96, height: 15)
+        let boxes = try PrivacyScan.regions(in: image, fragments: [], times: [], facesAndCodes: [region]) { [] }
+        let mask = try #require(boxes.first).applying(CGAffineTransform(scaleX: 600, y: 80))
+        #expect(mask.contains(region.insetBy(dx: -2, dy: -2).integral))
+    }
+
     @Test func retryKeepsOtherFieldsAndClipsNonTextRegionsToImage() throws {
         let image = try #require(try context().makeImage())
         func row(_ text: String, x: Int) -> SensitiveTextBounds.Fragment {

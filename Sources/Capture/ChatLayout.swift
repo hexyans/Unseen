@@ -299,7 +299,9 @@ struct ChatLayout {
             let (headingInk, bodyInk) = rowHeights(name, body, side: side)
             let smaller = name.height < body.height * 0.9 && spacing > body.height
             guard smaller || (spacing > side * 0.56 && bubble.maxX - name.maxX > side * 0.6
-                && spacing > (headingInk + bodyInk) * 0.77
+                // Emoji may be taller than the body font. Cap their contribution
+                // only when another bubble independently confirms the heading.
+                && spacing > (min(headingInk, bodyInk) + bodyInk) * 0.77
                 && (headingInk < bodyInk * 0.95 || hasLabeledPeer(name, in: bubble, side: side))) else { return nil }
         } else {
             // An unreadable short reply can still leave a distinct second row.
@@ -518,9 +520,23 @@ struct ChatLayout {
         if !senders.isEmpty && !contacts.contains(where: { $0.maxX <= edge }) {
             result += croppedContactNames(before: edge)
         }
-        let headings = lines.filter {
+        let fragments = lines.filter {
             $0.maxY < first.minY && $0.midY < side * 1.45 && $0.minX >= left && $0.maxX <= right
                 && $0.height >= side * 0.28 && $0.height < side * 0.85 && !times.contains($0)
+        }
+        // Vision can split a title around an emoji. Join adjacent pieces on
+        // one baseline before checking alignment, leaving subtitles separate.
+        var headings: [CGRect] = []
+        for part in fragments.sorted(by: { $0.minX < $1.minX }) {
+            if let index = headings.lastIndex(where: { previous in
+                let h = min(previous.height, part.height)
+                return abs(previous.midY - part.midY) < h * 0.32
+                    && (-0.25...0.85).contains((part.minX - previous.maxX) / h)
+            }) {
+                headings[index] = headings[index].union(part)
+            } else {
+                headings.append(part)
+            }
         }
         for line in headings.sorted(by: { $0.minY < $1.minY }) {
             let portrait = squares.first {

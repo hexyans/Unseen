@@ -18,8 +18,19 @@ enum SensitiveTextBounds {
                 frame.width > 1.5 * $0.width && frame.intersects($0)
                     && $0.height > 0 && (0.7...1.4).contains($0.width / $0.height)
             }) { return true }
-            let mixed = text.contains { $0.isASCII && $0.isLetter }
-            return (address || mixed) && SensitiveText.ranges(in: text).isEmpty
+            // A clean email can share a row with a misread phone (and vice versa).
+            // Check the gaps independently so matched fields don't supply digits or @.
+            func suspicious(_ part: Substring) -> Bool {
+                if part.contains("@") || part.contains("®") { return true }
+                return part.contains { $0.isASCII && $0.isLetter }
+                    && part.lazy.filter(\.isNumber).prefix(3).count == 3
+            }
+            var start = text.startIndex
+            for field in SensitiveText.ranges(in: text) {
+                if suspicious(text[start..<field.lowerBound]) { return true }
+                start = field.upperBound
+            }
+            return suspicious(text[start...])
         }
 
         func covers(_ alternative: Fragment) -> Bool {
