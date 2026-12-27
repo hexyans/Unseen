@@ -16679,7 +16679,7 @@ enum OverlaySelfTest {
         /// writes it: modifiers in system order, then the key.
         func text(_ item: NSMenuItem?) -> String {
             guard let item else { return "missing" }
-            guard !item.keyEquivalent.isEmpty else { return item.badge?.stringValue ?? "" }
+            guard !item.keyEquivalent.isEmpty else { return "" }
             var symbols = ""
             let mask = item.keyEquivalentModifierMask
             if mask.contains(.control) { symbols += "⌃" }
@@ -16702,7 +16702,7 @@ enum OverlaySelfTest {
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
-            (.windowPlacement, "", [], "按住 ⌃"),
+            (.windowPlacement, "⌃", [], "⌃"),
             (.camera, "t", [.option], "⌥T"),
             (.privacyScreen, "p", [.option], "⌥P"),
             (.capturePreset, "d", [.option], "⌥D"),
@@ -16742,7 +16742,7 @@ enum OverlaySelfTest {
             "empty=" + unboundEntries.map { "\($0.rawValue):\(text(find($0, in: status)))" }.joined(separator: " ")
         )
 
-        // The globally-bound rows must read exactly like the settings page.
+        // The menu uses the modifier glyph alone. The tooltip carries its full settings label.
         var drifting: [String] = []
         var boundRows = 0
         for entry in MenuBarEntry.allCases {
@@ -16750,14 +16750,18 @@ enum OverlaySelfTest {
             let state = settings.hotKeyState(id)
             guard state.enabled, state.configuration.isBound else { continue }
             if state.configuration.isControlOnly {
-                check("status menu: a held modifier is described in the placement tooltip",
-                      entry == .windowPlacement && find(entry, in: status)?.toolTip?.contains(state.configuration.displayString) == true)
-                continue
+                let item = find(entry, in: status)
+                check("status menu: a held modifier uses the shortcut column and explains the gesture on hover",
+                      entry == .windowPlacement && item?.badge == nil &&
+                          item?.toolTip?.contains(state.configuration.displayString) == true)
             }
             boundRows += 1
             let shown = text(find(entry, in: status))
-            if shown != state.configuration.displayString {
-                drifting.append("\(entry.rawValue)=\(shown)≠\(state.configuration.displayString)")
+            let label = state.configuration.isControlOnly
+                ? KeyCodeFormatter.modifierSymbols(state.configuration.modifiers)
+                : state.configuration.displayString
+            if shown != label {
+                drifting.append("\(entry.rawValue)=\(shown)≠\(label)")
             }
         }
         check(

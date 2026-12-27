@@ -188,6 +188,20 @@ final class RecordingRecoveryMenu {
     }
 }
 
+/// A Control hold produces flagsChanged events. A typed ⌃ must never
+/// activate the display glyph in the status menu's shortcut column.
+private final class StatusMenu: NSMenu {
+    static let controlGlyph = "⌃"
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.charactersIgnoringModifiers == Self.controlGlyph,
+           KeyCodeFormatter.carbonModifiers(from: event.modifierFlags) == 0 {
+            return false
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 /// Builds the standard application menu.
 ///
 /// An accessory (menu-bar-only) app can get away with having no main menu, but
@@ -234,7 +248,7 @@ enum AppMenuBuilder {
     /// 通用 → 菜单栏 page edits `menuBarItemOrder` / `menuBarHiddenItems`.
     /// 设置 / 退出 stay visible and stay last.
     static func statusMenu(settings: AppSettings, target: AnyObject) -> NSMenu {
-        let menu = NSMenu(title: "Unseen")
+        let menu = StatusMenu(title: "Unseen")
         menu.appearance = AppearanceRuntime.overrideAppearance
 
         var addedTailSeparator = false
@@ -257,8 +271,7 @@ enum AppMenuBuilder {
         return menu
     }
 
-    /// AppKit key equivalents require a non-modifier key. A held Control
-    /// uses a display-only badge so it cannot dispatch a menu action.
+    /// Ordinary shortcuts have a non-modifier key that AppKit can match.
     private static func shortcut(
         for entry: MenuBarEntry,
         settings: AppSettings
@@ -288,11 +301,13 @@ enum AppMenuBuilder {
         settings: AppSettings
     ) {
         guard let shortcut = shortcut(for: entry, settings: settings) else {
-            item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
             if entry == .windowPlacement, settings.windowPlacementHotKeyConfiguration.isControlOnly {
-                item.badge = NSMenuItemBadge(string: "按住 ⌃")
+                item.allowsAutomaticKeyEquivalentLocalization = false
+                item.keyEquivalent = StatusMenu.controlGlyph
                 item.toolTip = "按住 \(settings.windowPlacementHotKeyConfiguration.displayString)，松开放置窗口"
+            } else {
+                item.keyEquivalent = ""
             }
             return
         }
