@@ -122,14 +122,19 @@ enum SensitiveText {
             (?:\#(chineseLink) | is\h+(?:(?:your|the)\h+)?)
             (?:\#(codeLabel)) (?![a-z0-9])
         """#
+        let openCode = #"[【「『\[(]"#
+        let closeCode = #"[】」』\])]"#
+        // Vision can read a final ] as I. Keep the entire uppercase value
+        // after a label and opening bracket if the line ends there.
+        let capitalEnd = #"(?:\#(closeCode)|(?=[.。·・]?\h*$))"#
         // In an all-caps introduction, prefer the value actually supplied
         // after the label over a preceding word such as "CODE".
         // A bracketed code is unambiguous. For a bare word, check the
         // same boundaries as the actual value rules, including dates.
         let followingValue = #"""
             \h*+[:=]\h*+ (?:
-                [【\[(]?\h*+ (?:\#(code))\#(codeEnd)
-              | [【\[(]\h*+ \#(capitals)\h*+ [】\])]
+                \#(openCode)?\h*+ (?:\#(code))\#(codeEnd)
+              | \#(openCode)\h*+ \#(capitals)\h*+ \#(capitalEnd)
               | \#(trailingLetters) (?![a-z0-9])
             )
             """#
@@ -146,12 +151,12 @@ enum SensitiveText {
             // mistaking ordinary status words such as "expired" for a code.
             #"\#(chinesePrefix)[:=]\h* ([a-z]{4,8}) (?![a-z0-9])"#,
             #"(?:\#(codeLabel))\h*[:=]\h* (\#(trailingLetters)) (?![a-z0-9])"#,
-            #"\#(chinesePrefix)[:=]?\h*+ [【\[(]\h* ([a-z]{4,8}) \h*[】\])]"#,
-            #"[【\[(]\h* ([a-z]{4,8}) \h*[】\])]\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
-            #"(?:\#(codeLabel))\#(label) [【\[(]\h* (\#(capitals)) \h*[】\])]"#,
-            #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) \#(codeEnd)"#,
-            #"(?<![a-z0-9_-]) (\#(code)) \h*+ (?:[】\])]\h*+)? \#(beforeLabel)"#,
-            #"[【\[(]\h* (\#(capitals)) \h*[】\])]\h* \#(beforeLabel)"#,
+            #"\#(chinesePrefix)[:=]?\h*+ \#(openCode)\h* ([a-z]{4,8}) \h*\#(closeCode)"#,
+            #"\#(openCode)\h* ([a-z]{4,8}) \h*\#(closeCode)\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\#(label) \#(openCode)\h* (\#(capitals)) \h*+\#(capitalEnd)"#,
+            #"(?:\#(codeLabel))\#(label) \#(openCode)?\h* (\#(code)) \#(codeEnd)"#,
+            #"(?<![a-z0-9_-]) (\#(code)) \h*+ (?:\#(closeCode)\h*+)? \#(beforeLabel)"#,
+            #"\#(openCode)\h* (\#(capitals)) \h*\#(closeCode)\h* \#(beforeLabel)"#,
             #"(?<![a-z0-9_-]) (\#(leadingLetters)) \h*+ \#(beforeLabel) (?!\#(followingValue))"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,

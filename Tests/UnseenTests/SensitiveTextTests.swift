@@ -112,6 +112,23 @@ struct SensitiveTextTests {
         }
     }
 
+    @Test func ocrBracketVariantsNeedACodeLabel() throws {
+        check("验证码：［QWER」，请勿泄漏", ["QWER"])
+        check("验证码：【QWER」，请勿泄漏", ["QWER"])
+        check("驗證碼：「abCD」。『ＷＸＹＺ』是您的驗證碼。", ["abCD", "ＷＸＹＺ"])
+        check("「123456」 is your OTP. OTP: 『345678』.", ["123456", "345678"])
+        check("OTP: VALID UNTIL 10:20. Your OTP：［VALIDI・", ["VALIDI"])
+        check("OTP: [AZBY.", ["AZBY"])
+        // The same word appears in a status and a code. Mask the second occurrence only.
+        let text = "OTP: VALID UNTIL 10:20. Your OTP: [VALID]."
+        let expected = try #require(text.range(of: "VALID", options: .backwards))
+        #expect(SensitiveText.ranges(in: text) == [expected])
+        for text in ["OTP: [VALID UNTIL 10:20", "OTP: [expired.", "OTP: [EXPIRES IN 5 MINUTES",
+                     "OTP: [2026-12-25", "OTP: [ABCDEFGHI.", "Your status: [QWER.", "「TEST」"] {
+            check(text, [])
+        }
+    }
+
     @Test func codesBeforeTheirLabelsAndSplitDigits() {
         check("🔑５６３８７２是您的登录验证码，五分钟内有效。", ["５６３８７２"])
         check("【563 872】为你的短信验证码，请勿透露", ["563 872"])
