@@ -231,8 +231,19 @@ enum SensitiveTextBounds {
                             let inside = column - direction * n
                             guard columns.indices.contains(inside) else { break }
                             if columns[inside] > 14 {
-                                let trim = max(0, n - max(1, radius / 2))
-                                return CGFloat(edge - direction * trim)
+                                let margin = max(1, radius / 2)
+                                if n >= margin { return CGFloat(edge - direction * (n - margin)) }
+
+                                // A tight word box can leave just one blank column
+                                // beside a narrow glyph. Recover up to two pixels
+                                // of margin without crossing even a faint stroke.
+                                var extra = 0
+                                while extra < min(2, margin - n) {
+                                    let outside = column + direction * (extra + 1)
+                                    guard columns.indices.contains(outside), columns[outside] == 0 else { break }
+                                    extra += 1
+                                }
+                                return CGFloat(edge + direction * extra)
                             }
                         }
                         return CGFloat(edge)
