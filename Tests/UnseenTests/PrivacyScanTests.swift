@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import Unseen
 
+// These fixtures all request Core Text fonts. Running them together
+// can leave every worker waiting for the system font service.
+@Suite(.serialized)
 struct PrivacyScanTests {
     private func context() throws -> CGContext {
         let context = try #require(CGContext(data: nil, width: 600, height: 80, bitsPerComponent: 8,
@@ -61,6 +64,13 @@ struct PrivacyScanTests {
     @Test(arguments: [false, true], [16.0, 24.0])
     func messagePages(dark: Bool, size: Double) throws {
         let pages = [
+            ["[|123456|] is your OTP.", "[|563872|] is your OTP.", "[|734562|] is your OTP.", "[|985678|] is your OTP."],
+            ["|alice@example.org|&|bob@example.net|", "[|QWER|] is your OTP: VALID FOR 5 MINUTES",
+             "[|QWER|] is your OTP: 2026-12-25", "HERE IS YOUR OTP: |123456|"],
+            ["OTP: VALID UNTIL 10:20. Your OTP: |VALID|.", "验证码： ［|QWER|］，请勿泄漏",
+             "验证码： [|123456|]，请勿泄漏", "请在 10:20 前使用"],
+            ["OTP: [|SPECTRUM|].", "Your OTP: [|QWERZXCV|].",
+             "Your OTP: [|BROADWAY|].", "Your OTP: [|ZXCVZXCV|]."],
             ["请联系|13812345678|再确认", "发到 |alex@example.org| 就好", "我先去开会了", "今天 10:20"],
             ["请发到 |team.o'neil@example.org| 谢谢", "发到 |sample&demo@example.org| 就好",
              "【|ABCD|】是你的短信验证码", "验证码：【|QWER|】 10:20"],
@@ -116,6 +126,45 @@ struct PrivacyScanTests {
                 verify(try PrivacyScan.detect(image))
             }
         }
+    }
+
+    @Test(arguments: [false, true], [16.0, 24.0])
+    func bracketsDoNotClipTheFirstOrLastGlyph(dark: Bool, size: Double) throws {
+        func verify(_ code: String, font: String, before: String = "[", after: String = "] is your OTP.",
+                    recognized: String? = nil) throws {
+            let c = try context()
+            c.setFillColor(gray: dark ? 0.12 : 1, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
+            let text = before + code + after
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(font as CFString, size, nil),
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: dark ? 1 : 0, alpha: 1)
+            ]))
+            c.textPosition = CGPoint(x: 25, y: 22)
+            CTLineDraw(line, c)
+            let image = try #require(c.makeImage())
+            let frame = CGRect(x: 25, y: 58 - size * 0.8,
+                               width: CTLineGetTypographicBounds(line, nil, nil, nil), height: size)
+            func x(_ index: Int) -> CGFloat { 25 + CTLineGetOffsetForStringIndex(line, index, nil) }
+            let first = before.utf16.count, last = first + code.utf16.count
+            let open = x(first - 1), start = x(first), end = x(last), close = x(last + 1)
+            let value = CGRect(x: start, y: frame.minY, width: end - start, height: size)
+            let wrapped = CGRect(x: open, y: frame.minY, width: close - open, height: size)
+            let unrelated = CGRect(x: frame.maxX - size * 2, y: frame.minY, width: size * 2, height: size)
+            for word in [nil, frame, value, value.insetBy(dx: 2, dy: 0), wrapped, unrelated] {
+                let boxes = SensitiveTextBounds.boxes(in: recognized ?? text, line: frame, image: image) { _ in word }
+                try #require(boxes.count == 1)
+                // Cover all whole pixels in the field, leave the centers
+                // of both brackets visible, and allow a shared edge pixel.
+                #expect(boxes[0].minX <= ceil(start) && boxes[0].maxX >= floor(end), "\(font) \(code)")
+                #expect(boxes[0].minX > (open + start) / 2 && boxes[0].maxX <= (end + close) / 2, "\(font) \(code)")
+            }
+        }
+        for code in ["123456", "QWER"] { try verify(code, font: "Helvetica") }
+        for code in ["IIII", "WWWW", "QWER"] { try verify(code, font: "Menlo") }
+        try verify("SPECTRUM", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: ISPECTRUM].")
+        try verify("QWERZXCV", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: [QWERZXCVI.")
+        try verify("QWER", font: "PingFangSC-Regular", before: "验证码： ［", after: "］，请勿泄漏")
     }
 
     @Test func cleanFieldDoesNotSuppressRetryForGarbledNeighbor() throws {
