@@ -102,6 +102,33 @@ struct AutoPrivacyScanTests {
         }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func reviewHidesTheLoupe(showCrosshair: Bool, fullScreen: Bool) throws {
+        try withSettings { settings in
+            let snapshot = try #require(CGContext(data: nil, width: Int(screen.width), height: Int(screen.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+            let view = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: showCrosshair,
+                                          rendersOffscreen: true, windowPickEnabled: false, settings: settings)
+            view.setLoupeImageForTesting(snapshot, scale: CGSize(width: 1, height: 1))
+            view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: 460, y: 310)))
+            #expect(view.isLoupeVisibleForTesting)
+            if fullScreen {
+                view.keyDown(with: try fullScreenKey())
+            } else {
+                try select(view, from: start, to: end)
+            }
+            #expect(review(in: view) != nil)
+            #expect(view.isLoupeHiddenForTesting && view.loupePointForTesting == nil)
+            view.cancelOperation(nil)
+            if !fullScreen {
+                try select(view, from: .zero, to: .zero)
+                view.mouseMoved(with: try mouse(.mouseMoved, start))
+                #expect(view.isLoupeVisibleForTesting)
+            }
+        }
+    }
+
     @Test func fullScreenKeyCannotStartAReviewMidGesture() throws {
         try withSettings { settings in
             let view = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: false,

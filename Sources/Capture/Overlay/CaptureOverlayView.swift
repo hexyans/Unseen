@@ -1400,7 +1400,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// It also steps aside for every piece of chrome it could cover (toolbar,
     /// size chip, viewfinder), because those are click targets.
     private func updateLoupe(at point: CGPoint?) {
-        guard showLoupe,
+        guard showLoupe, privacyReview == nil,
               mode == .region,
               !windowConfirmationOnly,
               // The magnifier is a selection tool. A recording's box is locked
@@ -2485,6 +2485,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             }
         }
         privacyReview = review
+        updateLoupe(at: nil)
         layoutSelection()
         addSubview(review)
         window?.makeFirstResponder(self)
