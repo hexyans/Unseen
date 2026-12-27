@@ -56,6 +56,48 @@ struct RecordingTests {
         #expect(try Data(contentsOf: record) == bytes)
     }
 
+    @MainActor @Test func recoveryHourSurvivesReopeningAndStartsAtFailure() throws {
+        let folder = try makeTestDirectory()
+        let files = FileManager.default
+        defer { try? files.removeItem(at: folder) }
+        let registry = folder.appendingPathComponent("recovery")
+        let lastWrite = Date(timeIntervalSince1970: 1_700_000_000)
+        let file = RecordingFile(directory: folder, date: lastWrite.addingTimeInterval(-7200), format: .mov)
+        let entry = registry.appendingPathComponent(file.id.uuidString)
+        let deadline: Date
+        do {
+            let lease = try RecordingRecovery.register(file, in: registry)
+            try Data([1]).write(to: file.workingURL)
+            try files.setAttributes([.modificationDate: lastWrite], ofItemAtPath: file.workingURL.path)
+            let end = lastWrite.addingTimeInterval(3600)
+            #expect(lease.recoveryDeadline(for: file, at: lastWrite.addingTimeInterval(-1)) == nil)
+            #expect(lease.recoveryDeadline(for: file, at: lastWrite) == end)
+            #expect(lease.recoveryDeadline(for: file, at: end.addingTimeInterval(-1)) == end)
+            #expect(lease.recoveryDeadline(for: file, at: end) == nil)
+
+            let before = Date()
+            lease.markFailed()
+            deadline = try #require(lease.recoveryDeadline(for: file))
+            #expect(deadline.timeIntervalSince(before) >= 3599 && deadline.timeIntervalSinceNow <= 3600)
+        }
+        let reopened = try RecordingRecovery.Lease(directory: entry)
+        #expect(reopened.recoveryDeadline(for: file, at: deadline.addingTimeInterval(-1)) == deadline)
+        #expect(reopened.recoveryDeadline(for: file, at: deadline) == nil)
+        #expect(try Data(contentsOf: file.workingURL) == Data([1]))
+    }
+
+    @MainActor @Test func missingOrUnplayableRecordingsHaveNoRecoveryDeadline() async throws {
+        let folder = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let registry = folder.appendingPathComponent("recovery")
+        let file = RecordingFile(directory: folder, date: Date(), format: .mp4)
+        try RecordingRecovery.register(file, in: registry).markFailed()
+        #expect(await RecordingRecovery.menuDeadline(in: registry) == nil)
+        try Data([1, 2]).write(to: file.workingURL)
+        #expect(await RecordingRecovery.menuDeadline(in: registry) == nil)
+        #expect(await RecordingRecovery.pending(in: registry).isEmpty)
+    }
+
     @MainActor @Test func discardedRecordingRetriesWhenStorageReturns() async throws {
         let folder = try makeTestDirectory()
         let files = FileManager.default
@@ -77,7 +119,7 @@ struct RecordingTests {
             withExtendedLifetime(lease) {}
             #expect(files.fileExists(atPath: entry.path))
         }
-        #expect(await !RecordingRecovery.hasPending(in: registry))
+        #expect(await RecordingRecovery.menuDeadline(in: registry) == nil)
         #expect(media.allSatisfy { files.fileExists(atPath: $0.path) })
         try files.moveItem(at: volume, to: detached)
         RecordingRecovery.retryDiscarded(in: registry)
@@ -106,7 +148,7 @@ struct RecordingTests {
 }
 
 @MainActor
-@Test func recordingRecoveryMenus() throws {
+@Test func recordingRecoveryMenus() async throws {
     let suite = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -119,7 +161,7 @@ struct RecordingTests {
     let capture = try #require(AppMenuBuilder.captureMenu(delegate: delegate).submenu)
     let other = try #require(capture.items.first { $0.action == action })
     #expect(item.isHidden && other.isHidden)
-    delegate.recoveryMenu.setAvailable(true)
+    delegate.recoveryMenu.setAvailable(until: Date(timeIntervalSinceNow: 3600))
     #expect(!item.isHidden && !other.isHidden)
     let rebuilt = status()
     let replacement = try #require(rebuilt.items.first { $0.action == action })
@@ -127,6 +169,13 @@ struct RecordingTests {
     settings.setMenuBarEntry(.recording, hidden: true)
     #expect(!status().items.contains { $0.action == action })
     #expect(!other.isHidden)
-    delegate.recoveryMenu.setAvailable(false)
+    delegate.recoveryMenu.setAvailable(until: Date(timeIntervalSinceNow: -1))
+    #expect(replacement.isHidden && other.isHidden)
+    delegate.recoveryMenu.setAvailable(until: Date(timeIntervalSinceNow: 0.05))
+    #expect(!replacement.isHidden && !other.isHidden)
+    for _ in 0..<200 {
+        if other.isHidden { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(replacement.isHidden && other.isHidden)
 }

@@ -52,7 +52,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
                 } label: {
                     Text(title(item))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : HomeInk.secondary)
                         .lineLimit(1)
                         .padding(.horizontal, 8)
                         .frame(height: height)
@@ -66,6 +66,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .onHover { hovering in
                     hovered = hovering ? item : (hovered == item ? nil : hovered)
                 }
@@ -74,7 +75,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
         .padding(2)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.055))
+                .fill(HomeInk.filter)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -536,7 +537,7 @@ struct HistoryFilterLabel: View {
             if count > 0 {
                 Text(verbatim: String(count))
                     .font(compact ? HomeFont.compactCount : HomeFont.badge)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
             }
         }
         .lineLimit(1)
@@ -575,7 +576,7 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                         // background so the moving pill is exactly one segment
                         // wide, not the width of its label.
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : HomeInk.secondary)
                         .background {
                             if isSelected {
                                 SelectedSurface(shape: Capsule(style: .continuous))
@@ -587,6 +588,7 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                         .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
             }
         }
@@ -731,7 +733,7 @@ struct CapsuleSearchField: View {
         HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
                 .font(HomeFont.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.icon)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(HomeFont.label)
@@ -739,7 +741,7 @@ struct CapsuleSearchField: View {
             if text.isEmpty, let shortcutHint {
                 Text(shortcutHint)
                     .font(HomeFont.badge)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(HomeInk.hint)
             } else if !text.isEmpty {
                 Button {
                     text = ""
@@ -747,15 +749,16 @@ struct CapsuleSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(HomeFont.metadata)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
             }
         }
         .padding(.horizontal, Space.xs)
         .frame(height: HomeLayout.searchHeight)
         .background(
-            Capsule(style: .continuous).fill(SelectionStyle.hoverFill)
+            Capsule(style: .continuous).fill(HomeInk.search)
         )
         .overlay(
             Capsule(style: .continuous).strokeBorder(HomeInk.fieldStroke, lineWidth: HomeLayout.line)

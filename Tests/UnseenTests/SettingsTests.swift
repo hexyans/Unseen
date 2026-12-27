@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
 import Testing
@@ -31,13 +32,18 @@ struct SettingsTests {
         upgradedOrder.insert("privacyScreen", at: try #require(savedOrder.firstIndex(of: "about")))
         try withSettings { settings, _, _ in
             #expect(settings.capture.shadowStyle == .light)
-            profile["menuBarItemOrder"] = upgradedOrder
-            #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
+            var factory = profile
+            factory["menuBarItemOrder"] = upgradedOrder
+            factory["appearanceTheme"] = "harborDark"
+            factory["cameraHotKeyKeyCode"] = kVK_ANSI_T
+            factory["cameraHotKeyModifiers"] = optionKey
+            #expect((factory as NSDictionary).isEqual(to: settings.exportPreferences()))
             settings.recordHotKeyModifiers = 0
             settings.recording.systemAudio = true
             try settings.readPreferences(from: url)
             #expect(settings.menuBarOrderValue.map(\.rawValue) == upgradedOrder)
-            profile["menuBarItemOrder"] = savedOrder
+            #expect(settings.appearanceTheme == .system)
+            #expect(settings.cameraHotKeyConfiguration == .unbound)
             #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
         }
     }
@@ -143,6 +149,50 @@ struct SettingsTests {
 
     private func settingsFactory(_ id: HotKeyBindingID) -> HotKeyConfiguration? {
         AppSettings.globalShortcutFields(for: id)?.factory
+    }
+
+    @Test func statusMenuReflectsPlacementAndCameraBindings() throws {
+        try withSettings { settings, defaults, _ in
+            settings.setMenuBarTitle("放置", for: .windowPlacement)
+            settings.setMenuBarTitle("画中画", for: .camera)
+            let camera = try #require(AppSettings.globalShortcutFields(for: .camera))
+            @MainActor func row(_ title: String) throws -> NSMenuItem {
+                let saved = AppSettings(defaults: defaults)
+                let menu = AppMenuBuilder.statusMenu(settings: saved, target: NSObject())
+                return try #require(menu.item(withTitle: title))
+            }
+
+            let held = try row("放置")
+            #expect(held.keyEquivalent.isEmpty && held.keyEquivalentModifierMask.isEmpty)
+            #expect(held.badge?.stringValue == "按住 ⌃")
+            #expect(held.toolTip?.contains("Control") == true)
+            let initial = try row("画中画")
+            #expect(initial.keyEquivalent == "t" && initial.keyEquivalentModifierMask == .option)
+
+            settings.windowPlacementHotKeyKeyCode = kVK_ANSI_G
+            settings.windowPlacementHotKeyModifiers = optionKey
+            settings[keyPath: camera.keyCode] = kVK_ANSI_H
+            settings[keyPath: camera.modifiers] = cmdKey | optionKey
+            let rebound = try row("放置")
+            #expect(rebound.keyEquivalent == "g" && rebound.keyEquivalentModifierMask == .option)
+            #expect(rebound.badge == nil && rebound.toolTip == nil)
+            let custom = try row("画中画")
+            #expect(custom.keyEquivalent == "h" && custom.keyEquivalentModifierMask == [.command, .option])
+
+            settings.windowPlacementHotKeyKeyCode = 0
+            settings.windowPlacementHotKeyModifiers = 0
+            settings[keyPath: camera.keyCode] = 0
+            settings[keyPath: camera.modifiers] = 0
+            for title in ["放置", "画中画"] {
+                let cleared = try row(title)
+                #expect(cleared.keyEquivalent.isEmpty && cleared.keyEquivalentModifierMask.isEmpty)
+                #expect(cleared.badge == nil && cleared.toolTip == nil)
+            }
+            settings.restoreDefaultHotKey(.camera)
+            settings.restoreDefaultHotKey(.windowPlacement)
+            #expect(try row("画中画").keyEquivalent == "t")
+            #expect(try row("放置").badge?.stringValue == "按住 ⌃")
+        }
     }
 
     @Test func backupPreservesControlsAndKeepsFolderLocal() throws {

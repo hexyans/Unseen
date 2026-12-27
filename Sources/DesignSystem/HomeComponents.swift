@@ -8,7 +8,7 @@ struct HomeColumnHeader<Trailing: View>: View {
         HStack(spacing: Space.xs) {
             Text(title).font(HomeFont.heading).lineLimit(1)
             Spacer(minLength: Space.unit)
-            trailing().font(HomeFont.caption).foregroundStyle(.tertiary)
+            trailing().font(HomeFont.caption).foregroundStyle(HomeInk.hint)
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs)
@@ -42,7 +42,7 @@ struct HomeNavigationRow<Trailing: View>: View {
             HStack(spacing: HomeLayout.rowGap) {
                 Image(systemName: symbol)
                     .font(HomeFont.icon)
-                    .foregroundStyle(selected ? Color.primary : (tint ?? Color.secondary))
+                    .foregroundStyle(selected ? Color.primary : (tint ?? HomeInk.icon))
                     .frame(width: HomeLayout.glyph)
                 Text(title)
                     .font(HomeFont.row(selected: selected))
@@ -94,14 +94,21 @@ struct FloatingGlassCapsule: ViewModifier {
         content.background {
             Group {
                 if reduceTransparency {
-                    shape.fill(Color(nsColor: .windowBackgroundColor))
+                    shape.fill(Color(nsColor: AppearanceRuntime.harbor?.panel ?? .windowBackgroundColor))
                 } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
                     shape.fill(.clear).glassEffect(.regular, in: shape)
                 } else {
                     shape.fill(.regularMaterial)
                 }
             }
-            .overlay { GlassCapsuleTint().opacity(0.18).clipShape(shape) }
+            .overlay {
+                if let harbor = AppearanceRuntime.harbor {
+                    shape.fill(Color(nsColor: harbor.panel).opacity(0.44))
+                    shape.fill(.white.opacity(0.06))
+                } else {
+                    GlassCapsuleTint().opacity(0.18).clipShape(shape)
+                }
+            }
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(colors: [.white.opacity(0.38), .primary.opacity(0.08), .white.opacity(0.16)],

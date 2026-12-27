@@ -9,6 +9,9 @@ enum RecordingRecovery {
     struct Candidate {
         let file: RecordingFile
         let duration: TimeInterval
+        let expiresAt: Date
+        // Reserve the clip from presentation of the recovery picker through export.
+        fileprivate let lease: Lease
     }
 
     struct Result {
@@ -42,6 +45,27 @@ enum RecordingRecovery {
 
         func markDiscarded() throws {
             try Data().write(to: directory.appendingPathComponent("discarded"), options: .atomic)
+        }
+
+        private var failureMarker: URL { directory.appendingPathComponent("failed") }
+
+        func markFailed() {
+            // Even a long-paused clip gets a full hour from the save error.
+            try? Data().write(to: failureMarker, options: .atomic)
+        }
+
+        func recoveryWindow(for file: RecordingFile) -> Range<Date>? {
+            func modified(_ url: URL) -> Date? {
+                try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+            // A crash, an older registration or a full disk may leave no marker.
+            guard let failedAt = modified(failureMarker) ?? modified(file.workingURL) else { return nil }
+            return failedAt..<failedAt.addingTimeInterval(60 * 60)
+        }
+
+        func recoveryDeadline(for file: RecordingFile, at now: Date = Date()) -> Date? {
+            guard let window = recoveryWindow(for: file), window.contains(now) else { return nil }
+            return window.upperBound
         }
 
         func clear() {
@@ -84,19 +108,62 @@ enum RecordingRecovery {
 
     // Release the lease before awaiting media inspection so opening a menu
     // cannot lock out a recovery started from that same menu.
-    private static func previewFile(in directory: URL) -> RecordingFile? {
-        guard let lease = try? Lease(directory: directory), !lease.discarded else { return nil }
-        return withExtendedLifetime(lease) { registeredFile(in: directory) }
+    private static func previewFile(in directory: URL) -> (file: RecordingFile, expiresAt: Date)? {
+        guard let lease = try? Lease(directory: directory), !lease.discarded,
+              let file = registeredFile(in: directory),
+              let deadline = lease.recoveryDeadline(for: file) else { return nil }
+        return (file, deadline)
     }
 
-    static func hasPending(in root: URL? = nil) async -> Bool {
+    static func menuDeadline(in root: URL? = nil) async -> Date? {
         let entries = (try? FileManager.default.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
+        var latest: Date?
         for directory in entries {
-            if Task.isCancelled { return false }
-            guard let file = previewFile(in: directory) else { continue }
-            if (try? await playableDuration(of: AVURLAsset(url: file.workingURL))) != nil { return true }
+            if Task.isCancelled { return nil }
+            guard let preview = previewFile(in: directory),
+                  preview.expiresAt > (latest ?? .distantPast),
+                  (try? await playableDuration(of: AVURLAsset(url: preview.file.workingURL))) != nil else { continue }
+            latest = preview.expiresAt
         }
-        return false
+        guard let latest, latest > Date() else { return nil }
+        return latest
+    }
+
+    /// The menus stay visible until the last playable clip expires. Cleanup
+    /// must wake for the first deadline, including when no menu is opened.
+    static func cleanExpired(in root: URL? = nil, now: () -> Date = Date.init) async -> Date? {
+        let registry = root ?? storage
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: registry, includingPropertiesForKeys: nil
+        ) else { return nil }
+        var next: Date?
+        func schedule(_ date: Date) { next = min(next ?? date, date) }
+
+        for directory in entries {
+            do {
+                guard UUID(uuidString: directory.lastPathComponent) != nil,
+                      RecordingRecoveryFiles.isRegistration(directory) else { continue }
+                let lease = try Lease(directory: directory)
+                defer { withExtendedLifetime(lease) {} }
+                guard !lease.discarded, let file = registeredFile(in: directory),
+                      let window = lease.recoveryWindow(for: file) else { continue }
+                guard window.upperBound <= now() else {
+                    schedule(window.upperBound)
+                    continue
+                }
+                guard let files = try RecordingRecoveryFiles(file, entry: directory),
+                      (try? await playableDuration(of: AVURLAsset(url: file.workingURL))) != nil,
+                      !Task.isCancelled, !lease.discarded,
+                      lease.recoveryWindow(for: file) == window,
+                      window.upperBound <= now() else { continue }
+                try files.removeIfUnchanged()
+            } catch {
+                // Another process may own the lease, or the disk may be
+                // temporarily read-only. Leave the registration for retry.
+                schedule(now().addingTimeInterval(5 * 60))
+            }
+        }
+        return next
     }
 
     // A cancelled recording never makes the recovery menu visible. Retry
@@ -128,19 +195,19 @@ enum RecordingRecovery {
                 cleanDiscarded(file, lease: lease)
                 continue
             }
-            guard files.fileExists(atPath: file.workingURL.path),
+            guard let deadline = lease.recoveryDeadline(for: file),
+                  files.fileExists(atPath: file.workingURL.path),
                   let duration = try? await playableDuration(of: AVURLAsset(url: file.workingURL)) else { continue }
-            results.append(Candidate(file: file, duration: duration))
+            results.append(Candidate(file: file, duration: duration, expiresAt: deadline, lease: lease))
         }
-        return results.sorted { $0.file.date > $1.file.date }
+        let now = Date()
+        return results.filter { $0.expiresAt > now }.sorted { $0.file.date > $1.file.date }
     }
 
-    static func recover(_ candidate: Candidate, in root: URL? = nil) async throws -> Result {
-        let file = candidate.file
-        let lease = try Lease(directory: entryDirectory(for: file, in: root ?? storage))
-        defer { withExtendedLifetime(lease) {} }
+    static func recover(_ candidate: Candidate) async throws -> Result {
+        let lease = candidate.lease
         guard !lease.discarded else { throw RecordingError.noFramesCaptured }
-        let result = try await finalize(file, remuxVideo: true)
+        let result = try await finalize(candidate.file, remuxVideo: true)
         lease.clear()
         return result
     }

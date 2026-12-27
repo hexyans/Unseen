@@ -6,7 +6,7 @@ extension SettingsView {
 
     var generalTab: some View {
         GeometryReader { pane in
-            page("启动、菜单栏内容、面板行为、钉图手势和偏好备份。") {
+            page {
                 if isSelected(PageGroupID.startup) { generalStartupGroup }
                 if isSelected(PageGroupID.menuBar) {
                     menuBarGroup(renameWidth: min(128, max(64, pane.size.width - 210)))
@@ -26,7 +26,7 @@ extension SettingsView {
 
             GroupDivider()
 
-            GroupRow(symbol: "dock.rectangle", color: .indigo, title: "在 Dock 中显示", subtitle: "关掉就只留菜单栏图标") {
+            GroupRow(symbol: "dock.rectangle", color: .indigo, title: "在 Dock 中显示") {
                 toggle(Binding(
                     get: { settings.showInDock },
                     set: { settings.showInDock = $0; model.onRequestApplyActivationPolicy?() }
@@ -35,7 +35,7 @@ extension SettingsView {
 
             GroupDivider()
 
-            GroupRow(symbol: "menubar.rectangle", color: .teal, title: "显示菜单栏图标", subtitle: "点一下就能调出历史面板") {
+            GroupRow(symbol: "menubar.rectangle", color: .teal, title: "显示菜单栏图标") {
                 toggle(Binding(
                     get: { settings.menuBarIconVisible },
                     set: { settings.menuBarIconVisible = $0; model.onRequestApplyActivationPolicy?() }
@@ -47,10 +47,7 @@ extension SettingsView {
     private func menuBarGroup(renameWidth: CGFloat) -> some View {
         group(
             "菜单栏",
-            footer: "勾选决定哪些行出现在状态栏菜单；用左侧把手拖动，或点箭头排序。"
-                + "「设置」和「退出」固定显示并固定在最末尾，避免把恢复入口藏掉。改动立即重建菜单。"
-                + "铅笔框可改状态栏菜单里的显示名称，留空 = 默认名称；"
-                + "只改菜单文字，左侧行标题仍是固定名称，便于排序和隐藏。"
+            footer: "拖动可排序，名称留空时使用默认名称。「设置」和「退出」固定在末尾。"
         ) {
             let entries = settings.menuBarOrderValue
             ForEach(Array(entries.enumerated()), id: \.element) { index, entry in
@@ -78,7 +75,7 @@ extension SettingsView {
             symbol: entry.symbol,
             color: entry.isPinned ? .gray : .teal,
             title: entry.title,
-            subtitle: hidden ? "已隐藏 · \(entry.detail)" : entry.detail
+            subtitle: hidden ? "已隐藏" : nil
         ) {
             HStack(spacing: 6) {
                 NeutralInlineTextField(
@@ -133,6 +130,7 @@ extension SettingsView {
             }
             .fixedSize()
         }
+        .help(entry.detail)
     }
 
     @ViewBuilder
@@ -164,15 +162,11 @@ extension SettingsView {
     }
 
     private var generalBehaviorGroup: some View {
-        group(
-            "面板行为",
-            footer: "快捷键走系统 Hot Key API，不需要辅助功能权限；自动粘贴需要辅助功能权限。"
-        ) {
+        group("面板行为") {
             GroupRow(
                 symbol: "command",
                 color: .indigo,
-                title: "启用历史面板快捷键",
-                subtitle: "关掉后只能从菜单栏图标打开"
+                title: "启用历史面板快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.hotKeyEnabled },
@@ -185,8 +179,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "pin.fill",
                 color: .pink,
-                title: "启用钉图快捷键",
-                subtitle: "关掉后仍可从菜单钉住"
+                title: "启用钉图快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.pinHotKeyEnabled },
@@ -201,8 +194,8 @@ extension SettingsView {
                 color: .green,
                 title: "选中后自动粘贴",
                 subtitle: model.permissions.accessibilityTrusted
-                    ? "已授权辅助功能，回车会直接粘贴到原来的 App"
-                    : "需要辅助功能权限；未授权时只复制"
+                    ? "按回车粘贴到原应用"
+                    : "未授权辅助功能时只复制"
             ) {
                 toggle(binding(\.clipboard.autoPaste))
             }
@@ -212,8 +205,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "timer",
                 color: .orange,
-                title: "剪贴板监测间隔",
-                subtitle: "\(String(format: "%.1f", settings.clipboard.pollInterval)) 秒"
+                title: "剪贴板监测间隔"
             ) {
                 NeutralCapsuleMenu(
                     items: [0.2, 0.4, 0.8, 1.5],
@@ -238,7 +230,7 @@ extension SettingsView {
                 symbol: "arrow.up.arrow.down",
                 color: .pink,
                 title: "指针反转",
-                subtitle: "上滑放大、下滑缩小（默认下滑放大）"
+                subtitle: "上滑放大，下滑缩小"
             ) {
                 toggle(binding(\.pinboard.scrollInverted))
             }
@@ -249,7 +241,7 @@ extension SettingsView {
                 symbol: "circle.lefthalf.filled",
                 color: .pink,
                 title: "⌘ + 滚轮调整钉图不透明度",
-                subtitle: "20%–100%，松开 ⌘ 立刻回到缩放"
+                subtitle: "范围 20%–100%"
             ) {
                 toggle(binding(\.pinboard.commandScrollOpacity))
             }
@@ -257,8 +249,8 @@ extension SettingsView {
     }
 
     private var generalBackupGroup: some View {
-        group("备份 & 恢复", footer: "备份偏好设置以恢复或导入到其他设备。") {
-            GroupRow(symbol: "square.and.arrow.up", color: .blue, title: "导出偏好", subtitle: "写出成 plist 备份文件") {
+        group("备份 & 恢复") {
+            GroupRow(symbol: "square.and.arrow.up", color: .blue, title: "导出偏好", subtitle: "plist 文件") {
                 NeutralCapsuleButton(
                     title: "导出…",
                     symbol: "square.and.arrow.up",

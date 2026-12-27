@@ -149,8 +149,13 @@ extension MenuBarEntry {
 @MainActor
 final class RecordingRecoveryMenu {
     private let items = NSHashTable<NSMenuItem>.weakObjects()
-    private var available = false
+    private var expiration: Timer?
     private var scan: Task<Void, Never>?
+
+    private var available: Bool {
+        guard let expiration, expiration.isValid else { return false }
+        return expiration.fireDate > Date()
+    }
 
     func track(_ item: NSMenuItem) {
         items.add(item)
@@ -159,16 +164,27 @@ final class RecordingRecoveryMenu {
 
     func refresh() {
         scan?.cancel()
+        if !available { setAvailable(until: nil) }
         scan = Task { [weak self] in
-            let found = await RecordingRecovery.hasPending()
+            let deadline = await RecordingRecovery.menuDeadline()
             guard !Task.isCancelled else { return }
-            self?.setAvailable(found)
+            self?.setAvailable(until: deadline)
         }
     }
 
-    func setAvailable(_ value: Bool) {
-        available = value
-        for item in items.allObjects { item.isHidden = !value }
+    func setAvailable(until deadline: Date?) {
+        expiration?.invalidate()
+        expiration = nil
+        if let deadline, deadline > Date() {
+            let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setAvailable(until: nil) }
+            }
+            expiration = timer
+            // Keep both menus in sync even during AppKit menu tracking.
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        let hidden = !available
+        for item in items.allObjects { item.isHidden = hidden }
     }
 }
 
@@ -241,12 +257,8 @@ enum AppMenuBuilder {
         return menu
     }
 
-    /// The shortcut column of one status row.
-    ///
-    /// `nil` means "draw nothing": either the action's switch is off, its slot
-    /// is unbound, or the row simply has no shortcut (关于). No
-    /// placeholder is written in that case — a greyed-out stand-in would claim
-    /// a key that does not exist.
+    /// AppKit key equivalents require a non-modifier key. A held Control
+    /// uses a display-only badge so it cannot dispatch a menu action.
     private static func shortcut(
         for entry: MenuBarEntry,
         settings: AppSettings
@@ -279,6 +291,7 @@ enum AppMenuBuilder {
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []
             if entry == .windowPlacement, settings.windowPlacementHotKeyConfiguration.isControlOnly {
+                item.badge = NSMenuItemBadge(string: "按住 ⌃")
                 item.toolTip = "按住 \(settings.windowPlacementHotKeyConfiguration.displayString)，松开放置窗口"
             }
             return

@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var app: AppContainer!
     var commands: AppCommandRouter!
     let recoveryMenu = RecordingRecoveryMenu()
+    private let recoveryCleanup = RecordingRecoveryCleanup()
     var statusItem: NSStatusItem!
     private(set) var statusIcon: NSImage?
 
@@ -19,19 +20,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.onHotKeyChanged = { [weak self] in self?.applyHotKeys() }
         model.onRequestApplyActivationPolicy = { [weak self] in self?.applyActivationPolicy() }
         app.onMenuChanged = { [weak self] in self?.refreshStatusMenu() }
-        app.onRecoveryChanged = { [weak self] in self?.recoveryMenu.refresh() }
+        app.onRecoveryChanged = { [weak self] in self?.refreshRecovery() }
         app.capture.onRecordingChanged = { [weak self] state, elapsedText in
-            if state == .idle || state == .finished { self?.recoveryMenu.refresh() }
+            if state == .idle || state == .finished { self?.refreshRecovery() }
             self?.updateRecordingStatus(state: state, elapsedText: elapsedText)
         }
 
         setUpStatusItem()
         applyHotKeys()
         AppMenuBuilder.install(appName: "Unseen", delegate: self)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(recordingStorageAvailable),
-            name: NSWorkspace.didMountNotification, object: nil
-        )
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(recordingStorageAvailable),
+                              name: NSWorkspace.didMountNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(refreshRecovery),
+                              name: NSWorkspace.didWakeNotification, object: nil)
         recordingStorageAvailable()
         applyActivationPolicy()
         model.permissions.refreshAccessibilityStatus()
@@ -66,7 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func recordingStorageAvailable() {
         RecordingRecovery.retryDiscarded()
+        refreshRecovery()
+    }
+
+    @objc private func refreshRecovery() {
         recoveryMenu.refresh()
+        recoveryCleanup.refresh()
     }
 
     @objc private func applicationBecameActive() {
