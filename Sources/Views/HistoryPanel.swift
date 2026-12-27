@@ -111,7 +111,7 @@ struct HistoryPanel: View {
                     model.onRequestQuit?()
                 }
             }
-            .padding(HomeLayout.plateInset)
+            .padding(.horizontal, HomeLayout.plateInset)
             .modifier(FloatingGlassCapsule())
             .background {
                 ActionBarFrameReader(space: Self.actionBarSpace) { frame in
@@ -276,9 +276,12 @@ private struct PanelActionButton: View {
             Image(systemName: symbol)
                 .font(HomeFont.body.weight(.medium))
                 .foregroundStyle(.primary)
-                .frame(width: HomeLayout.actionHeight, height: HomeLayout.actionHeight)
-                .background(SelectionBackground(selected: active, hovered: hovering,
-                                                cornerRadius: HomeLayout.actionHeight / 2))
+                .frame(width: HomeLayout.capsuleHeight, height: HomeLayout.capsuleHeight)
+                .background {
+                    SelectionBackground(selected: active, hovered: hovering,
+                                        cornerRadius: HomeLayout.capsuleHeight / 2 - HomeLayout.plateInset)
+                        .padding(HomeLayout.plateInset)
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
