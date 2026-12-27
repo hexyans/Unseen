@@ -123,9 +123,12 @@ final class AppContainer {
     /// Reuses the exact ⌘P path — `PanelController.pinSelected` also ends in
     /// `AppModel.pinToScreen` — so both entry points share one implementation.
     private func pinLastImage() {
-        let newest = model.history.items
-            .filter { $0.hasImage }
-            .max { $0.updatedAt < $1.updatedAt }
+        let newest: ClipItem?
+        do { newest = try model.history.newestImage() }
+        catch {
+            model.presentError(error.localizedDescription)
+            return
+        }
 
         guard let newest else {
             DebugLog.log("pinLastImage: no image in history")
