@@ -258,6 +258,16 @@ extension PrivacyMaskTests {
         }
         let start = CGPoint(x: crop.midX, y: crop.midY)
         let end = CGPoint(x: start.x + 54, y: start.y - 24)
+        // The offscreen editor has no snapshot. Do not allow a blind drag
+        // to create a mask that could later be applied to a different frame.
+        review.mouseDown(with: try event(.leftMouseDown, start))
+        review.mouseDragged(with: try event(.leftMouseDragged, end))
+        review.mouseUp(with: try event(.leftMouseUp, end))
+        review.apply()
+        #expect(overlay.annotationsForExport.isEmpty && review.superview === overlay)
+        #expect(try child(NSTextField.self, of: review).stringValue.contains("重新截图"))
+        // OCR failure on a frozen frame still permits manual corrections.
+        review.show(nil)
         review.mouseDown(with: try event(.leftMouseDown, start))
         review.mouseDragged(with: try event(.leftMouseDragged, end))
         review.mouseUp(with: try event(.leftMouseUp, end))

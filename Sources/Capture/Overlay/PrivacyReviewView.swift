@@ -57,7 +57,13 @@ final class PrivacyReviewView: NSView {
     }
 
     func start(image: CGImage?) {
-        guard let image else { show(nil); return }
+        guard let image else {
+            // Recognition failure still allows manual masks. Without a frozen
+            // frame even a manual correction could hide the wrong content.
+            message.stringValue = "未取得预览画面，请取消后重新截图"
+            positionBar()
+            return
+        }
         let task = Task.detached(priority: .userInitiated) { try PrivacyScan.detect(image) }
         worker = task
         Task { [weak self] in

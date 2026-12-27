@@ -755,6 +755,15 @@ final class CaptureOverlayController {
 
     // MARK: - Copy and keep
 
+    /// Match the order used to draw and scan a selection in CaptureOverlayView.
+    static func previewFrame(
+        for rect: CGRect, recovered: (rect: CGRect, shot: CapturedScreenshot)?,
+        crop: @autoclosure () -> CapturedScreenshot?
+    ) -> CapturedScreenshot? {
+        if let recovered, recovered.rect == rect { return recovered.shot }
+        return crop()
+    }
+
     /// Submit before starting a fallback read so a newer copy can cancel it.
     func copyKeeping(
         _ localRect: CGRect, annotations: [Annotation], in view: CaptureOverlayView,
@@ -763,8 +772,8 @@ final class CaptureOverlayController {
         guard !didFinish, deliveringRegionOn == nil else { return }
         let windowID = view.wholeWindowID(for: localRect)
         let global = Self.globalRect(localRect, on: screen)
-        let cached = Self.selectedShot(snapshot, localRect, screen)
-            ?? (recoveredRegion?.rect == global ? recoveredRegion?.shot : nil)
+        let cached = Self.previewFrame(for: global, recovered: recoveredRegion,
+                                       crop: Self.selectedShot(snapshot, localRect, screen))
         let revision = view.selectionRevision
         let request = EditorCopySession.Request(isCurrent: { [weak self, weak view] in
             guard let self, let view else { return false }
@@ -772,23 +781,23 @@ final class CaptureOverlayController {
                 && view.selectionRevision == revision && view.committedRect == localRect
         }, render: { [weak self] in
             guard let self else { throw CancellationError() }
-            if windowID == nil, let cached {
-                return try RegionCaptureSession.render(cached, annotations: annotations)
+            let export = try await RegionCaptureSession.pixels(snapshot: cached, annotations: annotations) {
+                if windowID == nil, let cached { return cached }
+                var shot = await Self.regionWindowShot(
+                    windowID, matching: global, frozenWindow: frozenWindow, capture: captureRegionWindow
+                ) ?? cached
+                try Task.checkCancellation()
+                if shot == nil {
+                    // Exclude the selection panels without hiding the editor.
+                    let panelIDs = Set(entries.map { CGWindowID($0.panel.windowNumber) })
+                    shot = try? await ScreenCapture.captureArea(
+                        global, on: screen, includeCursor: includeCursor, excludingWindowIDs: panelIDs
+                    )
+                }
+                try Task.checkCancellation()
+                guard let shot else { throw CaptureError.shareableContentUnavailable("无法取得选区的像素") }
+                return Self.displayCrop(shot, windowID: windowID)
             }
-
-            var shot = await Self.regionWindowShot(
-                windowID, matching: global, frozenWindow: frozenWindow, capture: captureRegionWindow
-            ) ?? cached
-            try Task.checkCancellation()
-            if shot == nil {
-                // Exclude the selection panels without hiding the editor.
-                let panelIDs = Set(entries.map { CGWindowID($0.panel.windowNumber) })
-                shot = try? await ScreenCapture.captureArea(
-                    global, on: screen, includeCursor: includeCursor, excludingWindowIDs: panelIDs
-                )
-            }
-            try Task.checkCancellation()
-            let export = shot.map { Self.displayCrop($0, windowID: windowID) }
             return try RegionCaptureSession.render(export, annotations: annotations)
         })
         onCopyKeeping?(request, view)
@@ -834,7 +843,9 @@ final class CaptureOverlayController {
         deliveringWindowID = windowID
         for entry in entries { entry.panel.orderOut(nil) }
         OverlayActivation.sinkIfNeeded()
-        onRegionConfirmed(global, annotations, action, Self.selectedShot(snapshot, localRect, screen))
+        let preview = Self.previewFrame(for: global, recovered: recoveredRegion,
+                                        crop: Self.selectedShot(snapshot, localRect, screen))
+        onRegionConfirmed(global, annotations, action, preview)
     }
 
     /// Keep a fallback frame if the initial display snapshot was unavailable and
