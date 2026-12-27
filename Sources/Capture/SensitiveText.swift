@@ -109,10 +109,7 @@ enum SensitiveText {
         """#
         // For unbracketed English prose, preserve the case of the original
         // token. "This is your OTP" and "OTP: expired" are not codes.
-        let capitals = #"(?-i:[A-Z]{4,8})"#
-        // Common lead-ins may also be uppercase. Keep bracketed values
-        // and codes following the label eligible even for these words.
-        let leadingLetters = #"(?!(?:here|this|that|what)\h+is\h)\#(capitals)"#
+        let capitals = #"(?-i:[A-Z]{4,8}+)"#
         let expiry = #"(?:valid\h+(?:for|until)|expire[sd]\h+(?:in|on|at))\b"#
         let trailingLetters = #"(?!\#(expiry))\#(capitals)"#
         let codeEnd = #"(?![a-z0-9]|[:/-][0-9])"#
@@ -124,11 +121,15 @@ enum SensitiveText {
         """#
         let openCode = #"[【「『\[(]"#
         let closeCode = #"[】」』\])]"#
-        // Vision can read [ as I or L, and ] as I. The greedy capture
+        // Common lead-ins may also be uppercase. Keep bracketed values
+        // and codes following the label eligible even for these words.
+        let codeSeparator = #"\h*+ (?:\#(closeCode)\h*+)?"#
+        let leadingLetters = #"(?!(?:here|this|that|what)\#(codeSeparator)is\h)\#(capitals)"#
+        // Vision can read [ as I or L, and ] as I. The possessive capture
         // keeps all four to eight letters. Treat an extra letter as a
         // bracket only with the other bracket present and a code label.
         let capitalStart = #"(?:\#(openCode)\h*+ | (?-i:[IL])(?=[a-z]{8}\h*+\#(closeCode)))"#
-        let capitalEnd = #"(?:\h*+\#(closeCode) | (?=(?-i:I)?[.。·・]?\h*$))"#
+        let capitalEnd = #"(?:\h*+\#(closeCode) | (?=(?-i:I)?\h*+[.。·・]?\h*$))"#
         // In an all-caps introduction, prefer the value actually supplied
         // after the label over a preceding word such as "CODE".
         // A bracketed code is unambiguous. For a bare word, check the
@@ -157,9 +158,9 @@ enum SensitiveText {
             #"\#(openCode)\h* ([a-z]{4,8}) \h*\#(closeCode)\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
             #"(?:\#(codeLabel))\#(label) \#(capitalStart) (\#(capitals)) \#(capitalEnd)"#,
             #"(?:\#(codeLabel))\#(label) \#(openCode)?\h* (\#(code)) \#(codeEnd)"#,
-            #"(?<![a-z0-9_-]) (\#(code)) \h*+ (?:\#(closeCode)\h*+)? \#(beforeLabel)"#,
-            #"\#(openCode)\h* (\#(capitals)) \h*\#(closeCode)\h* \#(beforeLabel)"#,
-            #"(?<![a-z0-9_-]) (\#(leadingLetters)) \h*+ \#(beforeLabel) (?!\#(followingValue))"#,
+            #"(?<![a-z0-9_-]) (\#(code)) \#(codeSeparator)\#(beforeLabel)"#,
+            #"\#(capitalStart) (\#(capitals)) (?:\h*+\#(closeCode)|(?-i:I))\h*+ \#(beforeLabel)"#,
+            #"(?<![a-z0-9_-]) (\#(leadingLetters)) \#(codeSeparator)\#(beforeLabel) (?!\#(followingValue))"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,
             #"(?<![0-9]) ([1-9][0-9]{5}[\h-]?\#(birth)[\h-]?[0-9]{3}[0-9x]) (?![0-9])"#,
