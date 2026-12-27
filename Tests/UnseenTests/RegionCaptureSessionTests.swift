@@ -6,6 +6,7 @@ import Testing
 struct RegionCaptureSessionTests {
     private final class Surface: RegionCaptureSurface {
         var active = true
+        var recovery: CapturedScreenshot?
         var reads = 0
         var restores = 0
         var closes = 0
@@ -15,6 +16,7 @@ struct RegionCaptureSessionTests {
             reads += 1
             await Task.yield()
             didRead?()
+            if let recovery { return recovery }
             guard let snapshot else { throw CaptureError.noDisplay }
             return snapshot
         }
@@ -30,6 +32,54 @@ struct RegionCaptureSessionTests {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         return CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 2, contour: .nativeWindow)
+    }
+
+    @Test func privacyMasksRequireTheReviewedFrameEvenWhenRecoveryWouldSucceed() async throws {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let frameAtReview = try screenshot()
+        let live = CapturedScreenshot(image: try screenshot().image, scale: 1)
+        surface.recovery = live
+        let masks: [Annotation] = [.privacyMask([CGRect(x: 0.2, y: 0.3, width: 0.5, height: 0.4)])]
+        var message = ""
+        let missing = await session.confirm(frame, annotations: masks, snapshot: nil) { _ in
+            Issue.record("must not deliver a different frame under a privacy mask")
+        } onError: { message = $0.localizedDescription }
+        #expect(missing == .resumed && surface.restores == 1 && surface.closes == 0)
+        #expect(message.contains("重新截图") && surface.reads == 0)
+        let reviewed = await session.confirm(frame, annotations: masks, snapshot: frameAtReview) { shot in
+            #expect(shot.scale == frameAtReview.scale && shot.contour == frameAtReview.contour)
+        } onError: { _ in Issue.record("reviewed frame should work") }
+        #expect(reviewed == .delivered && surface.reads == 0)
+        let ordinary = await session.confirm(frame, annotations: [], snapshot: nil) { shot in
+            #expect(shot.image === live.image)
+        } onError: { _ in Issue.record("ordinary captures may still recover") }
+        #expect(ordinary == .delivered && surface.reads == 1)
+    }
+
+    @Test func copyAndKeepUsesOnlyThePreviewOfTheSameSelection() async throws {
+        let recovered = try screenshot()
+        let stale = CaptureOverlayController.previewFrame(
+            for: frame.offsetBy(dx: 1, dy: 0), recovered: (frame, recovered), crop: nil)
+        let exact = CaptureOverlayController.previewFrame(for: frame, recovered: (frame, recovered), crop: nil)
+        let masks: [Annotation] = [.privacyMask([CGRect(x: 0.2, y: 0.1, width: 0.5, height: 0.3)])]
+        var liveReads = 0
+        func prepare(_ snapshot: CapturedScreenshot?) async throws -> CapturedScreenshot {
+            try await RegionCaptureSession.pixels(snapshot: snapshot, annotations: masks) {
+                liveReads += 1
+                return recovered
+            }
+        }
+        do {
+            _ = try await prepare(stale)
+            Issue.record("stale recovery must be refused")
+        } catch is MissingPrivacyPreview {}
+        let accepted = try await prepare(exact)
+        #expect(accepted.image === recovered.image && liveReads == 0)
+        let other = try screenshot()
+        let cropped = CaptureOverlayController.previewFrame(
+            for: frame.offsetBy(dx: 1, dy: 0), recovered: (frame, recovered), crop: other)
+        #expect(cropped != nil && cropped?.image !== recovered.image)
     }
 
     @Test func latePixelsOrDeliveryCannotFinishADifferentSelection() async throws {
