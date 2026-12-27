@@ -119,12 +119,23 @@ struct SensitiveTextTests {
         check("「123456」 is your OTP. OTP: 『345678』.", ["123456", "345678"])
         check("OTP: VALID UNTIL 10:20. Your OTP：［VALIDI・", ["VALIDI"])
         check("OTP: [AZBY.", ["AZBY"])
+        // At the eight-letter limit a ninth character may be the other bracket.
+        check("Your OTP： ［BROADWAYI.", ["BROADWAY"])
+        check("Your OTP：［ZXCVZXCVI", ["ZXCVZXCV"])
+        check("OTP:ISPECTRUM］", ["SPECTRUM"])
+        check("OTP: LLETTERIS」.", ["LETTERIS"])
+        check("CODE IS YOUR OTP: ISPECTRUM］", ["SPECTRUM"])
+        check("OTP: [ABCDEFGI]. OTP: IJKLMNOP]", ["ABCDEFGI", "IJKLMNOP"])
+        check("OTP: [ABCDEFGI.", ["ABCDEFGI"])
+        check("OTP: [ABCDEFGHI.", ["ABCDEFGH"])
         // The same word appears in a status and a code. Mask the second occurrence only.
         let text = "OTP: VALID UNTIL 10:20. Your OTP: [VALID]."
         let expected = try #require(text.range(of: "VALID", options: .backwards))
         #expect(SensitiveText.ranges(in: text) == [expected])
         for text in ["OTP: [VALID UNTIL 10:20", "OTP: [expired.", "OTP: [EXPIRES IN 5 MINUTES",
-                     "OTP: [2026-12-25", "OTP: [ABCDEFGHI.", "Your status: [QWER.", "「TEST」"] {
+                     "OTP: [2026-12-25", "OTP: [ABCDEFGHJ.", "OTP: [ABCDEFGHI].",
+                     "OTP: [ABCDEFGHi.", "OTP: LBROADWAY", "OTP: ABROADWAY]", "OTP: [ABCD I.",
+                     "Your status: [QWER.", "「TEST」"] {
             check(text, [])
         }
     }

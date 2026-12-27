@@ -124,9 +124,11 @@ enum SensitiveText {
         """#
         let openCode = #"[【「『\[(]"#
         let closeCode = #"[】」』\])]"#
-        // Vision can read a final ] as I. Keep the entire uppercase value
-        // after a label and opening bracket if the line ends there.
-        let capitalEnd = #"(?:\#(closeCode)|(?=[.。·・]?\h*$))"#
+        // Vision can read [ as I or L, and ] as I. The greedy capture
+        // keeps all four to eight letters. Treat an extra letter as a
+        // bracket only with the other bracket present and a code label.
+        let capitalStart = #"(?:\#(openCode)\h*+ | (?-i:[IL])(?=[a-z]{8}\h*+\#(closeCode)))"#
+        let capitalEnd = #"(?:\h*+\#(closeCode) | (?=(?-i:I)?[.。·・]?\h*$))"#
         // In an all-caps introduction, prefer the value actually supplied
         // after the label over a preceding word such as "CODE".
         // A bracketed code is unambiguous. For a bare word, check the
@@ -134,7 +136,7 @@ enum SensitiveText {
         let followingValue = #"""
             \h*+[:=]\h*+ (?:
                 \#(openCode)?\h*+ (?:\#(code))\#(codeEnd)
-              | \#(openCode)\h*+ \#(capitals)\h*+ \#(capitalEnd)
+              | \#(capitalStart)\#(capitals)\#(capitalEnd)
               | \#(trailingLetters) (?![a-z0-9])
             )
             """#
@@ -153,7 +155,7 @@ enum SensitiveText {
             #"(?:\#(codeLabel))\h*[:=]\h* (\#(trailingLetters)) (?![a-z0-9])"#,
             #"\#(chinesePrefix)[:=]?\h*+ \#(openCode)\h* ([a-z]{4,8}) \h*\#(closeCode)"#,
             #"\#(openCode)\h* ([a-z]{4,8}) \h*\#(closeCode)\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
-            #"(?:\#(codeLabel))\#(label) \#(openCode)\h* (\#(capitals)) \h*+\#(capitalEnd)"#,
+            #"(?:\#(codeLabel))\#(label) \#(capitalStart) (\#(capitals)) \#(capitalEnd)"#,
             #"(?:\#(codeLabel))\#(label) \#(openCode)?\h* (\#(code)) \#(codeEnd)"#,
             #"(?<![a-z0-9_-]) (\#(code)) \h*+ (?:\#(closeCode)\h*+)? \#(beforeLabel)"#,
             #"\#(openCode)\h* (\#(capitals)) \h*\#(closeCode)\h* \#(beforeLabel)"#,
