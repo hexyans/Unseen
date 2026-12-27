@@ -9,6 +9,7 @@ enum RecordingRecovery {
     struct Candidate {
         let file: RecordingFile
         let duration: TimeInterval
+        let expiresAt: Date
     }
 
     struct Result {
@@ -42,6 +43,23 @@ enum RecordingRecovery {
 
         func markDiscarded() throws {
             try Data().write(to: directory.appendingPathComponent("discarded"), options: .atomic)
+        }
+
+        private var failureMarker: URL { directory.appendingPathComponent("failed") }
+
+        func markFailed() {
+            // Even a long-paused clip gets a full hour from the save error.
+            try? Data().write(to: failureMarker, options: .atomic)
+        }
+
+        func recoveryDeadline(for file: RecordingFile, at now: Date = Date()) -> Date? {
+            func modified(_ url: URL) -> Date? {
+                try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+            // A crash, an older registration or a full disk may leave no marker.
+            guard let failedAt = modified(failureMarker) ?? modified(file.workingURL) else { return nil }
+            let deadline = failedAt.addingTimeInterval(60 * 60)
+            return (failedAt..<deadline).contains(now) ? deadline : nil
         }
 
         func clear() {
@@ -84,19 +102,25 @@ enum RecordingRecovery {
 
     // Release the lease before awaiting media inspection so opening a menu
     // cannot lock out a recovery started from that same menu.
-    private static func previewFile(in directory: URL) -> RecordingFile? {
-        guard let lease = try? Lease(directory: directory), !lease.discarded else { return nil }
-        return withExtendedLifetime(lease) { registeredFile(in: directory) }
+    private static func previewFile(in directory: URL) -> (file: RecordingFile, expiresAt: Date)? {
+        guard let lease = try? Lease(directory: directory), !lease.discarded,
+              let file = registeredFile(in: directory),
+              let deadline = lease.recoveryDeadline(for: file) else { return nil }
+        return (file, deadline)
     }
 
-    static func hasPending(in root: URL? = nil) async -> Bool {
+    static func menuDeadline(in root: URL? = nil) async -> Date? {
         let entries = (try? FileManager.default.contentsOfDirectory(at: root ?? storage, includingPropertiesForKeys: nil)) ?? []
+        var latest: Date?
         for directory in entries {
-            if Task.isCancelled { return false }
-            guard let file = previewFile(in: directory) else { continue }
-            if (try? await playableDuration(of: AVURLAsset(url: file.workingURL))) != nil { return true }
+            if Task.isCancelled { return nil }
+            guard let preview = previewFile(in: directory),
+                  preview.expiresAt > (latest ?? .distantPast),
+                  (try? await playableDuration(of: AVURLAsset(url: preview.file.workingURL))) != nil else { continue }
+            latest = preview.expiresAt
         }
-        return false
+        guard let latest, latest > Date() else { return nil }
+        return latest
     }
 
     // A cancelled recording never makes the recovery menu visible. Retry
@@ -128,11 +152,13 @@ enum RecordingRecovery {
                 cleanDiscarded(file, lease: lease)
                 continue
             }
-            guard files.fileExists(atPath: file.workingURL.path),
+            guard let deadline = lease.recoveryDeadline(for: file),
+                  files.fileExists(atPath: file.workingURL.path),
                   let duration = try? await playableDuration(of: AVURLAsset(url: file.workingURL)) else { continue }
-            results.append(Candidate(file: file, duration: duration))
+            results.append(Candidate(file: file, duration: duration, expiresAt: deadline))
         }
-        return results.sorted { $0.file.date > $1.file.date }
+        let now = Date()
+        return results.filter { $0.expiresAt > now }.sorted { $0.file.date > $1.file.date }
     }
 
     static func recover(_ candidate: Candidate, in root: URL? = nil) async throws -> Result {
