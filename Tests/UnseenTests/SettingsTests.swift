@@ -31,13 +31,15 @@ struct SettingsTests {
         upgradedOrder.insert("privacyScreen", at: try #require(savedOrder.firstIndex(of: "about")))
         try withSettings { settings, _, _ in
             #expect(settings.capture.shadowStyle == .light)
-            profile["menuBarItemOrder"] = upgradedOrder
-            #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
+            var factory = profile
+            factory["menuBarItemOrder"] = upgradedOrder
+            factory["appearanceTheme"] = "harborDark"
+            #expect((factory as NSDictionary).isEqual(to: settings.exportPreferences()))
             settings.recordHotKeyModifiers = 0
             settings.recording.systemAudio = true
             try settings.readPreferences(from: url)
             #expect(settings.menuBarOrderValue.map(\.rawValue) == upgradedOrder)
-            profile["menuBarItemOrder"] = savedOrder
+            #expect(settings.appearanceTheme == .system)
             #expect((profile as NSDictionary).isEqual(to: settings.exportPreferences()))
         }
     }

@@ -14886,8 +14886,12 @@ enum OverlaySelfTest {
             try? FileManager.default.removeItem(at: backup)
         }
 
-        check("theme: new and reset preferences default to following macOS",
-              AppSettings(defaults: defaults).appearanceTheme == .system && settings.appearanceTheme == .system
+        settings.applyAppearance()
+        check("theme: fresh and reset preferences apply dark Harbor to windows and menus",
+              AppSettings(defaults: defaults).appearanceTheme == .harborDark && settings.appearanceTheme == .harborDark
+                && NSApp.appearance?.name == .darkAqua
+                && MainWindowChrome.windowBackgroundColor(for: .solid) == HarborColors.night.canvas
+                && AppMenuBuilder.statusMenu(settings: settings, target: NSObject()).appearance?.name == .darkAqua
                 && AppAppearanceTheme.Mode.allCases.map(\.rawValue) == ["跟随系统", "浅色", "深色"])
         settings.appearanceTheme = .light
         check("theme: a live settings change updates AppKit and persists light mode",
@@ -16368,8 +16372,8 @@ enum OverlaySelfTest {
             !settings.album.autoImportEnabled && settings.album.watchedFolderPath.isEmpty && settings.captureDirectoryPath == "~/Desktop"
         )
         check(
-            "defaults: solid background and system theme with the configured capture defaults",
-            settings.backgroundStyleValue == .solid && settings.appearanceTheme == .system
+            "defaults: solid background and dark Harbor with the configured capture defaults",
+            settings.backgroundStyleValue == .solid && settings.appearanceTheme == .harborDark
                 && settings.capture.exportCornerRadius == 12
                 && settings.capture.exportShadowSize == 28
                 && settings.glassOpacity == 0
@@ -16397,7 +16401,7 @@ enum OverlaySelfTest {
                 && reopened.album.autoImportEnabled)
         reopened.resetAll()
         check("defaults: reset restores appearance, privacy, retention and folder import",
-              reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .system
+              reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .harborDark
                 && reopened.glassOpacity == GlassOpacityRuntime.defaultValue
                 && reopened.panelOpacity == GlassOpacityRuntime.panelDefaultValue
                 && reopened.clipboard.retentionDays == 0 && !reopened.clipboard.ignorePasswordManagers && !reopened.clipboard.ignoreConcealed
