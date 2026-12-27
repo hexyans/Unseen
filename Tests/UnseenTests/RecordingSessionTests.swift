@@ -56,6 +56,88 @@ struct RecordingSessionTests {
         }
     }
 
+    @Test func stopDuringStartupSavesOnceWithoutStartingAuxiliaryTools() async {
+        let fixture = Fixture()
+        let session = fixture.session
+        var finalizing = false
+        fixture.stream.whileFinalizing = {
+            finalizing = true
+            #expect(session.isBusy && session.cancel() == nil && session.stop() == nil)
+            #expect(session.begin(displayID: 5, region: nil) { Stream() } == nil)
+        }
+        defer { fixture.stream.whileFinalizing = nil }
+        let starting = session.begin(displayID: 42, region: nil) {
+            await Task.yield()
+            return fixture.stream
+        }
+        session.togglePause()
+        let stopping = session.stop()
+        session.stop()
+        session.togglePause()
+        #expect(session.isBusy && fixture.stream.saves == 0)
+        await starting?.value
+        await stopping?.value
+        #expect(finalizing && fixture.stream.saves == 1 && fixture.stream.discards == 0)
+        #expect(session.state == .finished && !session.isBusy && !session.isActive)
+        #expect(fixture.key == nil && session.displayID == nil)
+        #expect(fixture.events.contains { if case .saved = $0 { true } else { false } })
+        #expect(!fixture.events.contains { if case .started = $0 { true } else { false } })
+    }
+
+    @Test func stoppingWhileWaitingForTheFirstFrameReportsSaveFailureOnce() async {
+        let fixture = Fixture()
+        let session = fixture.session
+        fixture.stream.stopError = RecordingError.noFramesCaptured
+        let starting = session.begin(displayID: 42, region: nil) {
+            // Setup has started, but the recorder has not returned a frame.
+            session.stop()
+            await Task.yield()
+            return fixture.stream
+        }
+        await starting?.value
+        #expect(fixture.stream.saves == 1 && fixture.stream.discards == 0)
+        #expect(session.state == .idle && !session.isBusy && fixture.key == nil)
+        let failures = fixture.events.filter { if case .failed = $0 { true } else { false } }
+        #expect(failures.count == 1)
+        #expect(!fixture.events.contains { if case .saved = $0 { true } else { false } })
+    }
+
+    @Test func startupPauseUsesLatestRequestAndDoesNotCarryIntoAnotherRecording() async {
+        let fixture = Fixture()
+        let session = fixture.session
+        let starting = session.begin(displayID: 42, region: nil) { fixture.stream }
+        session.togglePause()
+        await starting?.value
+        #expect(session.state == .paused && fixture.stream.state == .paused)
+        await session.cancel()?.value
+        let second = Stream()
+        let retry = session.begin(displayID: 1, region: nil) { second }
+        session.togglePause()
+        session.togglePause()
+        await retry?.value
+        #expect(session.state == .recording && second.state == .recording)
+        await session.cancel()?.value
+    }
+
+    @Test func cancellingOrFailingDuringStartupClearsPendingStop() async {
+        let fixture = Fixture()
+        let session = fixture.session
+        let starting = session.begin(displayID: 42, region: nil) { fixture.stream }
+        session.stop()
+        session.cancel()
+        session.stop()
+        await starting?.value
+        #expect(fixture.stream.discards == 1 && fixture.stream.saves == 0)
+        let failed = session.begin(displayID: 2, region: nil) { throw RecordingError.noDisplay }
+        session.stop()
+        await failed?.value
+        #expect(session.state == .idle && !session.isBusy)
+        let next = Stream()
+        await session.begin(displayID: 3, region: nil) { next }?.value
+        #expect(session.isActive && next.saves == 0 && session.state == .recording)
+        await session.cancel()?.value
+    }
+
     @Test func cancelDuringStartKeepsOtherCapturesBlockedUntilCleanup() async {
         let fixture = Fixture()
         let session = fixture.session

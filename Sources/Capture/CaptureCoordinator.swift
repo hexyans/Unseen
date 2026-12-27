@@ -662,7 +662,7 @@ final class CaptureCoordinator {
     /// overlay is the full-screen recording; there is no separate whole-screen
     /// mode.
     func toggleRecording() {
-        if recording.isActive {
+        if recordingState.isActive {
             stopRecording()
         } else {
             startRecordingRegion()
