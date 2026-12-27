@@ -826,6 +826,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // Assigning either flag invalidates every button even when only the origin moves.
         let scrollAvailable = canStartScroll
         if toolbar.canStartScroll != scrollAvailable { toolbar.canStartScroll = scrollAvailable }
+        let hadSliderFocus = styleSliderHasFocus
         if toolbarSuppressed {
             cancelToolbarReveal()
             toolbar.isHidden = true
@@ -840,6 +841,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         if toolbar.isScrollingCapture != isScrollActive { toolbar.isScrollingCapture = isScrollActive }
         updateAnnotationStyleBar()
+        // AppKit leaves the panel itself as first responder when a focused
+        // slider disappears. Keep subsequent shortcuts on this canvas.
+        if hadSliderFocus, let window, window.firstResponder === window {
+            window.makeFirstResponder(self)
+        }
         let placement = toolbar.placement(for: rect, screenBounds: bounds)
         if toolbar.frame.size != placement.size {
             toolbar.frame = placement
@@ -2380,6 +2386,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
     }
 
+    // Control-clicking a tool transfers keyboard focus to its style slider.
+    private var styleSliderHasFocus: Bool {
+        guard let slider = window?.firstResponder as? NSSlider, let bar = toolbar.styleBar else { return false }
+        return slider.isDescendant(of: bar)
+    }
+
     private func updateAnnotationStyleBar() {
         let canEdit = !recordingMode && !windowConfirmationOnly && (!isScrollActive || isEditingLongImage)
         toolbar.setAnnotationStyle(canEdit && currentTool.supportsStyle ? style(for: currentTool) : nil)
@@ -2392,9 +2404,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// defaults are the fallback. Bare digits keep their aspect-lock role until
     /// the user finishes selecting a region.
     private func handleAnnotationToolShortcut(_ event: NSEvent) -> Bool {
-        guard !windowConfirmationOnly, !recordingMode, (!isScrollActive || scrollPhase == .finished), textInputField == nil else {
-            return false
-        }
         let carbon = KeyCodeFormatter.carbonModifiers(from: event.modifierFlags)
         let pressed = HotKeyConfiguration(
             keyCode: UInt32(event.keyCode),
@@ -2799,6 +2808,30 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard
 
+    // The main menu also binds ⌘1–4. A focused annotation canvas must get
+    // first refusal before the menu consumes a tool or history shortcut.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.contains(.command),
+           window?.firstResponder === self || styleSliderHasFocus, selectionBorder.hasSelection,
+           !selectionBorder.isCreatingSelection, handleAnnotationShortcut(event) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func handleAnnotationShortcut(_ event: NSEvent) -> Bool {
+        guard !windowConfirmationOnly, !recordingMode, !isScrollActive || isEditingLongImage,
+              privacyReview == nil, !sizeEditActive, textInputField == nil else { return false }
+        if let history = AnnotationHistoryShortcut(event: event) {
+            switch history {
+            case .undo: undoAnnotation()
+            case .redo: redoAnnotation()
+            }
+            return true
+        }
+        return handleAnnotationToolShortcut(event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if let privacyReview {
             if event.keyCode == 53 { privacyReview.cancel() }
@@ -2859,22 +2892,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // ⌘Z / ⇧⌘Z for the annotation history. Handled before the key-code
-        // switch so the text input path never sees it.
-        if let history = AnnotationHistoryShortcut(event: event) {
-            switch history {
-            case .undo: undoAnnotation()
-            case .redo: redoAnnotation()
-            }
-            return
-        }
-
-        // 设置 → 快捷键 → 标注工具. These are overlay-local: the overlay
-        // matches the stored combination itself, so they never become global
-        // Carbon hotkeys. During selection the aspect-ratio keys receive the digits.
-        if handleAnnotationToolShortcut(event) {
-            return
-        }
+        // Bare digits and combinations that did not go through menu dispatch.
+        if handleAnnotationShortcut(event) { return }
 
         if !isScrollActive, !recordingMode, !windowConfirmationOnly, mode == .region,
            textInputField == nil, committedRect != nil,

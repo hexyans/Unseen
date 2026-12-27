@@ -17500,9 +17500,162 @@ enum OverlaySelfTest {
         }
     }
 
-    /// Drive the local monitor's key-down handler without ordering a window,
-    /// installing a monitor or posting events to the application.
+    @MainActor private final class NavigationTarget: NSObject {
+        var visits: [String] = []
+        @objc func visit(_ sender: NSMenuItem) { visits.append(sender.keyEquivalent) }
+    }
+
+    /// Exercise AppKit's key-equivalent path without ordering a panel, posting
+    /// an event, or invoking an action on the application's real main menu.
+    private static func runAnnotationMenuShortcutTests() {
+        let suite = "UnseenAnnotationMenu-\(UUID())"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            check("annotation menu: isolated defaults", false)
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        let target = NavigationTarget()
+        let menu = NSMenu(title: "Test")
+        for key in ["1", "2", "3", "4", "k"] {
+            let item = menu.addItem(withTitle: key, action: #selector(NavigationTarget.visit(_:)), keyEquivalent: key)
+            item.target = target
+        }
+        let frame = CGRect(origin: .zero, size: canvasSize)
+        let panel = CaptureOverlayPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        let overlay = makeOverlay(settings: settings)
+        panel.contentView = overlay
+        let focused = panel.makeFirstResponder(overlay)
+        let rect = CGRect(x: 200, y: 200, width: 600, height: 400)
+        func commandDigit(_ digit: Int) -> NSEvent {
+            keyEvent(keyCode: digitEvent(digit).keyCode, modifiers: .command, characters: String(digit))
+        }
+        func route(_ event: NSEvent) -> Bool {
+            if panel.performKeyEquivalent(with: event) { return true }
+            if menu.performKeyEquivalent(with: event) { return false }
+            overlay.keyDown(with: event)
+            return true
+        }
+
+        check("annotation menu: before selection the menu still owns the key",
+              focused && !route(commandDigit(2)) && target.visits == ["2"])
+        target.visits.removeAll()
+        overlay.applySelectionForTesting(rect)
+        for (offset, tool) in [AnnotationTool.move, .arrow, .rectangle, .ellipse, .line].enumerated() {
+            target.visits.removeAll()
+            overlay.selectToolForTesting(.pencil)
+            let digit = offset + 1
+            check("annotation menu: ⌘\(digit) selects \(tool.rawValue) before navigation",
+                  route(commandDigit(digit)) && overlay.currentToolForTesting == tool && target.visits.isEmpty)
+        }
+
+        settings.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey)), for: .arrow
+        )
+        check("annotation menu: a reassigned shortcut has precedence",
+              route(keyEvent(keyCode: UInt16(kVK_ANSI_K), modifiers: .command, characters: "k"))
+                  && overlay.currentToolForTesting == .arrow && target.visits.isEmpty)
+        target.visits.removeAll()
+        check("annotation menu: the old shortcut goes back to the menu",
+              !route(commandDigit(2)) && target.visits == ["2"])
+        overlay.selectToolForTesting(.line)
+        stroke(overlay, points: [CGPoint(x: 300, y: 300), CGPoint(x: 420, y: 400)])
+        stroke(overlay, points: [CGPoint(x: 350, y: 320), CGPoint(x: 460, y: 420)])
+        check("annotation menu: undo handles one stroke only",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+                  && overlay.annotationCountForTesting == 1)
+        check("annotation menu: redo restores that stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+                  && overlay.annotationCountForTesting == 2)
+        check("annotation menu: bare digits still fall through to keyDown",
+              !panel.performKeyEquivalent(with: digitEvent(1)) && overlay.currentToolForTesting == .line)
+
+        overlay.revealToolbarForTesting()
+        let tools = findSubview(CaptureToolbarView.self, in: overlay)
+        tools?.onStyle?()
+        target.visits.removeAll()
+        check("annotation menu: an unbound command stays with the menu while adjusting style",
+              panel.firstResponder is NSSlider && !route(commandDigit(2)) && target.visits == ["2"])
+        target.visits.removeAll()
+        check("annotation menu: undo with a focused style slider removes only one stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+                  && overlay.annotationCountForTesting == 1)
+        check("annotation menu: redo with a focused style slider restores that stroke",
+              panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+                  && overlay.annotationCountForTesting == 2)
+        check("annotation menu: tool shortcuts still work on the style slider",
+              route(commandDigit(3)) && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+        tools?.onStyle?()
+        check("annotation menu: hiding the style bar returns keyboard focus to the canvas",
+              panel.firstResponder is NSSlider && route(commandDigit(1)) && overlay.currentToolForTesting == .move
+                  && panel.firstResponder === overlay && target.visits.isEmpty)
+        check("annotation menu: the next shortcut still works after hiding the slider",
+              route(commandDigit(4)) && overlay.currentToolForTesting == .ellipse && target.visits.isEmpty)
+
+        tools?.onStyle?()
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: hiding the focused slider with Control returns focus to the canvas",
+              overlay.isToolbarSuppressedForTesting && panel.firstResponder === overlay)
+        panel.sendEvent(flagsEvent(.control))
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: Control shows the tools again and the next shortcut works",
+              overlay.isToolbarVisibleForTesting && route(commandDigit(3))
+                  && overlay.currentToolForTesting == .rectangle && target.visits.isEmpty)
+
+        let otherSlider = NSSlider(frame: .zero)
+        overlay.addSubview(otherSlider)
+        overlay.selectToolForTesting(.line)
+        check("annotation menu: an unrelated slider keeps its focus",
+              panel.makeFirstResponder(otherSlider) && !panel.performKeyEquivalent(with: commandDigit(3))
+                  && panel.firstResponder === otherSlider && overlay.currentToolForTesting == .line)
+        panel.makeFirstResponder(overlay)
+        otherSlider.removeFromSuperview()
+
+        let editor = NSTextView(frame: .zero)
+        overlay.addSubview(editor)
+        let editing = panel.makeFirstResponder(editor)
+        check("annotation menu: a field editor keeps its keyboard focus",
+              editing && !panel.performKeyEquivalent(with: commandDigit(3))
+                  && panel.firstResponder === editor && overlay.currentToolForTesting == .line)
+        panel.makeFirstResponder(overlay)
+        editor.removeFromSuperview()
+        overlay.revealToolbarForTesting()
+        overlay.beginSizeEditingForTesting()
+        check("annotation menu: shortcuts do not commit or interrupt the size editor",
+              !panel.performKeyEquivalent(with: commandDigit(3)) && overlay.isSizeEditingForTesting)
+        overlay.keyDown(with: keyEvent(keyCode: 53, modifiers: [], characters: "\u{1B}"))
+        findSubview(CaptureToolbarView.self, in: overlay)?.onPrivacyScan?()
+        check("annotation menu: a privacy review keeps control of the editor",
+              findSubview(PrivacyReviewView.self, in: overlay) != nil &&
+                  !panel.performKeyEquivalent(with: commandDigit(3)) && overlay.currentToolForTesting == .move)
+        overlay.keyDown(with: keyEvent(keyCode: 53, modifiers: [], characters: ""))
+        for mode in ["window", "record", "scroll"] {
+            let other = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: false, rendersOffscreen: true,
+                                           startsInWindowPick: mode == "window", scrollMode: mode == "scroll",
+                                           recordingMode: mode == "record")
+            panel.contentView = other
+            panel.makeFirstResponder(other)
+            other.applySelectionForTesting(rect)
+            if mode == "scroll" { other.beginScrollSessionForTesting() }
+            check("annotation menu: no shortcut while preparing \(mode)",
+                  !panel.performKeyEquivalent(with: commandDigit(3)) && other.currentToolForTesting != .rectangle)
+            if mode == "scroll" {
+                other.presentScrollResult(solidImage(width: 600, height: 800, color: .blue))
+                check("annotation menu: shortcuts are available again on the completed long image",
+                      panel.performKeyEquivalent(with: commandDigit(3)) && other.currentToolForTesting == .rectangle)
+            }
+        }
+        check("annotation menu: panel and menu stay detached",
+              !panel.isVisible && !panel.isKeyWindow && menu !== NSApp.mainMenu)
+        panel.contentView = nil
+    }
+
+    /// Drive the recorder and the overlay directly with synthetic events.
+    /// No windows are ordered and no events are posted to the application.
     private static func runHotKeyRecorderOffscreenTests() {
+        runAnnotationMenuShortcutTests()
         runAnnotationShortcutRecordingTests()
         runAnnotationHistoryTests()
 
