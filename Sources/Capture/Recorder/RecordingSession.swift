@@ -37,6 +37,9 @@ final class RecordingSession {
     private let setStopKey: ((() -> Void)?) -> Void
     private let onEvent: (Event) -> Void
     private var recorder: (any ActiveRecording)?
+    // Both HUDs are interactive before the stream returns its first frame.
+    private enum StartupAction { case pause, stop }
+    private var startupAction: StartupAction?
     private var startTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
     private var finishing = false
@@ -109,6 +112,7 @@ final class RecordingSession {
         startTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
+                startupAction = nil
                 startTask = nil
                 if recorder?.streamError != nil { stop() }
             }
@@ -128,8 +132,14 @@ final class RecordingSession {
                     guard let self, let stream, self.recorder === stream else { return }
                     self.stop()
                 }
+                if startupAction == .stop {
+                    // A valid first frame is now available. Reuse normal stop
+                    // without starting the camera, key display or ticker.
+                    await finishRecording(stream).value
+                    return
+                }
                 registerStopIfVisible()
-                apply(.recording)
+                if startupAction != .pause || !stream.pause() { apply(.recording) }
                 startTicker()
                 onEvent(.started(stream.warning ?? (region == nil ? "开始录制整屏" : "开始录制选定区域")))
             } catch is CancellationError {
@@ -143,10 +153,18 @@ final class RecordingSession {
 
     @discardableResult
     func stop() -> Task<Void, Never>? {
+        if let startTask, !startTask.isCancelled, recorder == nil, state.isActive {
+            startupAction = .stop
+            return startTask
+        }
         guard let recorder, recorder.state.isActive, !isBusy else {
             DebugLog.log("recording: stop ignored, not recording")
             return nil
         }
+        return finishRecording(recorder)
+    }
+
+    private func finishRecording(_ recorder: any ActiveRecording) -> Task<Void, Never> {
         beginFinishing()
         let interruption = recorder.streamError
         return Task { @MainActor [weak self] in
@@ -177,15 +195,17 @@ final class RecordingSession {
 
     @discardableResult
     func cancel() -> Task<Void, Never>? {
+        guard !finishing else { return nil }
         if let startTask {
             guard !startTask.isCancelled else { return startTask }
+            guard state.isActive else { return nil }
             startTask.cancel()
             elapsedText = "00:00"
             apply(.idle)
             onEvent(.discarding)
             return startTask
         }
-        guard let recorder, recorder.state.isActive, !finishing else { return nil }
+        guard let recorder, recorder.state.isActive else { return nil }
         beginFinishing()
         elapsedText = "00:00"
         apply(.idle)
@@ -223,6 +243,10 @@ final class RecordingSession {
     }
 
     func togglePause() {
+        if let startTask, !startTask.isCancelled, recorder == nil, state.isActive {
+            if startupAction != .stop { startupAction = startupAction == .pause ? nil : .pause }
+            return
+        }
         guard let recorder, !isBusy else { return }
         if recorder.state == .paused { _ = recorder.resume() }
         else { _ = recorder.pause() }
