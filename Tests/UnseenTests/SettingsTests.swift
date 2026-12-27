@@ -192,9 +192,9 @@ struct SettingsTests {
             }
 
             let held = try row("放置")
-            #expect(held.keyEquivalent.isEmpty && held.keyEquivalentModifierMask.isEmpty)
-            #expect(held.badge?.stringValue == "按住 ⌃")
-            #expect(held.toolTip?.contains("Control") == true)
+            #expect(held.keyEquivalent == "⌃" && held.keyEquivalentModifierMask.isEmpty)
+            #expect(held.badge == nil)
+            #expect(held.toolTip == "按住 ⌃ Control，松开放置窗口")
             let initial = try row("画中画")
             #expect(initial.keyEquivalent == "t" && initial.keyEquivalentModifierMask == .option)
 
@@ -220,7 +220,9 @@ struct SettingsTests {
             settings.restoreDefaultHotKey(.camera)
             settings.restoreDefaultHotKey(.windowPlacement)
             #expect(try row("画中画").keyEquivalent == "t")
-            #expect(try row("放置").badge?.stringValue == "按住 ⌃")
+            let restored = try row("放置")
+            #expect(restored.keyEquivalent == "⌃" && restored.keyEquivalentModifierMask.isEmpty)
+            #expect(restored.badge == nil && restored.toolTip == held.toolTip)
         }
     }
 
