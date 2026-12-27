@@ -25,22 +25,21 @@ struct AlbumPage: View {
 
     private var folderPane: some View {
         page(
-            "选一个文件夹，之后保存进去的图片和视频会自动存进「照片」。",
-            action: ("打开照片", {
+            action: HomeGlassButton(title: "打开照片", symbol: "arrow.up.forward.app") {
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Photos") {
                     NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 }
-            })
+            }
         ) {
             GroupSlab(
-                footer: "支持 PNG、JPG、HEIC 等图片和 MP4、MOV、M4V 视频。开启监听后导入新文件。"
+                footer: "开启监听后，新图片和视频会自动导入「照片」。"
             ) {
                 GroupRow(
                     symbol: "folder.badge.plus",
                     color: SectionPalette.album,
                     title: "监听文件夹",
                     subtitle: model.settings.album.watchedFolderPath.isEmpty
-                        ? "还没有选择"
+                        ? "未选择"
                         : (model.settings.album.watchedFolderPath as NSString).abbreviatingWithTildeInPath
                 ) {
                     HStack(spacing: 6) {
@@ -49,7 +48,7 @@ struct AlbumPage: View {
                                 model.folderWatcher.scanNow()
                             }
                         }
-                        NeutralCapsuleButton(title: "选择…", help: "选择要监听的文件夹") {
+                        NeutralCapsuleButton(title: "选择…", help: "支持 PNG、JPG、HEIC、MP4、MOV 和 M4V") {
                             if let folder = chooseWatchedFolder() { model.watchAlbumFolder(folder) }
                         }
                     }
@@ -63,7 +62,7 @@ struct AlbumPage: View {
                     title: "开启监听",
                     subtitle: model.settings.album.autoImportEnabled
                         ? watcherStatusText
-                        : (model.settings.album.watchedFolderPath.isEmpty ? "开启后选择要监听的文件夹" : "关闭时不会读取任何文件")
+                        : nil
                 ) {
                     toggle(Binding(
                         get: { model.folderWatcher.isWatching },
@@ -76,8 +75,7 @@ struct AlbumPage: View {
                 GroupRow(
                     symbol: "arrow.triangle.branch",
                     color: .blue,
-                    title: "包含子文件夹",
-                    subtitle: "开启后也导入子文件夹里的图片和视频"
+                    title: "包含子文件夹"
                 ) {
                     toggle(Binding(
                         get: { model.settings.album.autoImportRespectSubfolders },
@@ -103,15 +101,12 @@ struct AlbumPage: View {
     // MARK: - 导入行为
 
     private var behaviorPane: some View {
-        page("导入之后怎么处理文件。") {
-            GroupSlab(footer: "「保留原文件」关闭时，文件会在成功导入之后才删除；导入失败绝不会删文件。") {
+        page {
+            GroupSlab(footer: "关闭「保留原文件」后，只有成功导入的文件才会从原位置删除。") {
                 GroupRow(
                     symbol: "doc.badge.plus",
                     color: .teal,
-                    title: "保留原文件",
-                    subtitle: model.settings.album.autoImportKeepOriginal
-                        ? "导入后文件还在原处（复制一份进相册）"
-                        : "导入后删除原文件（相当于移进相册）"
+                    title: "保留原文件"
                 ) {
                     toggle(Binding(
                         get: { model.settings.album.autoImportKeepOriginal },
@@ -124,10 +119,7 @@ struct AlbumPage: View {
                 GroupRow(
                     symbol: "photo",
                     color: .indigo,
-                    title: "只导入图片",
-                    subtitle: model.settings.album.autoImportOnlyImages
-                        ? "仅导入图片，跳过视频"
-                        : "导入图片和视频"
+                    title: "只导入图片"
                 ) {
                     toggle(Binding(
                         get: { model.settings.album.autoImportOnlyImages },
@@ -140,8 +132,7 @@ struct AlbumPage: View {
                 GroupRow(
                     symbol: "macwindow",
                     color: .orange,
-                    title: "导入图片后打开面板",
-                    subtitle: "方便马上把刚收的截图粘出去"
+                    title: "导入图片后打开面板"
                 ) {
                     toggle(Binding(
                         get: { model.settings.album.autoImportOpenPanel },
@@ -154,39 +145,14 @@ struct AlbumPage: View {
 
     // MARK: - Shared bits
 
-    /// One right-pane page: big title + scrolling groups, with the same metrics
-    /// every settings page uses so 相册 does not look like a different app.
     private func page<Content: View>(
-        _ subtitle: String,
-        action: (title: String, handler: () -> Void)? = nil,
+        action: HomeGlassButton? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: SettingsPageMetrics.headerTitleSpacing) {
-                        Text("相册")
-                            .font(.system(size: 26, weight: .bold))
-                        Text(subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    if let action {
-                        NeutralCapsuleButton(title: action.title, help: nil) {
-                            action.handler()
-                        }
-                    }
-                }
-                content()
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, SettingsPageMetrics.headerTopPadding)
-            .padding(.bottom, 24)
-            .frame(maxWidth: 720, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
+        HomeDetailPage(
+            header: HomeDetailHeader(title: NavItem.album.title, symbol: NavItem.album.symbol, action: action),
+            content: content
+        )
     }
 
     private func toggle(_ isOn: Binding<Bool>) -> some View {

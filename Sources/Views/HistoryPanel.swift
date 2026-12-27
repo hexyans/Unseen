@@ -121,8 +121,7 @@ struct HistoryPanel: View {
                 }
             }
         }
-        .padding(.horizontal, Space.sm)
-        .padding(.vertical, Space.xs)
+        .padding(HomeLayout.columnInset)
         .coordinateSpace(.named(Self.actionBarSpace))
         // The blank stretches of this row drag the panel; the buttons on top
         // still receive their own clicks.

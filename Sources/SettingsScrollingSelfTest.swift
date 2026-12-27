@@ -81,6 +81,9 @@ enum SettingsScrollingSelfTest {
         }
         host.rootView = AnyView(SettingsView(model: model, section: .hotkeys, groupID: PageGroupID.hotKeyGroup(.annotationTools)))
         if let scroll = await reachBottom("annotation shortcuts"), let doc = scroll.documentView {
+            let frame = scroll.convert(scroll.bounds, to: host)
+            let top = host.isFlipped ? frame.minY : host.bounds.height - frame.maxY
+            check("settings scroll: a 32 pt header and 12 pt gap stay above the scrolling rows", top == 44)
             let spots = descendants(HotKeyListColumnMarkerView.self, in: doc).filter { $0.column == .shortcut }
             let positions = spots.map { $0.convert($0.bounds, to: doc).midY }
             let last = doc.isFlipped ? positions.max() : positions.min()
@@ -147,10 +150,10 @@ enum SettingsScrollingSelfTest {
             }
             let drag = layout.dragArea
             let buttonSize: CGFloat = 32
-            check("quick clipboard: four buttons fit with symmetric edge insets",
+            check("quick clipboard: four buttons fit with matching 8 pt top and side insets",
                   layout.buttonGroup.width == 4 * buttonSize + 3 * Space.unit + 2 * HomeLayout.plateInset
-                    && layout.countCapsule.minX == Space.sm && layout.buttonGroup.maxX == host.bounds.width - Space.sm
-                    && layout.buttonGroup.minY == Space.xs && layout.countCapsule.minY == Space.xs)
+                    && layout.countCapsule.minX == 8 && layout.buttonGroup.maxX == host.bounds.width - 8
+                    && layout.buttonGroup.minY == 8 && layout.countCapsule.minY == 8)
             check("quick clipboard: 32 pt glass capsules leave a clear drag area",
                   layout.countCapsule.height == buttonSize
                     && layout.buttonGroup.height == buttonSize

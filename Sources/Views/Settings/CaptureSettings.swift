@@ -5,7 +5,7 @@ extension SettingsView {
     // MARK: - 截图
 
     var regionCaptureTab: some View {
-        page("区域截图的快捷键与框选行为；保存位置与格式对所有截图生效。") {
+        page {
             if isSelected(PageGroupID.captureDefault) { captureDefaultGroup }
             if isSelected(PageGroupID.regionHotKey) { regionHotKeyGroup }
             if isSelected(PageGroupID.regionBehavior) { regionBehaviorGroup }
@@ -15,15 +15,11 @@ extension SettingsView {
     }
 
     private var captureDefaultGroup: some View {
-        group(
-            "默认模式",
-            footer: "截图页会停在这个模式上；框选在确认之前一直可调。"
-        ) {
+        GroupSlab {
             GroupRow(
                 symbol: "rectangle.dashed",
                 color: .green,
-                title: "默认截图模式",
-                subtitle: settings.capture.defaultCaptureModeValue.detail
+                title: "默认截图模式"
             ) {
                 NeutralSegmentedControl(
                     items: CaptureMode.allCases,
@@ -45,15 +41,11 @@ extension SettingsView {
     }
 
     private var regionHotKeyGroup: some View {
-        group(
-            "快捷键",
-            footer: "走系统 Hot Key API，不需要辅助功能权限。"
-        ) {
+        group("快捷键") {
             GroupRow(
                 symbol: "command",
                 color: .indigo,
-                title: "启用区域截图快捷键",
-                subtitle: "关掉后区域截图只从菜单触发"
+                title: "启用区域截图快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.screenshotHotKeyEnabled },
@@ -70,7 +62,7 @@ extension SettingsView {
                 symbol: "camera.viewfinder",
                 color: .green,
                 title: "区域截图",
-                subtitle: "框选任意区域，空格拷贝，回车保存"
+                subtitle: "空格复制，回车保存"
             ) {
                 shortcutRecorder(.region)
             }
@@ -79,10 +71,7 @@ extension SettingsView {
     }
 
     private var regionBehaviorGroup: some View {
-        group(
-            "框选行为",
-            footer: "十字线只影响区域框选；截取光标决定截图里是否包含鼠标指针。"
-        ) {
+        group("框选行为") {
             GroupRow(
                 symbol: "plus.viewfinder",
                 color: .mint,
@@ -97,7 +86,7 @@ extension SettingsView {
                 symbol: "plus.magnifyingglass",
                 color: .indigo,
                 title: "显示放大镜",
-                subtitle: "框选时显示指针附近的像素和色值"
+                subtitle: "显示指针附近的像素和色值"
             ) {
                 toggle(binding(\.capture.showLoupe))
             }
@@ -123,7 +112,7 @@ extension SettingsView {
     private var screenshotOutputGroup: some View {
         group(
             "保存 & 动作",
-            footer: "回车或点击「保存」会写入截图文件夹。开启同时拷贝后，保存成功的图片也会进入剪贴板历史。"
+            footer: "保存位置和格式适用于所有截图。开启同时拷贝后，截图也会进入剪贴板历史。"
         ) {
             GroupRow(symbol: "doc.badge.gearshape", color: .blue, title: "保存格式") {
                 NeutralSegmentedControl(
@@ -138,8 +127,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "doc.on.clipboard",
                 color: .gray,
-                title: "保存时同时拷贝",
-                subtitle: "保存截图后，立即可粘贴这张图片"
+                title: "保存时同时拷贝"
             ) {
                 toggle(binding(\.capture.saveAlsoCopy))
             }
@@ -181,7 +169,7 @@ extension SettingsView {
                 symbol: "rectangle.roundedtop",
                 color: .pink,
                 title: "截图圆角",
-                subtitle: "只作用于拷贝 / 保存 / 钉图的导出图"
+                subtitle: "仅影响复制、保存和钉图"
             ) {
                 toggle(binding(\.capture.cornerRadiusEnabled))
             }
@@ -202,7 +190,7 @@ extension SettingsView {
                 symbol: "shadow",
                 color: .purple,
                 title: "截图阴影",
-                subtitle: "在导出图四周留出投影空间，覆盖层预览不受影响"
+                subtitle: "导出时在图片四周添加阴影"
             ) {
                 toggle(binding(\.capture.shadowEnabled))
             }
@@ -213,7 +201,7 @@ extension SettingsView {
                     symbol: "circle.lefthalf.filled",
                     color: .purple,
                     title: "阴影外观",
-                    subtitle: "浅色保留 PNG 透明背景，深色使用不透明深灰底"
+                    subtitle: "浅色保留 PNG 透明背景，深色使用深灰底"
                 ) {
                     NeutralSegmentedControl(
                         items: ScreenshotShadowStyle.allCases,
@@ -240,7 +228,7 @@ extension SettingsView {
                 symbol: screenRecordingGranted ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
                 color: screenRecordingGranted ? .green : .orange,
                 title: "屏幕录制权限",
-                subtitle: screenRecordingGranted ? "已授权，可以截图" : "未授权，截图会失败"
+                subtitle: screenRecordingGranted ? nil : "截图需要此权限"
             ) {
                 HStack(spacing: 8) {
                     NeutralCapsuleButton(
@@ -299,15 +287,11 @@ extension SettingsView {
     }
 
     private var beautifyCaptureGroup: some View {
-        group(
-            "套壳 / 美化",
-            footer: "框选后调留白、圆角、阴影；这个快捷键入口可以单独关掉。"
-        ) {
+        group("套壳 / 美化") {
             GroupRow(
                 symbol: "sparkles.rectangle.stack",
                 color: .purple,
-                title: "启用美化截图快捷键",
-                subtitle: "关掉后只从菜单「截图 → 套壳 / 美化」触发"
+                title: "启用美化截图快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.beautifyHotKeyEnabled },
@@ -333,21 +317,17 @@ extension SettingsView {
     // MARK: - 窗口截图
 
     var windowCaptureTab: some View {
-        page("窗口截图悬停高亮、单击确认；即时窗口不显示覆盖层、不抢焦点。") {
+        page {
             if isSelected(PageGroupID.windowHotKey) { windowHotKeyGroup }
         }
     }
 
     private var windowHotKeyGroup: some View {
-        group(
-            "快捷键",
-            footer: "窗口截图是悬停高亮、单击确认的覆盖层；即时窗口不显示覆盖层、不抢焦点。两项各自独立绑定。"
-        ) {
+        GroupSlab(footer: "窗口截图需单击确认。即时截图会直接截取指针下的窗口。") {
             GroupRow(
                 symbol: "macwindow",
                 color: .cyan,
-                title: "启用窗口截图快捷键",
-                subtitle: "从菜单「截图 → 窗口截图」也能进入"
+                title: "启用窗口截图快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.windowHotKeyEnabled },
@@ -389,8 +369,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "macwindow.on.rectangle",
                 color: .indigo,
-                title: "即时窗口截图",
-                subtitle: "鼠标下最上层的窗口"
+                title: "即时窗口截图"
             ) {
                 shortcutRecorder(.instantWindow)
             }
@@ -400,16 +379,13 @@ extension SettingsView {
     // MARK: - 固定大小截图
 
     var fixedSizeCaptureTab: some View {
-        page("固定宽高的居中选区，仍可微调。") {
+        page {
             if isSelected(PageGroupID.fixedSizePreset) { fixedSizePresetGroup }
         }
     }
 
     private var fixedSizePresetGroup: some View {
-        group(
-            "预设尺寸",
-            footer: "菜单「截图 → 预设区域尺寸截图」与截图页的固定大小模式都用这里的宽高。"
-        ) {
+        GroupSlab(footer: "菜单中的「预设区域尺寸截图」也使用此尺寸。") {
             GroupRow(
                 symbol: "rectangle.dashed",
                 color: .green,
@@ -433,7 +409,7 @@ extension SettingsView {
     // MARK: - 全屏截图
 
     var fullScreenCaptureTab: some View {
-        page("全屏截图的快捷键、即时截图的反馈，以及延时截图。") {
+        page {
             if isSelected(PageGroupID.fullScreenHotKey) { fullScreenHotKeyGroup }
             if isSelected(PageGroupID.instantFeedback) { instantFeedbackGroup }
             if isSelected(PageGroupID.fullScreenDelay) { fullScreenDelayGroup }
@@ -441,15 +417,11 @@ extension SettingsView {
     }
 
     private var fullScreenHotKeyGroup: some View {
-        group(
-            "快捷键",
-            footer: "全屏截图走模式入口；即时全屏不显示覆盖层、不抢焦点。两项各自独立绑定。"
-        ) {
+        GroupSlab(footer: "即时全屏直接截图，当前窗口保持焦点。") {
             GroupRow(
                 symbol: "rectangle.inset.filled",
                 color: .green,
-                title: "启用全屏截图快捷键",
-                subtitle: "从菜单「截图 → 全屏截图」也能进入"
+                title: "启用全屏截图快捷键"
             ) {
                 toggle(Binding(
                     get: { settings.shortcuts.fullScreenHotKeyEnabled },
@@ -501,13 +473,12 @@ extension SettingsView {
     private var instantFeedbackGroup: some View {
         group(
             "即时反馈",
-            footer: "即时窗口与即时全屏共用这些反馈；区域 / 窗口覆盖层另有「截图提示音」。"
+            footer: "适用于即时窗口截图和即时全屏截图。"
         ) {
             GroupRow(
                 symbol: "speaker.wave.2.fill",
                 color: .blue,
-                title: "提示音",
-                subtitle: "截完后播一下系统 Grab 声，默认开启"
+                title: "提示音"
             ) {
                 toggle(binding(\.capture.instantCaptureSound))
             }
@@ -518,7 +489,7 @@ extension SettingsView {
                 symbol: "circle.dotted",
                 color: .pink,
                 title: "视觉提示",
-                subtitle: "鼠标处闪一圈细边，约 0.25 秒淡出；不拦截任何点击"
+                subtitle: "在指针处闪烁提示"
             ) {
                 toggle(binding(\.capture.instantCaptureVisualCue))
             }
@@ -529,7 +500,7 @@ extension SettingsView {
                 symbol: "square.and.arrow.down",
                 color: .green,
                 title: "同时保存一份",
-                subtitle: "除剪贴板外，再静默写入保存位置的截图文件夹"
+                subtitle: "复制的同时保存到截图文件夹"
             ) {
                 toggle(binding(\.capture.instantCaptureAlsoSave))
             }
@@ -539,7 +510,7 @@ extension SettingsView {
     private var fullScreenDelayGroup: some View {
         group(
             "延时截图",
-            footer: "倒计时结束后截取鼠标所在屏幕，菜单「截图 → 延时截图」触发。"
+            footer: "倒计时结束后截取指针所在的屏幕。"
         ) {
             GroupRow(
                 symbol: "timer",

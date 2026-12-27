@@ -5,7 +5,7 @@ extension SettingsView {
     // MARK: - 隐私
 
     var privacyTab: some View {
-        page(isSelected(PageGroupID.privacyScreen) ? "用壁纸遮挡所有屏幕，后台任务继续运行。" : "哪些内容不进入历史记录。") {
+        page {
             if isSelected(PageGroupID.privacyScreen) { privacyScreenGroups }
             if isSelected(PageGroupID.privacyFilter) { privacyFilterGroup }
             if isSelected(PageGroupID.privacyIgnore) { privacyIgnoreGroup }
@@ -15,12 +15,12 @@ extension SettingsView {
     private var privacyFilterGroup: some View {
         group(
             "过滤规则",
-            footer: "密码管理器若遵循 nspasteboard 约定，会主动打上 ConcealedType 标记，从而不会被记录。"
+            footer: "部分密码管理器会将复制的密码标记为隐藏。"
         ) {
             GroupRow(
                 symbol: "eye.slash",
                 color: .orange,
-                title: "忽略标记为「临时/隐藏」的剪贴板内容"
+                title: "忽略标记为临时或隐藏的内容"
             ) {
                 toggle(binding(\.clipboard.ignoreConcealed))
             }
@@ -31,7 +31,7 @@ extension SettingsView {
                 symbol: "lock.fill",
                 color: .blue,
                 title: "始终忽略已知密码管理器",
-                subtitle: "1Password、Bitwarden 等默认不记录"
+                subtitle: "包括 1Password 和 Bitwarden"
             ) {
                 toggle(binding(\.clipboard.ignorePasswordManagers))
             }
@@ -39,9 +39,9 @@ extension SettingsView {
     }
 
     private var privacyIgnoreGroup: some View {
-        group("永不记录的应用", footer: "名单里的 App 复制的内容永远不会进历史。") {
+        group("永不记录的应用") {
             if settings.clipboard.ignoredBundleIDs.isEmpty {
-                GroupRow(symbol: "checkmark.circle", color: .green, title: "（空）", subtitle: "还没有例外应用")
+                GroupRow(symbol: "checkmark.circle", color: .green, title: "尚未添加应用")
             } else {
                 ForEach(Array(settings.clipboard.ignoredBundleIDs.sorted().enumerated()), id: \.element) { index, bundleID in
                     GroupRow(symbol: "hand.raised.slash.fill", color: .red, title: bundleID) {
@@ -85,7 +85,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "macwindow.on.rectangle",
                 color: .purple,
-                title: "把当前最前台 App 加入忽略名单"
+                title: "当前前台应用"
             ) {
                 NeutralCapsuleButton(
                     title: "加入",
@@ -103,15 +103,15 @@ extension SettingsView {
     // MARK: - 存储
 
     var storageTab: some View {
-        page("历史记录的保留策略、图片上限和数据库位置。") {
+        page {
             if isSelected(PageGroupID.storageRetention) { storageRetentionGroup }
             if isSelected(PageGroupID.storageDatabase) { storageDatabaseGroup }
         }
     }
 
     private var storageRetentionGroup: some View {
-        group("保留策略", footer: "已固定或被钉图的记录不会被清理。") {
-            GroupRow(symbol: "tray.full.fill", color: .blue, title: "最多保留", subtitle: "超出上限后从最旧的开始丢") {
+        group("保留策略", footer: "自动清理会保留固定项和钉图。") {
+            GroupRow(symbol: "tray.full.fill", color: .blue, title: "最多保留", subtitle: "超出上限时先清理最旧的记录") {
                 NeutralStepper(
                     value: Binding(
                         get: { settings.clipboard.maxItems },
@@ -129,8 +129,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "clock.arrow.circlepath",
                 color: .orange,
-                title: "自动清理",
-                subtitle: settings.clipboard.retentionDays == 0 ? "永不按时间清理" : "超过 \(settings.clipboard.retentionDays) 天后清理"
+                title: "自动清理"
             ) {
                 NeutralCapsuleMenu(
                     items: [0, 7, 30, 90, 365],
@@ -161,7 +160,7 @@ extension SettingsView {
                 symbol: "arrow.up.left.and.arrow.down.right",
                 color: .purple,
                 title: "单张图片上限",
-                subtitle: "更大的图片直接跳过，避免数据库膨胀"
+                subtitle: "超出上限的图片不记录"
             ) {
                 NeutralCapsuleMenu(
                     items: [2, 4, 8, 16, 32].map { $0 * 1024 * 1024 },
@@ -211,11 +210,11 @@ extension SettingsView {
 
             GroupDivider()
 
-            GroupRow(symbol: "trash.fill", color: .red, title: "全部清空", subtitle: "连固定项和钉图一起删掉") {
+            GroupRow(symbol: "trash.fill", color: .red, title: "全部清空", subtitle: "包括固定项和钉图") {
                 NeutralCapsuleButton(
                     title: "全部清空",
                     ink: .red,
-                    help: "连固定项和钉图一起删掉"
+                    help: "包括固定项和钉图"
                 ) {
                     model.history.clearHistory(keepingPinned: false)
                 }

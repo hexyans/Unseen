@@ -84,6 +84,56 @@ struct HomeDesignTests {
         }
     }
 
+    @Test func detailHeadersFitTheNarrowestPage() async {
+        let available: CGFloat = 376 - 2 * HomeLayout.columnInset
+        let pages = SettingsSection.allCases.map { ($0.title, $0.symbol) }
+            + [NavItem.album, .pins].map { ($0.title, $0.symbol) }
+        for (title, symbol) in pages {
+            await Task.yield()
+            let header = HomeDetailHeader(title: title, symbol: symbol)
+            let size = NSHostingView(rootView: header.fixedSize()).fittingSize
+            #expect(size.height == 32)
+            #expect(size.width <= available)
+        }
+
+        let album = HomeDetailHeader(
+            title: NavItem.album.title, symbol: NavItem.album.symbol,
+            action: HomeGlassButton(title: "打开照片", symbol: "arrow.up.forward.app") {}
+        )
+        let albumSize = NSHostingView(rootView: album.fixedSize()).fittingSize
+        #expect(albumSize.width <= available)
+        #expect(albumSize.height == 32)
+    }
+
+    @Test func detailHeaderAndFirstGroupShareColumnInsets() async {
+        for width: CGFloat in [376, 576] {
+            await Task.yield()
+            var header = CGRect.null
+            var group = CGRect.null
+            let title = HomeDetailHeader(title: "录屏", symbol: "record.circle")
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { header = $0 }
+            let page = HomeDetailPage(header: title) {
+                GroupSlab { Color.clear.frame(height: 44) }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { group = $0 }
+            }
+            let host = NSHostingView(rootView: page)
+            host.frame = CGRect(x: 0, y: 0, width: width, height: 460)
+            host.layoutSubtreeIfNeeded()
+            #expect(header == CGRect(x: 8, y: 0, width: width - 16, height: 32))
+            #expect(group == CGRect(x: 8, y: 44, width: width - 16, height: 44))
+        }
+    }
+
+    @Test func detailGroupFooterWrapsAtMinimumWidth() {
+        func height(_ footer: String) -> CGFloat {
+            let group = GroupSlab(footer: footer) {
+                Color.clear.frame(height: 44)
+            }
+            return NSHostingView(rootView: group.frame(width: 376 - 2 * HomeLayout.columnInset).fixedSize()).fittingSize.height
+        }
+        #expect(height(String(repeating: "示例说明", count: 20)) > height("示例说明"))
+    }
+
     @Test func previewScrollAreaStaysBetweenGlassControls() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -104,7 +154,7 @@ struct HomeDesignTests {
             return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
         }
         for item in [text, files] {
-            for (showsActions, standalone) in [(true, false), (false, false), (true, true)] {
+            for (showsActions, standalone) in [(true, false), (false, false), (true, true), (false, true)] {
                 await Task.yield()
                 let preview = ClipPreviewView(
                     model: model, item: item, showsActions: showsActions, drawsGlassChrome: standalone
@@ -115,11 +165,10 @@ struct HomeDesignTests {
                 let scroll = try #require(scrollView(in: host))
                 let frame = scroll.convert(scroll.bounds, to: host)
                 let top = host.isFlipped ? frame.minY : host.bounds.height - frame.maxY
-                // Only the standalone preview needs space above its glass header.
-                let topInset: CGFloat = standalone ? HomeLayout.columnInset : 0
-                #expect(top == topInset + 32 + HomeLayout.columnInset)
-                let toolbarHeight = 32 + 2 * HomeLayout.columnInset
-                #expect(host.bounds.height - top - frame.height == (showsActions ? toolbarHeight : 0))
+                // MainView insets all three columns. Only the standalone card adds its own outer gaps.
+                let barSpace: CGFloat = standalone ? 48 : 40
+                #expect(top == barSpace)
+                #expect(host.bounds.height - top - frame.height == (showsActions ? barSpace : 0))
             }
         }
     }
@@ -163,8 +212,7 @@ struct HomeDesignTests {
                 renderer.scale = 2
                 let cg = try #require(renderer.cgImage)
                 #expect(cg.width == Int(width * 2))
-                let height = 32 + 2 * HomeLayout.columnInset
-                #expect(cg.height == Int(height * 2))
+                #expect(cg.height == 32 * 2)
             }
         }
         #expect(actions.fittingSize.width <= 338)
