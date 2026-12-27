@@ -35,7 +35,8 @@ struct HomeDesignTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         let backup = root.appendingPathComponent("appearance.plist")
-        #expect(settings.appearanceTheme == .system)
+        #expect(settings.appearanceTheme == .harborDark)
+        #expect(defaults.persistentDomain(forName: suite)?[AppSettings.Key.appearanceTheme] == nil)
         for theme in AppAppearanceTheme.allCases {
             var expected = settings.exportPreferences()
             expected[AppSettings.Key.appearanceTheme] = theme.rawValue
@@ -47,8 +48,11 @@ struct HomeDesignTests {
             #expect(settings.appearanceTheme == theme)
             #expect(AppSettings(defaults: defaults).appearanceTheme == theme)
         }
+        settings.appearanceTheme = .system
+        #expect(AppSettings(defaults: defaults).appearanceTheme == .system)
         settings.resetAll()
-        #expect(settings.appearanceTheme == .system)
+        #expect(settings.appearanceTheme == .harborDark)
+        #expect(AppSettings(defaults: defaults).appearanceTheme == .harborDark)
     }
 
     @Test func fourPointGridPreservesDetailWidth() {
