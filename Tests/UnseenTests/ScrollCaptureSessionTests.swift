@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 @testable import Unseen
@@ -10,6 +10,39 @@ struct ScrollCaptureSessionTests {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         return CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 2)
+    }
+
+    @Test @MainActor func enteringLongImageEditingCannotRedoMasksForThePreviousFrame() throws {
+        let frame = CGRect(x: 0, y: 0, width: 1100, height: 760)
+        let rect = CGRect(x: 130, y: 190, width: 760, height: 380)
+        let view = CaptureOverlayView(frame: frame, mode: .region, prefilledSelection: rect,
+                                      showCrosshair: false, rendersOffscreen: true)
+        var entered: CGRect?
+        view.onStartScroll = { entered = $0 }
+        view.revealToolbarForTesting()
+        let mark = Annotation.privacyMask([CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2)])
+        let first = Annotation(tool: .line, points: [.zero, CGPoint(x: 0.6, y: 0.7)],
+                               color: .red, lineWidth: 3)
+        let second = Annotation(tool: .line, points: [.zero, CGPoint(x: 0.2, y: 0.4)],
+                                color: .blue, lineWidth: 3)
+        view.addAnnotationForTesting(first)
+        view.addAnnotationForTesting(mark)
+        view.performToolbarActionForTesting(.scroll)
+        #expect(entered == nil && !view.isScrollActive)
+        #expect(view.undoForTesting() && view.redoForTesting())
+        #expect(view.annotationsForExport == [first, mark])
+        view.addAnnotationForTesting(second)
+        view.addAnnotationForTesting(mark)
+        for _ in 0..<4 { #expect(view.undoForTesting()) }
+        view.performToolbarActionForTesting(.scroll)
+        try #require(entered == rect && view.isScrollActive)
+        view.presentScrollResult(try screenshot().image)
+        #expect(view.redoForTesting() && view.redoForTesting())
+        #expect(view.finishAnnotationEditing() == [first, second])
+        #expect(!view.canRedoForTesting && !view.redoForTesting())
+        view.addAnnotationForTesting(first)
+        #expect(view.undoForTesting() && view.redoForTesting())
+        #expect(view.finishAnnotationEditing() == [first, second, first])
     }
 
     @Test func confirmationDuringCompositionUsesLastActionOnce() throws {

@@ -1014,6 +1014,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         crosshair.isHidden = true
         if !isScrollActive {
             isScrollActive = true
+            annotationStore.discardUndonePrivacyMasks()
             needsDisplay = true
             scrollPhase = .empty
             scrollPod.reset()
