@@ -247,6 +247,20 @@ struct ClipboardTests {
             monitor.didActivate(destination)
             monitor.tick()
             #expect(accepted.isEmpty && board.reads == 0)
+            // The board can advance after a poll with no new revision.
+            // A timeout must not turn the newer change into a trusted one.
+            monitor.didDeactivate(destination)
+            active = ignored
+            monitor.tick()
+            try board.copy("changed while waiting")
+            active = destination
+            monitor.tick()
+            monitor.didActivate(ignored)
+            monitor.didDeactivate(ignored)
+            monitor.didActivate(destination)
+            monitor.tick()
+            #expect(accepted.isEmpty && board.reads == 0)
+
             try board.copy("missing activation during switch")
             monitor.didDeactivate(destination)
             monitor.didDeactivate(ignored)

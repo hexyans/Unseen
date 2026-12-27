@@ -31,7 +31,7 @@ final class PasteboardMonitor: NSObject {
     private let frontmost: () -> Source
     private var timer: Timer?
     private var lastChangeCount: Int
-    private enum SwitchState { case settled, awaitingActivation, deferred(Int) }
+    private enum SwitchState { case settled, awaitingActivation, deferred }
     private var switchState = SwitchState.settled
     private var activeSource: Source?
     private var pending: (revision: Int, source: Source)?
@@ -166,15 +166,15 @@ final class PasteboardMonitor: NSObject {
         // ambiguous revision without blocking subsequent copies.
         switch switchState {
         case .awaitingActivation:
-            switchState = .deferred(count)
+            switchState = .deferred
             return
-        case .deferred(let revision):
+        case .deferred:
+            // A newer revision can be just as ambiguous as the first one.
             switchState = .settled
-            if revision == count {
-                syncChangeCount(count)
-                activeSource = resolved(frontmost())
-                return
-            }
+            pending = nil
+            syncChangeCount(count)
+            activeSource = resolved(frontmost())
+            return
         case .settled:
             break
         }
