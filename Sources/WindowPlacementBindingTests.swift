@@ -45,6 +45,27 @@ enum WindowPlacementBindingTests {
         check("placement recorder: a key-down or click interrupts the Control candidate",
               !recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: []))
 
+        // Both keys report the same .control flag until the last one is up.
+        for first in [kVK_Control, kVK_RightControl] {
+            let other = first == kVK_Control ? kVK_RightControl : kVK_Control
+            for last in [first, other] {
+                let released = last == first ? other : first
+                var chord = ControlShortcutRecording()
+                let events: [(Int, NSEvent.ModifierFlags)] = [
+                    (first, .control), (other, .control), (released, .control), (last, []),
+                    (last, .control), (last, [])
+                ]
+                let results = events.map { code, flags in
+                    chord.releasedAlone(keyCode: UInt16(code), flags: flags)
+                }
+                check("placement recorder: two Controls do not bind, the next tap does, \(first) to \(last)",
+                      results == [false, false, false, false, false, true])
+            }
+        }
+        _ = recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: .control)
+        check("placement recorder: a release from a different Control cannot complete a tap",
+              !recorder.releasedAlone(keyCode: UInt16(kVK_RightControl), flags: []))
+
         let suite = "UnseenPlacementBindings-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             check("placement: isolated preferences are available", false)
