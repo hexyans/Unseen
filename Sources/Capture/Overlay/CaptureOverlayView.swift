@@ -752,11 +752,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         indicator.isHidden = !hasChrome
         crosshair.isHidden = !crosshairWanted
 
-        guard hasChrome else {
+        // A quick drag can enter review before the delayed toolbar reveal fires.
+        guard hasChrome, privacyReview == nil else {
             cancelToolbarReveal()
             toolbar.isHidden = true
-            toolbarIsRevealed = false
-            toolbar.resetUserOffset()
+            if !hasChrome {
+                toolbarIsRevealed = false
+                toolbar.resetUserOffset()
+            }
             indicator.isHidden = true
             refreshCrosshairExclusions()
             return
@@ -1397,7 +1400,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// It also steps aside for every piece of chrome it could cover (toolbar,
     /// size chip, viewfinder), because those are click targets.
     private func updateLoupe(at point: CGPoint?) {
-        guard showLoupe,
+        guard showLoupe, privacyReview == nil,
               mode == .region,
               !windowConfirmationOnly,
               // The magnifier is a selection tool. A recording's box is locked
@@ -1538,11 +1541,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
            event.modifierFlags.contains(.shift),
            !selectionBorder.hasSelection {
             if !usesInjectedWindowCandidates { refreshCandidateWindowsIfStale() }
-            if let target = pickWindowUnderPoint(point).pick?.candidate {
-                // The composer only accepts isolated windows, just like multi-window mode.
-                if candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
-                    toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
-                }
+            let target = pickWindowUnderPoint(point).pick?.candidate
+            // The composer only accepts isolated windows, just like multi-window mode.
+            if let target, candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
+                toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
+            }
+            // A Shift-drag on empty space must not create a hidden crop behind the selected windows.
+            if target != nil || !windowSelection.windows.isEmpty {
                 suppressMouseUp = true
                 return
             }
@@ -1796,6 +1801,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         } else if isScrollActive {
             // A moved/resized selection is only settled at mouse-up.
             scheduleScrollRegionCommit(selectionBorder.selectionRect)
+        } else if wasCreating, selectionIsValid {
+            scanPrivacyIfEnabled()
         }
     }
 
@@ -2440,6 +2447,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     private var privacyReview: PrivacyReviewView?
 
+    // Only new, user-selected crops start a review. Layout, moves and resizes
+    // must leave an applied or cancelled review alone.
+    private func scanPrivacyIfEnabled() {
+        guard settings?.capture.autoPrivacyScan == true, mode == .region, windowSelection.windows.isEmpty,
+              !selectionBorder.isCreatingSelection, !autoConfirmOnSelectionEnd, !windowConfirmationOnly else { return }
+        scanPrivacy()
+    }
+
     private func scanPrivacy() {
         guard privacyReview == nil, !scrollMode, !isScrollActive, !recordingMode else { return }
         selectTool(.move)
@@ -2455,8 +2470,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         let blockSize = style(for: .mosaic).lineWidth
         let review = PrivacyReviewView(frame: bounds, selection: rect, offscreen: rendersOffscreen)
-        toolbar.isHidden = true
-        indicator.isHidden = true
         review.onPreview = { [weak self] regions in
             self?.annotationCanvas.draft = regions.isEmpty ? nil : .privacyMask(regions, blockSize: blockSize)
         }
@@ -2465,12 +2478,15 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             self.privacyReview?.removeFromSuperview()
             self.privacyReview = nil
             self.annotationCanvas.draft = nil
+            self.toolbarIsRevealed = true
             self.layoutSelection()
             if self.committedRect == rect, !regions.isEmpty {
                 self.annotationStore.add(.privacyMask(regions, blockSize: blockSize))
             }
         }
         privacyReview = review
+        updateLoupe(at: nil)
+        layoutSelection()
         addSubview(review)
         window?.makeFirstResponder(self)
         review.start(image: image)
@@ -2907,6 +2923,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             selectionBorder.setSelection(bounds)
             lockedAspect = nil
             layoutSelection()
+            scanPrivacyIfEnabled()
             return
         }
 
@@ -2980,6 +2997,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         let down = event.modifierFlags.contains(.control)
         guard down != controlWasDown else { return }
         controlWasDown = down
+        guard privacyReview == nil else { return }
         if down {
             guard selectionBorder.hasSelection else { return }
             let point: CGPoint
@@ -3449,6 +3467,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             selectedWindowCrop = (selectionBorder.selectionRect, whole ? target.isolatedWindowID : nil)
             layoutSelection()
             freezeCrosshair(for: rect, releasedAt: point)
+            scanPrivacyIfEnabled()
             return
         }
         let armedAt = CFAbsoluteTimeGetCurrent()

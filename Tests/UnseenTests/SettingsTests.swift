@@ -20,6 +20,7 @@ struct SettingsTests {
             from: Data(contentsOf: url), format: nil
         ) as? [String: Any])
         profile["captureShadowStyle"] = "light"
+        profile["autoPrivacyScan"] = false
         profile["privacyWallpaper"] = "automatic"
         profile["privacyRequiresAuthentication"] = false
         profile["privacyHidesCursor"] = true
@@ -98,6 +99,34 @@ struct SettingsTests {
                 #expect(throws: (any Error).self) { try reopened.readPreferences(from: url) }
                 #expect(reopened.privacy.requiresAuthentication && reopened.privacy.wallpaper == .wide)
             }
+        }
+    }
+
+    @Test func autoPrivacyScanIsOptInAndSurvivesBackupAndReset() throws {
+        try withSettings { settings, defaults, _ in
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let backup = root.appendingPathComponent("settings.plist")
+            let capture = settings.capture
+            #expect(!capture.autoPrivacyScan)
+            capture.autoPrivacyScan = true
+            #expect(AppSettings(defaults: defaults).capture.autoPrivacyScan)
+            try settings.writePreferences(to: backup)
+            settings.resetAll()
+            #expect(!capture.autoPrivacyScan)
+            try settings.readPreferences(from: backup)
+            #expect(capture.autoPrivacyScan)
+            capture.autoPrivacyScan = false
+            #expect(!AppSettings(defaults: defaults).capture.autoPrivacyScan)
+
+            let invalid = ["autoPrivacyScan": "yes"]
+            try PropertyListSerialization.data(fromPropertyList: invalid, format: .xml, options: 0).write(to: backup)
+            #expect(throws: (any Error).self) { try settings.readPreferences(from: backup) }
+            #expect(!capture.autoPrivacyScan)
+            defaults.set("yes", forKey: "autoPrivacyScan")
+            let reopened = AppSettings(defaults: defaults)
+            #expect(!reopened.capture.autoPrivacyScan)
+            #expect(reopened.exportPreferences()["autoPrivacyScan"] as? Bool == false)
         }
     }
 

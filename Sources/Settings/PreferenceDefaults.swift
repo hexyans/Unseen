@@ -111,6 +111,7 @@ extension AppSettings {
         static let captureShadowStyle = "captureShadowStyle"
         static let showCrosshair = "showCrosshair"
         static let showLoupe = "showLoupe"
+        static let autoPrivacyScan = "autoPrivacyScan"
         static let timeOfDelayScreenshots = "timeOfDelayScreenshots"
         static let presetCaptureWidth = "presetCaptureWidth"
         static let presetCaptureHeight = "presetCaptureHeight"
@@ -223,6 +224,7 @@ extension AppSettings {
             Key.captureShadowStyle: ScreenshotShadowStyle.light.rawValue,
             Key.showCrosshair: true,
             Key.showLoupe: true,
+            Key.autoPrivacyScan: false,
             Key.timeOfDelayScreenshots: 3,
             Key.presetCaptureWidth: 600,
             Key.presetCaptureHeight: 400,
