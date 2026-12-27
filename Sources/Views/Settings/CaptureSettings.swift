@@ -510,7 +510,7 @@ extension SettingsView {
     private var fullScreenDelayGroup: some View {
         group(
             "延时截图",
-            footer: "倒计时结束后截取指针所在的屏幕。"
+            footer: "截取显示倒计时的屏幕，移动指针不会切换屏幕。"
         ) {
             GroupRow(
                 symbol: "timer",

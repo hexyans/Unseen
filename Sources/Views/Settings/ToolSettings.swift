@@ -357,7 +357,7 @@ extension SettingsView {
     private var cameraToggleGroup: some View {
         group(
             "开关与权限",
-            footer: "录屏会包含摄像头画面，截图和长截图会隐藏它。"
+            footer: "录屏区域内的摄像头画面会被录入，截图和长截图会隐藏它。"
         ) {
             GroupRow(
                 symbol: "video.fill",

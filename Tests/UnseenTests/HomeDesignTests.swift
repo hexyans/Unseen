@@ -132,6 +132,15 @@ struct HomeDesignTests {
             return NSHostingView(rootView: group.frame(width: 376 - 2 * HomeLayout.columnInset).fixedSize()).fittingSize.height
         }
         #expect(height(String(repeating: "示例说明", count: 20)) > height("示例说明"))
+        #expect(height(SettingsView.pinRecoveryNotice) > height("示例说明"))
+    }
+
+    @Test func detailNoticesDescribeWhichFilesAreAffected() {
+        #expect(AlbumPage.importNotice(onlyImages: true).contains("图片"))
+        #expect(!AlbumPage.importNotice(onlyImages: true).contains("视频"))
+        #expect(AlbumPage.importNotice(onlyImages: false).contains("图片和视频"))
+        #expect(SettingsView.pinRecoveryNotice.contains("下次启动时无法恢复"))
+        #expect(SettingsView.pinRecoveryNotice.contains("独立钉图不受影响"))
     }
 
     @Test func previewScrollAreaStaysBetweenGlassControls() async throws {

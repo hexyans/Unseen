@@ -23,6 +23,11 @@ struct AlbumPage: View {
 
     // MARK: - 文件夹监听
 
+    static func importNotice(onlyImages: Bool) -> String {
+        onlyImages ? "开启监听后，新图片会自动导入「照片」。"
+                   : "开启监听后，新图片和视频会自动导入「照片」。"
+    }
+
     private var folderPane: some View {
         page(
             action: HomeGlassButton(title: "打开照片", symbol: "arrow.up.forward.app") {
@@ -31,9 +36,7 @@ struct AlbumPage: View {
                 }
             }
         ) {
-            GroupSlab(
-                footer: "开启监听后，新图片和视频会自动导入「照片」。"
-            ) {
+            GroupSlab(footer: Self.importNotice(onlyImages: model.settings.album.autoImportOnlyImages)) {
                 GroupRow(
                     symbol: "folder.badge.plus",
                     color: SectionPalette.album,

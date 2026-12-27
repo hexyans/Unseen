@@ -129,7 +129,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "clock.arrow.circlepath",
                 color: .orange,
-                title: "自动清理"
+                title: "按时间清理"
             ) {
                 NeutralCapsuleMenu(
                     items: [0, 7, 30, 90, 365],
@@ -173,11 +173,10 @@ extension SettingsView {
         }
     }
 
+    static let pinRecoveryNotice = "删除历史记录后，对应的钉图在下次启动时无法恢复。独立钉图不受影响。"
+
     private var storageDatabaseGroup: some View {
-        group(
-            "数据库",
-            footer: "当前共 \(model.history.totalCount) 条记录，\(model.pinboard.count) 张钉图。"
-        ) {
+        group("数据库", footer: Self.pinRecoveryNotice) {
             // `.textSelection` so the path can still be copied out by hand —
             // GroupRow has no dedicated selectable slot.
             GroupRow(symbol: "internaldrive.fill", color: .gray, title: "位置", value: model.history.storageURL.path)
@@ -198,11 +197,11 @@ extension SettingsView {
 
             GroupDivider()
 
-            GroupRow(symbol: "trash", color: .orange, title: "清空（保留固定项）") {
+            GroupRow(symbol: "trash", color: .orange, title: "未固定的记录") {
                 NeutralCapsuleButton(
                     title: "清空",
                     ink: .red,
-                    help: "删掉历史记录，保留固定项和钉图"
+                    help: "清空未固定的历史记录，保留固定项"
                 ) {
                     model.history.clearHistory(keepingPinned: true)
                 }
@@ -210,11 +209,11 @@ extension SettingsView {
 
             GroupDivider()
 
-            GroupRow(symbol: "trash.fill", color: .red, title: "全部清空", subtitle: "包括固定项和钉图") {
+            GroupRow(symbol: "trash.fill", color: .red, title: "全部记录", subtitle: "共 \(model.history.totalCount) 条，含固定项") {
                 NeutralCapsuleButton(
                     title: "全部清空",
                     ink: .red,
-                    help: "包括固定项和钉图"
+                    help: "清空全部历史记录，包括固定项。\(Self.pinRecoveryNotice)"
                 ) {
                     model.history.clearHistory(keepingPinned: false)
                 }
