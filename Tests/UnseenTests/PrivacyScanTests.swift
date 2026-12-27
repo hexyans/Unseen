@@ -62,6 +62,8 @@ struct PrivacyScanTests {
     func messagePages(dark: Bool, size: Double) throws {
         let pages = [
             ["请联系|13812345678|再确认", "发到 |alex@example.org| 就好", "我先去开会了", "今天 10:20"],
+            ["请发到 |team.o'neil@example.org| 谢谢", "发到 |sample&demo@example.org| 就好",
+             "【|ABCD|】是你的短信验证码", "验证码：【|QWER|】 10:20"],
             ["|563872| 是你的验证码", "验证码：|124 568|，别转发", "订单号：13812345678", "12:34 收到"],
             ["Call |139 1234 5678| or |demo@example.org| today", "QQ号：|123456789|，加我", "周末一起吃饭", "2026-12-25"],
             ["Your verification code is |348-562|", "|654321| is your verification code.", "123456", "下次再聊"],

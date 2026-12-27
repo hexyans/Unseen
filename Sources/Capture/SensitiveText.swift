@@ -78,7 +78,10 @@ enum SensitiveText {
             )
             """#
 
-        let local = #"[a-z0-9_%+-]++(?:\.[a-z0-9_%+-]++)*"#
+        // Apostrophes inside a name belong to the address. An opening
+        // quotation mark before it does not. Keep the atom runs disjoint.
+        let atom = #"[a-z0-9_%+&-]++(?:['’][a-z0-9_%+&-]++)*+"#
+        let local = #"\#(atom)(?:\.\#(atom))*+"#
         // After the first dot, ". " can also end the sentence. Continue
         // through it only for another label chain or a familiar suffix.
         let dot = #"""
@@ -101,25 +104,33 @@ enum SensitiveText {
           | [0-9](?:\h+[0-9]\h+[0-9]){1,3}\h+[0-9]
           | (?=[a-z]{0,7}[0-9])[a-z0-9]{4,8}
         """#
+        // For unbracketed English prose, preserve the case of the original
+        // token. "This is your OTP" and "OTP: expired" are not codes.
+        let capitals = #"(?-i:[A-Z]{4,8})"#
+        let chinesePrefix = #"\#(chineseCode)\h*+[是为為]?\h*+"#
+        let chineseLink = #"[是为為]\h*+(?:[您你]的?)?\h*+(?:登录|登錄|登入|短信|簡訊)?"#
+        let beforeLabel = #"""
+            (?:\#(chineseLink) | is\h+(?:(?:your|the)\h+)?)
+            (?:\#(codeLabel)) (?![a-z0-9])
+        """#
         let octet = #"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"#
         let birth = #"(?:19|20)[0-9]{2}[\h-]?(?:0[1-9]|1[012])[\h-]?(?:0[1-9]|[12][0-9]|3[01])"#
         let credential = #"(?:密\h*码|password|secret|token|(?:api|access|secret)[\h_-]*key)\h*(?:[:=]|[是为]\h*[:=]?)"#
         return [
             #"\#(order) | (?<![a-z0-9]) (\#(domestic)|\#(international)) (?![0-9]|:[0-9]{2})"#,
-            #"(?<![a-z0-9_%+.-]) (\#(local)\h*@\h*(?:\#(domain))) (?![a-z0-9-])"#,
+            #"(?<![a-z0-9_%+&.-]) (?<![a-z0-9_%+&-]['’]) (\#(local)\h*@\h*(?:\#(domain))) (?![a-z0-9-])"#,
             #"(?<![a-z0-9_]) (\#(telegram)|wxid_[a-z0-9_-]{4,}) (?![a-z0-9_])"#,
             #"(?:微\h*信\h*号|wechat[\h_-]*id)\#(label) ([a-z0-9][a-z0-9_-]{2,})"#,
             #"(?<![a-z])(?:q\h*q(?:\h*(?:号码?|id))?|0q\h*号)\#(label) (\#(qq)) (?![0-9]|:[0-9]{2})"#,
             // Require an explicit delimiter for letters alone. In English, avoid
             // mistaking ordinary status words such as "expired" for a code.
-            #"\#(chineseCode)\h*[是为為]?\h*[:=]\h* ([a-z]{4,8}) (?![a-z0-9])"#,
-            #"(?:\#(codeLabel))\h*[:=]\h* ((?-i:[A-Z]{4,8})) (?![a-z0-9])"#,
+            #"\#(chinesePrefix)[:=]\h* ([a-z]{4,8}) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\h*[:=]\h* (\#(capitals)) (?![a-z0-9])"#,
+            #"\#(chinesePrefix)[:=]?\h*+ [【\[(]\h* ([a-z]{4,8}) \h*[】\])]"#,
+            #"[【\[(]\h* ([a-z]{4,8}) \h*[】\])]\h* \#(chineseLink)\#(chineseCode) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\#(label) [【\[(]\h* (\#(capitals)) \h*[】\])]"#,
             #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) (?![a-z0-9]|[:/-][0-9])"#,
-            #"""
-                (?<![a-z0-9_-]) (\#(code)) [】\])]?\h*
-                (?:[是为為]\h*(?:[您你]的?)?\h*(?:登录|短信)? | is\h+(?:(?:your|the)\h+)?)
-                (?:\#(codeLabel)) (?![a-z0-9])
-            """#,
+            #"(?<![a-z0-9_-]) (\#(code)|\#(capitals)) \h*+ (?:[】\])]\h*+)? \#(beforeLabel)"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,
             #"(?<![0-9]) ([1-9][0-9]{5}[\h-]?\#(birth)[\h-]?[0-9]{3}[0-9x]) (?![0-9])"#,

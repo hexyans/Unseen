@@ -68,6 +68,30 @@ struct SensitiveTextTests {
         check("护照号：E12345678，请核对", ["E12345678"])
     }
 
+    @Test func emailPunctuationWithinANameStaysInsideTheMask() {
+        check("📮 'team.o'neil+demo@example.org', sample&demo@example.net。",
+              ["team.o'neil+demo@example.org", "sample&demo@example.net"])
+        check("请发给 ‘o’neil @ example . org’ 或 Ａ＆Ｂ＠ｅｘａｍｐｌｅ．ｏｒｇ！",
+              ["o’neil @ example . org", "Ａ＆Ｂ＠ｅｘａｍｐｌｅ．ｏｒｇ"])
+        check("From: <a'b&c@example.org> (d@example.org)", ["a'b&c@example.org", "d@example.org"])
+        check("O'Neil & team, meet @ noon.", [])
+    }
+
+    @Test func letterCodesRespectDelimitersAndStatusWords() {
+        check("验证码：【ABCD】，10:20 之前有效。", ["ABCD"])
+        check("【ＡＢＣＤ】是你的短信验证码，验证码为（abcd）", ["ＡＢＣＤ", "abcd"])
+        check("【aBcD】是您的短信验证码，驗證碼為【ｔｅｓｔ】。", ["aBcD", "ｔｅｓｔ"])
+        check("（abCd）為您的登入驗證碼，10:20", ["abCd"])
+        check("🔑［QWER］ is your OTP. Verification code: (AZBY).", ["QWER", "AZBY"])
+        check("ABCD是您的登录验证码。 WXYZ is your one-time code.", ["ABCD", "WXYZ"])
+        check("OTP is [ZXCV] and 验证码：【A2CD】", ["ZXCV", "A2CD"])
+        check("验证码：[ ABCD ]，( 123456 ) is your OTP.", ["ABCD", "123456"])
+        for text in ["OTP: expired.", "OTP is [sent]", "This is your verification code.",
+                     "Time is your OTP.", "验证码已发送", "验证码：[ABCDEFghi]", "10:20 is your OTP."] {
+            check(text, [])
+        }
+    }
+
     @Test func codesBeforeTheirLabelsAndSplitDigits() {
         check("🔑５６３８７２是您的登录验证码，五分钟内有效。", ["５６３８７２"])
         check("【563 872】为你的短信验证码，请勿透露", ["563 872"])
