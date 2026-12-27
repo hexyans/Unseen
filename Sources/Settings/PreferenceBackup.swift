@@ -13,6 +13,7 @@ extension AppSettings {
         payload[Key.retentionDays] = clipboard.retentionDays
         payload[Key.autoImportEnabled] = album.autoImportEnabled
         payload[Key.autoImportKeepOriginal] = album.autoImportKeepOriginal
+        payload[Key.autoPrivacyScan] = capture.autoPrivacyScan
         // A portable profile must not reveal a private file or select an
         // unrelated picture already stored on the destination Mac.
         payload[Key.privacyWallpaper] = (privacy.wallpaper.customID == nil ? privacy.wallpaper : .automatic).rawValue
@@ -103,7 +104,7 @@ extension AppSettings {
             case Key.privacyWallpaper:
                 guard let raw = value as? String, let choice = PrivacyWallpaper(rawValue: raw),
                       choice.customID == nil else { throw invalid }
-            case Key.autoImportEnabled, Key.autoImportKeepOriginal, Key.privacyRequiresAuthentication,
+            case Key.autoImportEnabled, Key.autoImportKeepOriginal, Key.autoPrivacyScan, Key.privacyRequiresAuthentication,
                  Key.privacyHidesCursor, Key.privacyPreventsSleep, Key.privacyKeepsDisplayAwake:
                 guard preferenceBoolean(value) != nil else { throw invalid }
             default:

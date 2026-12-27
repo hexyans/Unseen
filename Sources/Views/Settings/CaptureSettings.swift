@@ -100,6 +100,18 @@ extension SettingsView {
             GroupDivider()
 
             GroupRow(
+                symbol: "wand.and.stars",
+                color: .indigo,
+                title: "自动开启智能打码",
+                subtitle: "框选后在本机识别敏感信息，确认后打码"
+            ) {
+                toggle(binding(\.capture.autoPrivacyScan))
+                    .accessibilityLabel("自动开启智能打码")
+            }
+
+            GroupDivider()
+
+            GroupRow(
                 symbol: "speaker.wave.2.fill",
                 color: .purple,
                 title: "截图提示音"
