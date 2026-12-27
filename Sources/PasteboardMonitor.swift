@@ -31,6 +31,8 @@ final class PasteboardMonitor: NSObject {
     private let frontmost: () -> Source
     private var timer: Timer?
     private var lastChangeCount: Int
+    private enum SwitchState { case settled, awaitingActivation, deferred(Int) }
+    private var switchState = SwitchState.settled
     private var activeSource: Source?
     private var pending: (revision: Int, source: Source)?
 
@@ -81,6 +83,7 @@ final class PasteboardMonitor: NSObject {
         timer = nil
         pending = nil
         activeSource = nil
+        switchState = .settled
     }
 
     func restart() {
@@ -110,6 +113,7 @@ final class PasteboardMonitor: NSObject {
     func didDeactivate(_ source: Source) {
         guard isRunning else { return }
         let outgoing = resolved(source)
+        if activeSource?.bundleID == outgoing.bundleID { switchState = .awaitingActivation }
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
         if pending?.revision == count {
@@ -135,8 +139,9 @@ final class PasteboardMonitor: NSObject {
         let count = pasteboard.changeCount
         // Several switches may have queued up together. If we have
         // already left an excluded app, the earlier attribution is unsafe.
-        if pending?.revision == count, ignores(incoming),
-           resolved(frontmost()).bundleID != incoming.bundleID {
+        let caughtUp = resolved(frontmost()).bundleID == incoming.bundleID
+        switchState = caughtUp ? .settled : .awaitingActivation
+        if !caughtUp, pending?.revision == count, ignores(incoming) {
             syncChangeCount(count)
         }
         updateSource(incoming, at: count)
@@ -156,6 +161,23 @@ final class PasteboardMonitor: NSObject {
     @objc func tick() {
         guard isRunning else { return }
         let count = pasteboard.changeCount
+        // A timer can run between a deactivation and a queued activation.
+        // Wait one poll for attribution. If no activation arrives, drop the
+        // ambiguous revision without blocking subsequent copies.
+        switch switchState {
+        case .awaitingActivation:
+            switchState = .deferred(count)
+            return
+        case .deferred(let revision):
+            switchState = .settled
+            if revision == count {
+                syncChangeCount(count)
+                activeSource = resolved(frontmost())
+                return
+            }
+        case .settled:
+            break
+        }
         guard count != lastChangeCount else { return }
         let current = resolved(frontmost())
         updateSource(current, at: count)

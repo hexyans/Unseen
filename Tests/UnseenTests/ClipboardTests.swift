@@ -218,10 +218,30 @@ struct ClipboardTests {
             defer { monitor.stop() }
             // The process is busy during both switches. By the time it
             // receives the first notification, the last app is active.
+            for interleaved in [false, true] {
+                active = editor
+                monitor.didActivate(editor)
+                active = ignored
+                try board.copy("during switch")
+                active = destination
+                monitor.didDeactivate(editor)
+                if interleaved {
+                    monitor.tick()
+                    #expect(accepted.isEmpty && board.reads == 0)
+                }
+                monitor.didActivate(ignored)
+                monitor.didDeactivate(ignored)
+                monitor.didActivate(destination)
+                monitor.tick()
+                #expect(accepted.isEmpty && board.reads == 0)
+            }
+            // A copy may arrive just after the first deactivation too.
+            monitor.didDeactivate(destination)
             active = ignored
-            try board.copy("during switch")
+            try board.copy("new change between notices")
             active = destination
-            monitor.didDeactivate(editor)
+            monitor.tick()
+            #expect(accepted.isEmpty && board.reads == 0)
             monitor.didActivate(ignored)
             monitor.didDeactivate(ignored)
             monitor.didActivate(destination)
@@ -241,6 +261,8 @@ struct ClipboardTests {
             // switches, including an intervening excluded app.
             try board.copy("known")
             monitor.didDeactivate(destination)
+            monitor.tick()
+            #expect(accepted == ["next"] && board.reads == 1)
             active = ignored
             monitor.didActivate(ignored)
             monitor.didDeactivate(ignored)
@@ -248,6 +270,19 @@ struct ClipboardTests {
             monitor.didActivate(editor)
             monitor.tick()
             #expect(accepted == ["next", "known"])
+
+            // A missing notification must neither expose the pending
+            // revision nor leave later copies permanently blocked.
+            try board.copy("unconfirmed")
+            monitor.didDeactivate(editor)
+            active = destination
+            monitor.tick()
+            monitor.tick()
+            monitor.tick()
+            #expect(accepted == ["next", "known"] && board.reads == 2)
+            try board.copy("after timeout")
+            monitor.tick()
+            #expect(accepted == ["next", "known", "after timeout"])
         }
     }
 
