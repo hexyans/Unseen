@@ -23,6 +23,20 @@ final class CaptureOverlayPanel: NSPanel {
         super.keyDown(with: event)
     }
 
+    // A child (style menu, slider or scroll preview) may consume the event
+    // before the canvas sees it. Never consume or redirect the event here.
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .scrollWheel where !event.momentumPhase.isEmpty: break
+        case .keyDown, .keyUp:
+            (contentView as? CaptureOverlayView)?.trackToolbarKey(event)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            (contentView as? CaptureOverlayView)?.interruptToolbarControlTap()
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
     override func orderOut(_ sender: Any?) {
         (contentView as? CaptureOverlayView)?.relinquishTrackingCursor()
         super.orderOut(sender)
