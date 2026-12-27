@@ -3,6 +3,11 @@ import Carbon.HIToolbox
 
 @MainActor
 enum WindowPlacementBindingTests {
+    @MainActor private final class MenuTarget: NSObject {
+        var count = 0
+        @objc func placeWindowFromMenu(_ sender: NSMenuItem) { count += 1 }
+    }
+
     static func run(_ check: (String, Bool) -> Void) {
         for symbol in [NavItem.windowResize.symbol, HotKeyBindingID.windowResize.symbol, HotKeyBindingID.windowPlacement.symbol] {
             check("window tools: \(symbol) renders visible symbol pixels", rendersSymbol(symbol))
@@ -110,11 +115,33 @@ enum WindowPlacementBindingTests {
         check("placement: upgraded custom menus keep existing order and hidden rows",
               Array(upgraded.prefix(4)) == [.ocr, .windowResize, .windowPlacement, .keyDisplay] &&
                   saved.isMenuBarEntryHidden(.windowResize) && saved.isMenuBarEntryHidden(.ocr))
-        let item = menuItem(saved)
+        // Dispatch only to a detached status menu with a local target.
+        let target = MenuTarget()
+        let menu = AppMenuBuilder.statusMenu(settings: saved, target: target)
+        let item = menu.items.first { $0.action == #selector(AppDelegate.placeWindowFromMenu(_:)) }
         check("placement: the status command names its bound gesture",
-              item?.action == #selector(AppDelegate.placeWindowFromMenu(_:)) &&
-                  item?.keyEquivalent == "" && item?.keyEquivalentModifierMask == [] &&
+              item?.keyEquivalent == "⌃" && item?.keyEquivalentModifierMask == [] && item?.badge == nil &&
                   item?.toolTip?.contains("⌃ Control") == true)
+
+        func matches(_ menu: NSMenu, _ key: String, _ flags: NSEvent.ModifierFlags) -> Bool? {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: key,
+                                               charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(kVK_ANSI_6))
+            else { return nil }
+            return menu.performKeyEquivalent(with: event)
+        }
+        check("placement: ordinary keys and Control chords pass through the gesture hint",
+              matches(menu, "6", []) == false && matches(menu, "^", .shift) == false &&
+                  matches(menu, "6", .control) == false && target.count == 0)
+        check("placement: a literal Control glyph does not invoke the command",
+              matches(menu, "⌃", []) == false && target.count == 0)
+        if let item { menu.performActionForItem(at: menu.index(of: item)) }
+        check("placement: selecting the menu command still places once", target.count == 1)
+        saved.windowPlacementHotKeyKeyCode = kVK_ANSI_6
+        saved.windowPlacementHotKeyModifiers = controlKey
+        let rebound = AppMenuBuilder.statusMenu(settings: saved, target: target)
+        check("placement: a configured Control chord still invokes the command",
+              matches(rebound, "6", .control) == true && target.count == 2)
     }
 
     private static func rendersSymbol(_ symbol: String) -> Bool {
