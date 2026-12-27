@@ -1,6 +1,23 @@
 import AppKit
 import Foundation
 
+/// Tests supply a memory-only source, including a provider that changes
+/// revision while text is being read.
+@MainActor
+protocol ClipboardReading: AnyObject {
+    var changeCount: Int { get }
+    var pasteboardItems: [NSPasteboardItem]? { get }
+    func string(forType type: NSPasteboard.PasteboardType) -> String?
+    func data(forType type: NSPasteboard.PasteboardType) -> Data?
+    func readFileURLs() -> [URL]
+}
+
+extension NSPasteboard: ClipboardReading {
+    func readFileURLs() -> [URL] {
+        readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+}
+
 /// Polls `NSPasteboard.general.changeCount` and hands new content to a delegate.
 ///
 /// macOS has no pasteboard-change notification, so polling is the only supported
@@ -8,8 +25,14 @@ import Foundation
 /// negligible (one integer read on the main run loop).
 @MainActor
 final class PasteboardMonitor: NSObject {
+    typealias Source = (name: String?, bundleID: String?)
+
+    private let pasteboard: any ClipboardReading
+    private let frontmost: () -> Source
     private var timer: Timer?
     private var lastChangeCount: Int
+    private var activeSource: Source?
+    private var pending: (revision: Int, source: Source)?
 
     private let settings: ClipboardPreferences
 
@@ -18,18 +41,29 @@ final class PasteboardMonitor: NSObject {
 
     /// Supplies (name, bundleID) to attribute a capture to when our own app is
     /// frontmost, e.g. while the history panel is open.
-    var fallbackSource: (() -> (String?, String?))?
+    var fallbackSource: (() -> Source)?
 
-    init(settings: ClipboardPreferences) {
+    init(settings: ClipboardPreferences, pasteboard: any ClipboardReading = NSPasteboard.general,
+         frontmost: @escaping () -> Source = {
+             let app = NSWorkspace.shared.frontmostApplication
+             return (app?.localizedName, app?.bundleIdentifier)
+         }) {
         self.settings = settings
-        self.lastChangeCount = NSPasteboard.general.changeCount
+        self.pasteboard = pasteboard
+        self.frontmost = frontmost
+        self.lastChangeCount = pasteboard.changeCount
         super.init()
     }
 
     var isRunning: Bool { timer != nil }
 
     func start() {
-        stop()
+        if !isRunning {
+            // Do not ingest copies made while monitoring was stopped.
+            syncChangeCount()
+            activeSource = resolved(frontmost())
+        }
+        timer?.invalidate()
         let timer = Timer(
             timeInterval: max(0.1, settings.pollInterval),
             target: self,
@@ -45,6 +79,8 @@ final class PasteboardMonitor: NSObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        pending = nil
+        activeSource = nil
     }
 
     func restart() {
@@ -55,33 +91,87 @@ final class PasteboardMonitor: NSObject {
     /// Mark the current pasteboard state as "already seen" so our own writes
     /// are not captured as a fresh user copy.
     func syncChangeCount(_ writtenRevision: Int? = nil) {
-        lastChangeCount = writtenRevision ?? NSPasteboard.general.changeCount
+        lastChangeCount = writtenRevision ?? pasteboard.changeCount
+        if pending?.revision == lastChangeCount { pending = nil }
     }
 
-    @objc private func tick() {
-        let pasteboard = NSPasteboard.general
+    private func resolved(_ source: Source) -> Source {
+        if source.bundleID == Bundle.main.bundleIdentifier, let fallbackSource { return fallbackSource() }
+        return source
+    }
+
+    private func ignores(_ source: Source) -> Bool {
+        guard let id = source.bundleID else { return false }
+        return settings.effectiveIgnores.contains(id)
+    }
+
+    /// Remember only the change count and source. Do not read clipboard data
+    /// during a switch, or overwrite a revision on a second rapid switch.
+    func didDeactivate(_ source: Source) {
+        guard isRunning else { return }
+        let outgoing = resolved(source)
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
-        lastChangeCount = count
-        capture(from: pasteboard, revision: count)
+        if pending?.revision == count {
+            // A missing activation can make an older deactivation look
+            // like the source of a copy from a short-lived excluded app.
+            if ignores(outgoing), activeSource?.bundleID != outgoing.bundleID {
+                syncChangeCount(count)
+            }
+            return
+        }
+        // Notifications may be delayed. The incoming app could already have
+        // copied, or the outgoing app may not have sent an activation.
+        if ignores(outgoing) || ignores(resolved(frontmost())) {
+            syncChangeCount(count)
+        } else if activeSource?.bundleID == outgoing.bundleID {
+            pending = (count, outgoing)
+        }
     }
 
-    private func capture(from pasteboard: NSPasteboard, revision: Int) {
+    func didActivate(_ source: Source) {
+        guard isRunning else { return }
+        let incoming = resolved(source)
+        let count = pasteboard.changeCount
+        // Several switches may have queued up together. If we have
+        // already left an excluded app, the earlier attribution is unsafe.
+        if pending?.revision == count, ignores(incoming),
+           resolved(frontmost()).bundleID != incoming.bundleID {
+            syncChangeCount(count)
+        }
+        updateSource(incoming, at: count)
+    }
+
+    private func updateSource(_ incoming: Source, at revision: Int) {
+        // An activation or a timer can arrive before the deactivation. If
+        // attribution is ambiguous, do not cross an exclusion boundary.
+        if revision != lastChangeCount, pending?.revision != revision,
+           let previous = activeSource, previous.bundleID != incoming.bundleID,
+           ignores(previous) || ignores(incoming) {
+            syncChangeCount(revision)
+        }
+        activeSource = incoming
+    }
+
+    @objc func tick() {
+        guard isRunning else { return }
+        let count = pasteboard.changeCount
+        guard count != lastChangeCount else { return }
+        let current = resolved(frontmost())
+        updateSource(current, at: count)
+        guard count != lastChangeCount else { return }
+        let source = pending.flatMap { $0.revision == count ? $0.source : nil } ?? current
+        pending = nil
+        lastChangeCount = count
+        guard !ignores(source) else { return }
+        capture(from: pasteboard, revision: count, source: source)
+    }
+
+    private func capture(from pasteboard: any ClipboardReading, revision: Int, source: Source) {
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return }
 
         let declaredTypes = Set(items.flatMap { $0.types.map(\.rawValue) })
         if settings.ignoreConcealed, !declaredTypes.isDisjoint(with: AppSettings.concealedTypeMarkers) {
-            return
-        }
-
-        let app = NSWorkspace.shared.frontmostApplication
-        var sourceName = app?.localizedName
-        var bundleID = app?.bundleIdentifier
-        if bundleID == Bundle.main.bundleIdentifier, let fallback = fallbackSource?() {
-            sourceName = fallback.0
-            bundleID = fallback.1
-        }
-        if let bundleID, settings.effectiveIgnores.contains(bundleID) {
             return
         }
 
@@ -91,16 +181,13 @@ final class PasteboardMonitor: NSObject {
             imagePNG: nil,
             thumbnailPNG: nil,
             fileURLs: [],
-            sourceApp: sourceName,
-            bundleID: bundleID
+            sourceApp: source.name,
+            bundleID: source.bundleID
         )
 
         // File URLs: the whole pasteboard is one logical clip (multi-file copy).
         if declaredTypes.contains(NSPasteboard.PasteboardType.fileURL.rawValue) {
-            let readObjects = pasteboard.readObjects(
-                forClasses: [NSURL.self],
-                options: [.urlReadingFileURLsOnly: true]
-            ) as? [URL] ?? []
+            let readObjects = pasteboard.readFileURLs()
             let perItem = items.compactMap { item -> String? in
                 guard let raw = item.string(forType: .fileURL), let url = URL(string: raw),
                       url.isFileURL, !url.path.isEmpty else { return nil }
@@ -164,7 +251,7 @@ final class PasteboardMonitor: NSObject {
     /// Prefer PNG; fall back to converting whatever image representation exists.
     private static func imageData(
         from items: [NSPasteboardItem],
-        pasteboard: NSPasteboard
+        pasteboard: any ClipboardReading
     ) -> Data? {
         for item in items {
             if let png = item.data(forType: .png) { return png }
