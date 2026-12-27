@@ -509,7 +509,9 @@ final class GlobalHotKeyCenter {
     private var nextHeldID: UInt32 = 0x8000_0000
     private var eventHandlerRef: EventHandlerRef?
     private var controlMonitor: WindowPlacementControlMonitor?
-    private var modifierRecording = false
+    // User bindings only. Bare, temporary capture commands keep their handlers.
+    private var bindings: [UInt32: HotKeyConfiguration] = [:]
+    private var shortcutRecorder: ((HotKeyConfiguration) -> Void)?
     private var privacyScreenActive = false
     private(set) var lastErrors: [HotKeyAction: String] = [:]
 
@@ -553,7 +555,7 @@ final class GlobalHotKeyCenter {
                     : "快捷放置需要辅助功能权限。请授权后返回 Unseen。"
                 return false
             }
-            if modifierRecording || privacyScreenActive { monitor.setRecording(true) }
+            if shortcutRecorder != nil || privacyScreenActive { monitor.setRecording(true) }
             heldHandlers[action] = held
             controlMonitor = monitor
             lastErrors[action] = nil
@@ -576,29 +578,37 @@ final class GlobalHotKeyCenter {
         }
 
         references[action] = reference
+        bind(action, id: registrationID, configuration: configuration, onRelease: onRelease,
+             onCancel: onCancel, handler: handler)
+        lastErrors[action] = nil
+        DebugLog.log("registered \(action) hotkey as \(configuration.displayString)")
+        return true
+    }
+
+    private func bind(_ action: HotKeyAction, id registrationID: UInt32, configuration: HotKeyConfiguration,
+                      onRelease: (() -> Void)?, onCancel: @escaping () -> Void, handler: @escaping () -> Void) {
+        bindings[registrationID] = configuration
         if let onRelease {
             heldHandlers[action] = HeldHotKey(registrationID: registrationID, onPress: handler,
                                               onRelease: onRelease, onCancel: onCancel)
         } else {
             handlers[action] = handler
         }
-        lastErrors[action] = nil
-        DebugLog.log("registered \(action) hotkey as \(configuration.displayString)")
-        return true
     }
 
-    func setModifierRecording(_ recording: Bool) {
-        modifierRecording = recording
-        controlMonitor?.setRecording(recording || privacyScreenActive)
+    func setShortcutRecorder(_ recorder: ((HotKeyConfiguration) -> Void)?) {
+        shortcutRecorder = recorder
+        controlMonitor?.setRecording(recorder != nil || privacyScreenActive)
     }
 
     func setPrivacyScreenActive(_ active: Bool) {
         privacyScreenActive = active
         if active { heldHandlers.values.forEach { $0.cancel() } }
-        controlMonitor?.setRecording(active || modifierRecording)
+        controlMonitor?.setRecording(active || shortcutRecorder != nil)
     }
 
     func unregister(_ action: HotKeyAction) {
+        bindings[heldHandlers[action]?.registrationID ?? action.rawValue] = nil
         if action == .windowPlacement {
             controlMonitor?.stop()
             controlMonitor = nil
@@ -659,9 +669,24 @@ final class GlobalHotKeyCenter {
         return registered
     }
 
+    // Isolated fixture for the same dispatch path as Carbon, without registration.
+    static func forTesting(_ action: HotKeyAction, configuration: HotKeyConfiguration,
+                           onRelease: (() -> Void)? = nil, handler: @escaping () -> Void) -> GlobalHotKeyCenter {
+        let center = GlobalHotKeyCenter()
+        let id = onRelease == nil ? action.rawValue : center.nextHeldID
+        center.bind(action, id: id, configuration: configuration, onRelease: onRelease,
+                    onCancel: {}, handler: handler)
+        return center
+    }
+
     private func fire(id: UInt32, pressed: Bool) {
         // Also discard Carbon commands queued immediately before the shield.
         guard !privacyScreenActive else { return }
+        // Carbon consumes the press before the recorder's local event monitor.
+        if pressed, let shortcutRecorder, let binding = bindings[id] {
+            shortcutRecorder(binding)
+            return
+        }
         if let action = HotKeyAction(rawValue: id) {
             if pressed { handlers[action]?() }
         } else {
@@ -673,13 +698,9 @@ final class GlobalHotKeyCenter {
     /// fired. Used by the `UNSEEN_FIRE_HOTKEY` probe so an automated check can
     /// drive a real code path (e.g. open the panel) without synthesising
     /// keyboard events, which needs Accessibility permission of its own.
-    func fireForTesting(_ action: HotKeyAction) -> Bool {
-        if let held = heldHandlers[action] {
-            held.receive(pressed: true)
-            return true
-        }
-        guard let handler = handlers[action] else { return false }
-        handler()
+    func fireForTesting(_ action: HotKeyAction, pressed: Bool = true) -> Bool {
+        guard handlers[action] != nil || heldHandlers[action] != nil else { return false }
+        fire(id: heldHandlers[action]?.registrationID ?? action.rawValue, pressed: pressed)
         return true
     }
 
