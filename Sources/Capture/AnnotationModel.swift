@@ -341,6 +341,13 @@ final class AnnotationStore {
         return true
     }
 
+    /// Privacy regions are valid only for the frozen frame they were drawn on.
+    func discardUndonePrivacyMasks() {
+        guard redoStack.contains(where: \.isPrivacyMask) else { return }
+        redoStack.removeAll(where: \.isPrivacyMask)
+        onChange?()
+    }
+
     func removeAll() {
         guard !annotations.isEmpty || !redoStack.isEmpty else {
             counterHighWater = 0
