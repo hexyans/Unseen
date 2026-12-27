@@ -7,6 +7,22 @@ final class CaptureOverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    func installOverlay(_ view: CaptureOverlayView) {
+        contentView = view
+        initialFirstResponder = view
+        makeFirstResponder(view)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Before the first mouse-down AppKit can leave the panel itself as
+        // first responder. Use the view's normal, mode-aware Escape handling.
+        if event.keyCode == 53, firstResponder === self, let view = contentView as? CaptureOverlayView {
+            view.keyDown(with: event)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     override func orderOut(_ sender: Any?) {
         (contentView as? CaptureOverlayView)?.relinquishTrackingCursor()
         super.orderOut(sender)
@@ -360,8 +376,7 @@ final class CaptureOverlayController {
                 self?.cancel()
             }
 
-            panel.contentView = view
-            panel.makeFirstResponder(view)
+            panel.installOverlay(view)
             panel.orderFrontRegardless()
             // Explicitly place the panel above every other window in its level;
             // orderFrontRegardless alone can leave the surface ordered but not
