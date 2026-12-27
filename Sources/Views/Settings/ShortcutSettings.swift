@@ -45,7 +45,7 @@ extension SettingsView {
                         settings.setAnnotationToolConfiguration(updated, for: tool)
                     }
                 ),
-                defaultConfiguration: .annotationTool(tool),
+                defaultConfiguration: settings.defaultAnnotationToolConfiguration(tool),
                 // Overlay-local: there is no feature switch to gate it, and the
                 // overlay simply matches it while it is open.
                 isEnabled: true
@@ -140,8 +140,9 @@ extension SettingsView {
     /// never by alternating row fills, and never by a caption strip.
     private func hotKeyGroupCard(_ block: HotKeyGroup) -> some View {
         let bindings = shortcutBindings
+        let rows = block == .annotationTools ? settings.annotationShortcutRows : block.members
         return group(block.title, footer: hotKeyFooter(block)) {
-            ForEach(Array(block.members.enumerated()), id: \.element) { index, id in
+            ForEach(Array(rows.enumerated()), id: \.element) { index, id in
                 if index > 0 { GroupDivider() }
                 hotKeyRow(id, among: bindings)
             }
@@ -152,7 +153,7 @@ extension SettingsView {
     private func hotKeyFooter(_ block: HotKeyGroup) -> String {
         switch block {
         case .annotationTools:
-            "仅在截图时生效。框选前用数字键锁定比例，按 0 解锁。框选后按 1–9、0 选工具，自定义键位优先。"
+            "仅在截图时生效。框选前用数字键锁定比例，按 0 解锁。框选后默认按工具栏顺序用 1–9、0 选工具，自定义键位优先。"
         case .capture:
             "全局生效，无需辅助功能权限。"
         case .tools:

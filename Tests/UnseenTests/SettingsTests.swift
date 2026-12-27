@@ -13,6 +13,48 @@ struct SettingsTests {
         try body(AppSettings(defaults: defaults), defaults, suite)
     }
 
+    @Test func annotationDigitsFollowVisibleToolsAndRespectOverrides() throws {
+        try withSettings { settings, defaults, _ in
+            let codes = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+                         kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0]
+            let digits = codes.map { HotKeyConfiguration(keyCode: UInt32($0), modifiers: 0) }
+            let tools: [AnnotationTool] = [.move, .arrow, .rectangle, .line, .ellipse,
+                                          .pencil, .highlighter, .mosaic, .text, .note]
+            #expect(settings.annotationShortcutRows.compactMap(\.annotationTool) == tools + [.counter, .sticker])
+            for (tool, digit) in zip(tools, digits) {
+                #expect(settings.annotationToolConfiguration(tool) == digit)
+                #expect(settings.annotationTool(matching: digit) == tool)
+                #expect(AppSettings.registeredConfiguration(enabled: true, digit) == nil)
+            }
+            #expect(settings.annotationToolConfiguration(.counter) == .unbound)
+            #expect(settings.annotationToolConfiguration(.sticker) == .unbound)
+            let commandTwo = HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(cmdKey))
+            #expect(settings.annotationTool(matching: commandTwo) == nil)
+            settings.setAnnotationToolConfiguration(commandTwo, for: .arrow)
+            settings.setAnnotationToolConfiguration(.unbound, for: .rectangle)
+            settings.setAnnotationToolConfiguration(digits[4], for: .pencil)
+            let reopened = AppSettings(defaults: defaults)
+            #expect(reopened.annotationTool(matching: commandTwo) == .arrow)
+            #expect(reopened.annotationTool(matching: digits[1]) == nil)
+            #expect(reopened.annotationTool(matching: digits[2]) == nil)
+            #expect(reopened.annotationTool(matching: digits[4]) == .pencil)
+            #expect(reopened.annotationTool(matching: digits[5]) == nil)
+
+            reopened.restoreDefaultHotKey(.toolArrow)
+            reopened.annotation.toolOrder = ["unknown", "sticker", "sticker", "arrow", "move"]
+            reopened.annotation.hiddenTools = ["move", "sticker"]
+            #expect(reopened.annotationShortcutRows.first == .toolArrow)
+            #expect(reopened.annotationShortcutRows.last == .toolSticker)
+            #expect(reopened.hotKeyState(.toolArrow).configuration == digits[0])
+            #expect(reopened.annotationToolConfiguration(.move) == digits[1])
+            #expect(reopened.annotationToolConfiguration(.sticker) == .unbound)
+            #expect(reopened.annotationToolConfiguration(.rectangle) == .unbound)
+            reopened.restoreDefaultHotKeys()
+            #expect(reopened.annotationTool(matching: digits[2]) == .rectangle)
+            #expect(reopened.shortcuts.annotationToolHotKeys.isEmpty)
+        }
+    }
+
     @Test func factoryProfilePreservesExistingReleaseDefaults() throws {
         let url = try #require(Bundle.module.url(forResource: "Defaults-1.6.4", withExtension: "plist",
                                                  subdirectory: "Fixtures"))

@@ -2410,15 +2410,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         guard pressed.isAnnotationShortcut else { return false }
         if pressed.annotationDigitIndex != nil, !selectionBorder.hasSelection || selectionBorder.isCreatingSelection { return false }
 
-        var tool: AnnotationTool?
+        // An explicit binding wins, otherwise 0 first releases an active aspect lock.
+        let unlocksAspect = lockedAspect != nil && event.charactersIgnoringModifiers == "0"
+        let tool: AnnotationTool?
         if let settings {
-            tool = settings.annotationTool(matching: pressed)
+            tool = settings.annotationTool(matching: pressed, allowDefault: !unlocksAspect)
         } else {
-            tool = AnnotationTool.allCases.first { HotKeyConfiguration.annotationTool($0) == pressed }
-        }
-        // Explicit bindings win. Keep 0 available to release an active aspect lock.
-        if tool == nil, let index = pressed.annotationDigitIndex {
-            if lockedAspect != nil, event.charactersIgnoringModifiers == "0" { return false }
+            guard !unlocksAspect, let index = pressed.annotationDigitIndex else { return false }
             tool = AnnotationToolbarLayout.visibleTools.dropFirst(index).first
         }
         guard let tool else { return false }
@@ -2807,8 +2805,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard
 
-    // The main menu also binds ⌘1–4. A focused annotation canvas must get
-    // first refusal before the menu consumes a tool or history shortcut.
+    // The main menu owns ⌘1–4 unless the user assigned one to a tool.
+    // Give the focused canvas the first chance to handle custom shortcuts and history.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         interruptToolbarControlTap()
         if event.type == .keyDown, event.modifierFlags.contains(.command),

@@ -58,31 +58,24 @@ struct HotKeyConfiguration: Hashable, Sendable {
         Self(keyCode: UInt32(code), modifiers: UInt32(optionKey))
     }
 
-    static func annotationTool(_ tool: AnnotationTool) -> Self {
-        let code = switch tool {
-        case .move: kVK_ANSI_1
-        case .arrow: kVK_ANSI_2
-        case .rectangle: kVK_ANSI_3
-        case .ellipse: kVK_ANSI_4
-        case .line: kVK_ANSI_5
-        case .pencil: kVK_ANSI_6
-        case .highlighter: kVK_ANSI_7
-        case .mosaic: kVK_ANSI_8
-        case .text: kVK_ANSI_9
-        case .note: kVK_ANSI_0
-        case .counter: kVK_ANSI_Minus
-        case .sticker: kVK_ANSI_Equal
+    /// Top-row keys in toolbar order, with 0 following 9.
+    private static let annotationDigits = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
+        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0
+    ]
+
+    static func annotationTool(
+        _ tool: AnnotationTool, in visibleTools: [AnnotationTool] = AnnotationToolbarLayout.visibleTools
+    ) -> Self {
+        guard let index = visibleTools.firstIndex(of: tool), annotationDigits.indices.contains(index) else {
+            return .unbound
         }
-        return Self(keyCode: UInt32(code), modifiers: UInt32(cmdKey))
+        return Self(keyCode: UInt32(annotationDigits[index]), modifiers: 0)
     }
 
-    /// Top-row keys in toolbar order, with 0 following 9.
     var annotationDigitIndex: Int? {
         guard modifiers == 0 else { return nil }
-        return [
-            kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
-            kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0
-        ].firstIndex(of: Int(keyCode))
+        return Self.annotationDigits.firstIndex(of: Int(keyCode))
     }
 
     var isAnnotationShortcut: Bool { annotationDigitIndex != nil || KeyCodeFormatter.isUsableGlobalHotKey(modifiers) }

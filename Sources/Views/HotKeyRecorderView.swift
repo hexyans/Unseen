@@ -163,7 +163,7 @@ struct HotKeyRecorderView: View {
                 title: "默认",
                 height: NeutralControlMetrics.compactHeight,
                 width: 46,
-                help: defaultConfiguration.isBound
+                help: (isAnnotationTool ? defaultConfiguration.isAnnotationShortcut : defaultConfiguration.isBound)
                     ? "恢复默认快捷键（\(defaultConfiguration.displayString)）"
                     : "清除快捷键（这一项没有默认键位）"
             ) {
