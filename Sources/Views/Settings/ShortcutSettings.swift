@@ -93,11 +93,7 @@ extension SettingsView {
     /// `GroupHeader` + `GroupSlab` pair 通用 / 外观 / 截图 draw, so 快捷键 now
     /// reads as one of the settings pages rather than as a spreadsheet.
     var hotkeysTab: some View {
-        page(
-            "所有可绑定的快捷键，按「标注工具 / 截图 / 工具 / 应用」分成四组。"
-                + "标注工具键位只在截图覆盖层里生效；其余键位全局生效。未绑定显示灰色"
-                + "「快捷键」，点一下开始录制；「默认」恢复出厂键位。"
-        ) {
+        page {
             ForEach(visibleHotKeyGroups) { block in
                 hotKeyGroupCard(block)
             }
@@ -132,7 +128,7 @@ extension SettingsView {
     /// single-label capsule back, so both clearing paths are spelled out here
     /// instead of on every row. Secondary ink, one line, under the last card.
     private var hotKeyClearingHint: some View {
-        Text("想留空：点键位开始录制后按 Delete 清除，或右键点键位选择「清除快捷键」。")
+        Text("录制时按 Delete 或右键清除快捷键。")
             .font(.system(size: 11))
             .foregroundStyle(SupportingInk.text)
             .padding(.horizontal, 4)
@@ -156,13 +152,13 @@ extension SettingsView {
     private func hotKeyFooter(_ block: HotKeyGroup) -> String {
         switch block {
         case .annotationTools:
-            "框选前用数字键锁定宽高比，按 0 解锁。框选后按 1–9、0 依次选择工具栏前十个可见工具。自定义数字快捷键优先。"
+            "仅在截图时生效。框选前用数字键锁定比例，按 0 解锁。框选后按 1–9、0 选工具，自定义键位优先。"
         case .capture:
-            "全局键位，走系统 Hot Key API，不需要辅助功能权限。"
+            "全局生效，无需辅助功能权限。"
         case .tools:
-            "工具快捷键全局生效。快捷放置窗口支持单独按住 Control。"
+            "全局生效。快捷放置窗口可单独使用 Control。"
         case .application:
-            "全局键位，走系统 Hot Key API。"
+            "全局生效。"
         }
     }
 

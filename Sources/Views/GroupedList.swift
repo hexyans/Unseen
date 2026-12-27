@@ -1,16 +1,33 @@
 import AppKit
 import SwiftUI
 
-/// The visual language for the content area: grouped slabs of compact rows,
-/// the way iOS Settings (and the Egern app) do it — replacing the big
-/// block-per-action cards the app used before.
-///
-///     GroupHeader("快捷键")
-///     GroupSlab {
-///         GroupRow(symbol: "command", color: .indigo, title: "打开历史面板") {
-///             HotKeyRecorderView(…)
-///         }
-///     }
+private enum GroupMetrics {
+    static let inset: CGFloat = 14
+    static let icon: CGFloat = 26
+    static let gap: CGFloat = 11
+    static let textStart = inset + icon + gap
+}
+
+/// Detail groups sit on the window canvas. Only the backing is softened.
+struct DetailGroupSurface: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    let style: AppBackgroundStyle
+
+    func body(content: Content) -> some View {
+        let shape = HomeSurface(radius: Space.sm).shape
+        let increased = contrast == .increased
+        content
+            .clipShape(shape)
+            .background {
+                PanelBackground(
+                    shape: shape, style: style, wash: GlassWash.slab,
+                    stroke: increased ? SelectionStyle.stroke : .clear
+                )
+                .opacity(style == .solid && !increased ? 0.75 : 1)
+            }
+    }
+}
+
 struct GroupHeader: View {
     let title: String
 
@@ -20,8 +37,8 @@ struct GroupHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .font(HomeFont.label.weight(.semibold))
+            .foregroundStyle(HomeInk.secondary)
             .padding(.leading, 4)
             .padding(.bottom, 6)
     }
@@ -37,18 +54,7 @@ struct GroupSlab<Content: View>: View {
             VStack(spacing: 0) {
                 content
             }
-            .background {
-                PanelBackground(
-                    shape: RoundedRectangle(cornerRadius: 11, style: .continuous),
-                    style: AppearanceRuntime.backgroundStyle,
-                    wash: GlassWash.slab
-                )
-            }
-            // Rows highlight edge-to-edge, so the slab clips them: a hover wash
-            // on the first or last row would otherwise poke past the slab's
-            // rounded corner (a 7 pt row radius is "sharper" than the slab's
-            // 11 pt one).
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .modifier(DetailGroupSurface(style: AppearanceRuntime.backgroundStyle))
             .background {
                 GroupSlabMarker()
                     .frame(width: 1, height: 1)
@@ -57,10 +63,10 @@ struct GroupSlab<Content: View>: View {
 
             if let footer {
                 Text(footer)
-                    .font(.system(size: 11))
+                    .font(HomeFont.metadata)
                     // The footer explains what the slab does; at `.tertiary`
                     // it read as a smudge on the dark wash.
-                    .foregroundStyle(SupportingInk.text)
+                    .foregroundStyle(HomeInk.supporting)
                     .padding(.horizontal, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -86,9 +92,9 @@ final class GroupSlabMarkerView: NSView {
 struct GroupDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.07))
-            .frame(height: 1)
-            .padding(.leading, 50)
+            .fill(HomeInk.groupDivider)
+            .frame(height: HomeLayout.line)
+            .padding(.leading, GroupMetrics.textStart)
     }
 }
 
@@ -142,6 +148,7 @@ struct GroupRow<Trailing: View>: View {
     var action: (() -> Void)?
     @ViewBuilder var trailing: Trailing
     @Environment(\.usesAdaptiveSettingsRows) private var adaptive
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// A row earns hover feedback only when it can actually be operated:
     /// either the whole row is a button (`action`), or it carries a control in
@@ -152,12 +159,12 @@ struct GroupRow<Trailing: View>: View {
     }
 
     private var rowLabel: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: GroupMetrics.gap) {
             if let thumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 26, height: 26)
+                    .frame(width: GroupMetrics.icon, height: GroupMetrics.icon)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -169,14 +176,14 @@ struct GroupRow<Trailing: View>: View {
                 // only strong colour on screen is the current selection.
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(AppearanceRuntime.monochromeIcons
-                          ? AnyShapeStyle(Color.primary.opacity(0.13))
+                          ? AnyShapeStyle(Color.primary.opacity(contrast == .increased ? 0.13 : 0.07))
                           : AnyShapeStyle(color.gradient))
-                    .frame(width: 26, height: 26)
+                    .frame(width: GroupMetrics.icon, height: GroupMetrics.icon)
                     .overlay(
                         Image(systemName: symbol)
                             .font(.system(size: 13, weight: AppearanceRuntime.monochromeIcons ? .medium : .semibold))
                             .foregroundStyle(AppearanceRuntime.monochromeIcons
-                                             ? Color.primary.opacity(0.75)
+                                             ? HomeInk.groupIcon
                                              : Color.white)
                     )
                     .opacity(isEnabled ? 1 : 0.4)
@@ -184,13 +191,13 @@ struct GroupRow<Trailing: View>: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 13))
+                    .font(HomeFont.body)
                     .foregroundStyle(.primary)
                 if let subtitle {
                     Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .font(HomeFont.metadata)
+                        .foregroundStyle(HomeInk.secondary)
+                        .lineLimit(adaptive ? 2 : 1)
                 }
             }
 
@@ -198,13 +205,13 @@ struct GroupRow<Trailing: View>: View {
     }
 
     private var accessories: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: GroupMetrics.gap) {
             trailing
 
             if let value {
                 Text(value)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .font(HomeFont.label)
+                    .foregroundStyle(HomeInk.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -225,14 +232,14 @@ struct GroupRow<Trailing: View>: View {
                     accessories
                 }
             } else {
-                HStack(spacing: 11) {
+                HStack(spacing: GroupMetrics.gap) {
                     rowLabel
                     Spacer(minLength: 10)
                     accessories
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, GroupMetrics.inset)
         .padding(.vertical, subtitle == nil ? 9 : 7)
         .frame(minHeight: 40)
         .contentShape(Rectangle())

@@ -15055,6 +15055,43 @@ enum OverlaySelfTest {
                                     : ((simulated ?? 0) > 205 && (returned ?? 255) < 83)),
               "simulated=\(String(describing: simulated)) restored=\(String(describing: returned))")
 
+        // Compare the real separator to a palette swatch in the same color space.
+        // Keep this view mounted as the palette changes without a mode change.
+        let detail = NSHostingView(rootView: HStack(spacing: 0) {
+            GroupSlab {
+                Color.clear.frame(height: 12)
+                GroupDivider()
+                Color.clear.frame(height: 12)
+            }
+            .background(WindowMaterialTint(style: .solid))
+            HarborColors.day.border.frame(width: 12)
+            HarborColors.night.border.frame(width: 12)
+        })
+        detail.frame = CGRect(x: 0, y: 0, width: 160, height: 25)
+        for mode in [AppAppearanceTheme.Mode.light, .dark] {
+            settings.appearanceTheme = .init(mode: mode, palette: .standard)
+            let before = renderImage(of: detail)
+            settings.appearanceTheme.palette = .harbor
+            guard let before, let image = renderImage(of: detail) else {
+                check("theme: render detail group in \(mode)", false)
+                continue
+            }
+            let x = image.width / 2
+            let y = image.height / 2
+            let sample = image.width * (mode == .light ? 142 : 154) / 160
+            let line = pixel(image, x: x, y: y)
+            let reference = pixel(image, x: sample, y: y)
+            check("theme: the \(mode) detail divider matches its column border",
+                  line != nil && line?.r == reference?.r && line?.g == reference?.g && line?.b == reference?.b)
+            let old = pixel(before, x: x, y: y / 2)
+            let panel = pixel(image, x: x, y: y / 2)
+            settings.appearanceTheme.palette = .standard
+            let restored = renderImage(of: detail).flatMap { pixel($0, x: x, y: y / 2) }
+            check("theme: switching \(mode) palettes updates and restores the detail group",
+                  old != nil && panel != nil && old?.r != panel?.r && old?.r == restored?.r)
+        }
+        settings.appearanceTheme = .system
+
         let surface = GlassSurfaceContainer(frame: frame)
         surface.configure(cornerRadius: 12, style: .clear, interactive: false, tint: nil, backgroundStyle: .solid)
         window.contentView = surface
@@ -16904,7 +16941,7 @@ enum OverlaySelfTest {
         let pane: CGFloat = 538
         // SettingsView.page's horizontal padding. Quoted here only to place the
         // name column; the anchors themselves are measured.
-        let pagePadding: CGFloat = 22
+        let pagePadding = HomeLayout.columnInset
 
         let privacy = render(section: .privacy, groupID: PageGroupID.privacyScreen, width: pane, height: 860)
         check("privacy: settings show the shortcut, wallpapers and power controls",

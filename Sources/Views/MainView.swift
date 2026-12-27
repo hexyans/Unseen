@@ -84,7 +84,7 @@ struct MainView: View {
                 }
             }
             .font(HomeFont.caption)
-            .foregroundStyle(SupportingInk.text)
+            .foregroundStyle(HomeInk.supporting)
             .padding(.horizontal, Space.md)
             .padding(.top, Space.xs)
             .padding(.bottom, Space.sm)
@@ -134,7 +134,7 @@ struct MainView: View {
                         if selected {
                             Image(systemName: "chevron.right")
                                 .font(HomeFont.smallIcon.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(HomeInk.secondary)
                         }
                     }
                 }
@@ -151,7 +151,7 @@ struct MainView: View {
                 .font(HomeFont.caption)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(SupportingInk.text)
+            .foregroundStyle(HomeInk.supporting)
             .padding(.horizontal, Space.sm)
             .padding(.top, Space.xs)
             .padding(.bottom, Space.sm)
@@ -299,10 +299,10 @@ struct MainView: View {
     private func columnPlaceholder(symbol: String, title: String, subtitle: String? = nil) -> some View {
         VStack(spacing: Space.xs) {
             Spacer(minLength: 0)
-            Image(systemName: symbol).font(HomeFont.emptyState).foregroundStyle(.tertiary)
-            Text(title).font(HomeFont.body).foregroundStyle(.secondary)
+            Image(systemName: symbol).font(HomeFont.emptyState).foregroundStyle(HomeInk.hint)
+            Text(title).font(HomeFont.body).foregroundStyle(HomeInk.secondary)
             if let subtitle {
-                Text(subtitle).font(HomeFont.metadata).foregroundStyle(.tertiary)
+                Text(subtitle).font(HomeFont.metadata).foregroundStyle(HomeInk.hint)
             }
             Spacer(minLength: 0)
         }
@@ -345,8 +345,8 @@ struct MainView: View {
         VStack(spacing: Space.xs) {
             Image(systemName: "rectangle.on.rectangle")
                 .font(HomeFont.emptyState)
-                .foregroundStyle(.tertiary)
-            Text(text).foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.hint)
+            Text(text).foregroundStyle(HomeInk.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -376,7 +376,7 @@ private struct SidebarPinRow: View {
                     .font(HomeFont.pinTitle)
                 Text(pin.isVisible ? "显示中 · \(Int(pin.opacity * 100))%" : "已隐藏")
                     .font(HomeFont.pinDetail)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
             }
             Spacer(minLength: Space.xs)
             Button {

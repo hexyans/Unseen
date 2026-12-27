@@ -38,6 +38,7 @@ enum WindowPlacementInteractionTests {
     }
 
     private final class Surface: WindowPlacementSurface {
+        var keyWindow: NSWindow?
         var pointer: WindowPlacementPointer?
         var lastChoice: WindowPlacementChoice?
         var event: ((WindowPlacementInputEvent) -> Void)?
@@ -235,8 +236,8 @@ enum WindowPlacementInteractionTests {
         func pressControl(_ code: Int = kVK_Control) {
             gesture.receive(.flagsChanged, flags: .maskControl, modifierCode: code)
         }
-        func releaseControl() {
-            gesture.receive(.flagsChanged, flags: [], modifierCode: kVK_Control)
+        func releaseControl(_ code: Int = kVK_Control) {
+            gesture.receive(.flagsChanged, flags: [], modifierCode: code)
         }
         pressControl()
         releaseControl()
@@ -266,10 +267,94 @@ enum WindowPlacementInteractionTests {
         pressControl(kVK_RightControl)
         gesture.beginPendingHold()
         aim(95, 450)
-        releaseControl()
+        releaseControl(kVK_RightControl)
         await waitFor { next.writes > writesBefore }
         check("placement Control: the right Control key also commits the selected zone on release",
               next.frame == WindowPlacementZone.left.frame(in: visible))
+
+        // Only the fake surface sees this panel as key. Never order a window
+        // or register a hot key in these checks.
+        let panel = CaptureOverlayPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        let region = CGRect(x: 250, y: 200, width: 600, height: 400)
+        let canvas = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: false, rendersOffscreen: true)
+        let recording = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: false,
+                                           rendersOffscreen: true, recordingMode: true)
+        func holdControl(_ code: Int = kVK_Control) {
+            pressControl(code)
+            gesture.beginPendingHold()
+        }
+        func checkCapture(_ stage: String) {
+            let before = (access.lookups, surface.starts, feedbackCount)
+            holdControl()
+            check("placement Control: \(stage) leaves the window behind the capture panel alone",
+                  (access.lookups, surface.starts, feedbackCount) == before && surface.event == nil)
+            controller.cancel()
+            releaseControl()
+        }
+        surface.keyWindow = panel
+        panel.contentView = canvas
+        checkCapture("selection")
+        canvas.applySelectionForTesting(region)
+        checkCapture("annotation")
+        panel.contentView = recording
+        recording.applySelectionForTesting(region)
+        checkCapture("recording setup")
+
+        for mode in [WindowPlacementMode.held, .menu] {
+            let before = surface.starts
+            controller.begin(for: pid, mode: mode)
+            check("placement Control: explicit \(mode) is still available",
+                  surface.starts == before + 1 && surface.lastMode == mode)
+            controller.cancel()
+        }
+
+        recording.beginRecordingUI()
+        panel.ignoresMouseEvents = true
+        let beforeLive = surface.starts
+        holdControl(kVK_RightControl)
+        check("placement Control: click-through recording still permits placement",
+              surface.starts == beforeLive + 1 && surface.lastMode == .controlHeld)
+        controller.cancel()
+        releaseControl(kVK_RightControl)
+
+        // A capture can take focus after the passive preview opens. Check both
+        // a pointer update and a stationary pointer with no event until key-up.
+        panel.contentView = canvas
+        panel.ignoresMouseEvents = false
+        surface.keyWindow = nil
+        aim(1120, 450)
+        let priorStarts = surface.starts
+        let priorWrites = next.writes
+        holdControl()
+        surface.keyWindow = panel
+        surface.event?(.pointerMoved)
+        check("placement Control: moving over a newly focused capture cancels the old preview",
+              surface.starts == priorStarts + 1 && surface.event == nil)
+        controller.cancel()
+        releaseControl()
+
+        surface.keyWindow = nil
+        holdControl()
+        surface.keyWindow = panel
+        releaseControl()
+        check("placement Control: capture ends an existing preview on release",
+              surface.starts == priorStarts + 2 && surface.event == nil)
+        // A fresh hold should immediately place a different target. Wait for
+        // either write so a delayed commit to the first target cannot go unnoticed.
+        let fresh = Window()
+        access.focus = fresh
+        surface.keyWindow = NSPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        holdControl()
+        releaseControl()
+        await waitFor { next.writes != priorWrites || fresh.writes > 0 }
+        check("placement Control: only the new target moves after capture",
+              next.writes == priorWrites && fresh.frame == WindowPlacementZone.right.frame(in: visible)
+                && !panel.isVisible && !panel.isKeyWindow)
+        access.focus = next
+        surface.keyWindow = nil
+        panel.contentView = nil
 
         access.isTrusted = false
         let startsBefore = surface.starts

@@ -5,22 +5,18 @@ extension SettingsView {
     // MARK: - 外观
 
     var appearanceTab: some View {
-        page("选择明暗模式和配色，调整窗口材质、不透明度和图标。") {
+        page {
             if isSelected(PageGroupID.theme) { appearanceTopicGroup }
             if isSelected(PageGroupID.iconColour) { iconColourGroup }
         }
     }
 
     private var iconColourGroup: some View {
-        group(
-            "图标",
-            footer: "单色图标跟随界面配色，彩色图标按功能区分。"
-        ) {
+        group("图标") {
             GroupRow(
                 symbol: "paintbrush.fill",
                 color: .gray,
-                title: "配色",
-                subtitle: settings.monochromeIcons ? "单色，更克制" : "彩色，更好分辨"
+                title: "图标样式"
             ) {
                 NeutralSegmentedControl(
                     items: [true, false],
@@ -32,11 +28,8 @@ extension SettingsView {
     }
 
     private var appearanceTopicGroup: some View {
-        group(
-            "主题",
-            footer: Self.appearanceOpacityFooter
-        ) {
-            GroupRow(symbol: "circle.lefthalf.filled", color: .gray, title: "外观") {
+        group("主题") {
+            GroupRow(symbol: "circle.lefthalf.filled", color: .gray, title: "明暗模式") {
                 NeutralSegmentedControl(
                     items: AppAppearanceTheme.Mode.allCases,
                     selection: binding(\.appearanceTheme.mode),
@@ -55,8 +48,7 @@ extension SettingsView {
             GroupRow(
                 symbol: "square.on.square",
                 color: .blue,
-                title: "风格",
-                subtitle: settings.backgroundStyleValue.detail
+                title: "窗口背景"
             )
             HStack(spacing: 14) {
                 ForEach(AppBackgroundStyle.allCases) { style in
@@ -74,9 +66,6 @@ extension SettingsView {
 
             GroupDivider()
 
-            // TWO opacities, one per layer. Each label names its own layer, so
-            // the two rows can never be confused for each other:
-            //
             VStack(alignment: .leading, spacing: 12) {
                 opacitySlider(
                     label: Self.appearanceOpacityLabels[0],
@@ -93,17 +82,18 @@ extension SettingsView {
                 if isSolidBackground {
                     Text(Self.appearanceSolidOpacityNote)
                         .font(.system(size: 11))
-                        .foregroundStyle(SupportingInk.text)
+                        .foregroundStyle(HomeInk.supporting)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
             .padding(.bottom, 12)
+            .help(Self.appearanceOpacityFooter)
         }
     }
 
-    /// Solid backgrounds and panels ignore opacity sliders.
+    /// 风格 == 实色: no glass layer anywhere, so both sliders are meaningless.
     private var isSolidBackground: Bool {
         settings.backgroundStyleValue == .solid
     }
@@ -121,12 +111,12 @@ extension SettingsView {
                     .font(.system(size: 12, weight: .medium))
                 Text(detail)
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(HomeInk.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(Self.percentLabel(value.wrappedValue))
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(SupportingInk.text)
+                    .foregroundStyle(HomeInk.supporting)
             }
             AppearanceOpacitySlider(value: value, label: label, isEnabled: isEnabled)
                 .frame(height: 16)
@@ -140,13 +130,13 @@ extension SettingsView {
     /// without scraping SwiftUI text.
     static let appearanceOpacityLabels = ["背景不透明度", "板块不透明度"]
 
-    /// The 主题 card's footer: one sentence per slider, plus the 实色 caveat.
+    /// Additional context for the two controls, available on hover.
     static let appearanceOpacityFooter =
         "背景不透明度调整磨砂上的底色，板块不透明度调整卡片与列表。实色下两个滑条停用。"
 
     /// The line shown under the sliders while 风格 is 实色.
     static let appearanceSolidOpacityNote =
-        "实色下窗口和卡片始终不透明，两个滑条已禁用。"
+        "实色下已禁用不透明度调节。"
 }
 
 private struct MaterialPreview: View {
@@ -180,7 +170,7 @@ private struct MaterialPreview: View {
                 )
                 Text(style.title)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .foregroundStyle(selected ? Color.primary : HomeInk.secondary)
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .frame(height: 20)
@@ -195,5 +185,6 @@ private struct MaterialPreview: View {
         .onHover { hovering = $0 }
         .animation(SelectionStyle.hoverAnimation, value: hovering)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(style.detail)
     }
 }

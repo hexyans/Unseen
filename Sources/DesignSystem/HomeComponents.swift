@@ -8,7 +8,7 @@ struct HomeColumnHeader<Trailing: View>: View {
         HStack(spacing: Space.xs) {
             Text(title).font(HomeFont.heading).lineLimit(1)
             Spacer(minLength: Space.unit)
-            trailing().font(HomeFont.caption).foregroundStyle(.tertiary)
+            trailing().font(HomeFont.caption).foregroundStyle(HomeInk.hint)
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs)

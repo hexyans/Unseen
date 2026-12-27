@@ -52,7 +52,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
                 } label: {
                     Text(title(item))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.primary : HomeInk.secondary)
                         .lineLimit(1)
                         .padding(.horizontal, 8)
                         .frame(height: height)
@@ -74,7 +74,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
         .padding(2)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.055))
+                .fill(HomeInk.filter)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)

@@ -41,10 +41,8 @@ enum HomeLayout {
     static let glyph: CGFloat = 16
     static let fileIcon: CGFloat = 24
     static let navigationHeight = Space.xl + Space.unit
-    static let actionHeight = Space.xxl
-    static let capsuleHeight = actionHeight + 2 * plateInset
-    static let actionBarHeight = capsuleHeight + 2 * columnInset
-    static let previewHeaderHeight = capsuleHeight + 2 * columnInset
+    // Floating buttons occupy the full glass height. Only their highlights are inset.
+    static let capsuleHeight = Space.xxl
     static let searchHeight = Space.xxl
     static let rowGap = Space.xs
     static let historyTextStart = plateInset + Space.xs + thumbnail + rowGap
@@ -96,6 +94,9 @@ enum HomeInk {
         return AnyShapeStyle(.tertiary)
     }
     @MainActor static var secondary: Color { AppearanceRuntime.harbor?.secondary ?? .secondary }
+    @MainActor static var supporting: Color { AppearanceRuntime.harbor?.secondary ?? SupportingInk.text }
+    @MainActor static var groupIcon: Color { AppearanceRuntime.harbor?.secondary ?? .primary.opacity(0.75) }
+    @MainActor static var groupDivider: Color { AppearanceRuntime.harbor?.border ?? plateStroke }
     @MainActor static var columnStroke: Color { AppearanceRuntime.harbor?.border ?? .primary.opacity(0.10) }
     static let plateStroke = Color.primary.opacity(0.07)
     static let primaryAction = Color.primary.opacity(0.10)

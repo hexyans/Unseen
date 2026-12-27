@@ -111,7 +111,7 @@ struct HistoryPanel: View {
                     model.onRequestQuit?()
                 }
             }
-            .padding(HomeLayout.plateInset)
+            .padding(.horizontal, HomeLayout.plateInset)
             .modifier(FloatingGlassCapsule())
             .background {
                 ActionBarFrameReader(space: Self.actionBarSpace) { frame in
@@ -121,8 +121,7 @@ struct HistoryPanel: View {
                 }
             }
         }
-        .padding(.horizontal, Space.sm)
-        .padding(.vertical, Space.xs)
+        .padding(HomeLayout.columnInset)
         .coordinateSpace(.named(Self.actionBarSpace))
         // The blank stretches of this row drag the panel; the buttons on top
         // still receive their own clicks.
@@ -170,7 +169,7 @@ struct HistoryPanel: View {
         @Bindable var selection = model.selection
         return HStack(spacing: Space.xs) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.icon)
             TextField("搜索历史…", text: $selection.searchText)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
@@ -180,7 +179,7 @@ struct HistoryPanel: View {
                     searchFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                 }
                 .buttonStyle(.plain)
             }
@@ -230,9 +229,9 @@ struct HistoryPanel: View {
             Spacer()
             Image(systemName: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass")
                 .font(.system(size: 28))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(HomeInk.hint)
             Text(model.selection.searchText.isEmpty ? "还没有记录，复制点什么试试" : "没有匹配的记录")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.secondary)
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -242,7 +241,7 @@ struct HistoryPanel: View {
         HStack(spacing: Space.xs) {
             Text("\(model.history.totalCount) 条")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(HomeInk.secondary)
 
             Spacer()
 
@@ -253,7 +252,7 @@ struct HistoryPanel: View {
                 .font(.caption2)
                 // Keyboard help is not decoration: at `.tertiary` it sat at
                 // ~2.3:1 on the panel ground and disappeared first.
-                .foregroundStyle(SupportingInk.text)
+                .foregroundStyle(HomeInk.supporting)
 
             Spacer()
 
@@ -276,9 +275,12 @@ private struct PanelActionButton: View {
             Image(systemName: symbol)
                 .font(HomeFont.body.weight(.medium))
                 .foregroundStyle(.primary)
-                .frame(width: HomeLayout.actionHeight, height: HomeLayout.actionHeight)
-                .background(SelectionBackground(selected: active, hovered: hovering,
-                                                cornerRadius: HomeLayout.actionHeight / 2))
+                .frame(width: HomeLayout.capsuleHeight, height: HomeLayout.capsuleHeight)
+                .background {
+                    SelectionBackground(selected: active, hovered: hovering,
+                                        cornerRadius: HomeLayout.capsuleHeight / 2 - HomeLayout.plateInset)
+                        .padding(HomeLayout.plateInset)
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

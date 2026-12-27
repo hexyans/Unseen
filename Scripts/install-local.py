@@ -146,7 +146,7 @@ class RestartError(RuntimeError):
     """Installation succeeded, but the previous process could not be restarted."""
 
 
-def install(merged):
+def install(merged, *, restart=True):
     require(sys.platform == "darwin" and not os.environ.get("CI"), "Local macOS only")
     require(re.fullmatch(r"[0-9a-f]{40}", merged), "Pass the full merged commit SHA")
     require(re.fullmatch(r"(https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
@@ -166,7 +166,8 @@ def install(merged):
         source = Path(tmp) / "source"
         snapshot(sha, source)
         helper = Path(tmp) / "restart-local"
-        run("xcrun", "swiftc", source / "Scripts/restart-local.swift", "-o", helper)
+        if restart:
+            run("xcrun", "swiftc", source / "Scripts/restart-local.swift", "-o", helper)
         previous = fingerprint(APP)
         print(f"Building main {sha}", flush=True)
         # Keep any displaced bundle available for recovery if an exchange is interrupted.
@@ -175,7 +176,9 @@ def install(merged):
         try:
             expected = build(source, staged, previous[0])
             os.chown(staged, -1, APP.stat().st_gid)
-            instance = subprocess.check_output([helper, "identify", APP], text=True, timeout=10).strip()
+            instance = None
+            if restart:
+                instance = subprocess.check_output([helper, "identify", APP], text=True, timeout=10).strip()
             deploy(APP, staged, BACKUPS, previous, expected, check_tip)
         except BaseException:
             print(f"Inspect staging directory: {stage}", file=sys.stderr)
@@ -185,7 +188,9 @@ def install(merged):
               f"({info['CFBundleVersion']}), executable SHA-256 {expected[2]}", flush=True)
         # Never roll back a verified installation because a process declined to quit.
         try:
-            if instance:
+            if not restart:
+                print("Skipped restart (--no-restart). The new build takes effect on the next launch.")
+            elif instance:
                 subprocess.run([helper, "restart", APP, instance], check=True, timeout=45)
             else:
                 print("Unseen was not running. Kept it closed.")
@@ -198,11 +203,18 @@ def install(merged):
                 print(f"Staging cleanup failed at {stage}: {error}", file=sys.stderr)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("merged", help="full SHA of the merge commit on main")
+    parser.add_argument("--no-restart", dest="restart", action="store_false",
+                        help="leave any running copy untouched until the next launch")
+    args = parser.parse_args(argv)
+    install(args.merged, restart=args.restart)
+
+
+if __name__ == "__main__":
     try:
-        install(parser.parse_args().merged)
+        main()
     except RestartError as error:
         sys.exit(str(error))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:

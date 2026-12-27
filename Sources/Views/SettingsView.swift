@@ -17,25 +17,6 @@ struct SettingsToast {
     }
 }
 
-/// Vertical rhythm of a settings page header.
-///
-/// Every settings page draws the same big title / subtitle block, so the
-/// numbers live here instead of being repeated in `SettingsView.page` and
-/// `UsagePage` (which has its own copy of the same header). The previous
-/// values (top 4, title→subtitle 3, header→first group 20) put the title
-/// almost on the card's top edge — the 2026-10 polish pass lifted the whole
-/// block and evened out the three gaps.
-enum SettingsPageMetrics {
-    /// Space between the window's content edge and the big title.
-    static let headerTopPadding: CGFloat = 10
-    /// Title → subtitle. One step larger than the old 3 pt so the subtitle
-    /// does not read as part of the title.
-    static let headerTitleSpacing: CGFloat = 5
-    /// Subtitle → first group header. The group header already adds 6 pt of
-    /// its own bottom padding, so this is the visual gap above the first slab.
-    static let sectionSpacing: CGFloat = 22
-}
-
 /// Settings: one page per sidebar section. Each page is a scrolling stack of
 /// grouped slabs (see `GroupedList.swift`) rather than a `Form(.grouped)`, so
 /// the settings read exactly like the rest of the app's surfaces.
@@ -204,27 +185,16 @@ struct SettingsView: View {
 
     // MARK: - Page scaffolding
 
-    /// Big title + one-line description, the same header every other page uses.
-    func pageHeader(_ subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: SettingsPageMetrics.headerTitleSpacing) {
-            Text(section.title)
-                .font(.system(size: 26, weight: .bold))
-            Text(subtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// A titled slab: grey section header plus the rounded row container.
+    /// Keep subheadings that add context beyond the selected middle-column row.
     func group<Content: View>(
         _ title: String,
         footer: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            GroupHeader(title)
+            if section.pageGroups.first(where: { $0.id == groupID })?.title != title {
+                GroupHeader(title)
+            }
             GroupSlab(footer: footer) { content() }
         }
     }
@@ -248,23 +218,9 @@ struct SettingsView: View {
             .toggleStyle(NeutralSwitchStyle())
     }
 
-    /// The header and all selected groups share a continuous vertical scroll.
-    func page<Content: View>(
-        _ subtitle: String,
-        maxWidth: CGFloat? = 720,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        SettingsScrollView {
-            VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
-                pageHeader(subtitle)
-                content()
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, SettingsPageMetrics.headerTopPadding)
-            .padding(.bottom, 24)
-            .frame(maxWidth: maxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
+    /// Reset the content scroll position when the selected group changes.
+    func page<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HomeDetailPage(header: HomeDetailHeader(title: section.title, symbol: section.symbol), content: content)
         .id(groupID)
     }
 
