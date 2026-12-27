@@ -104,17 +104,22 @@ struct HomeDesignTests {
             return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
         }
         for item in [text, files] {
-            for showsActions in [true, false] {
+            for (showsActions, standalone) in [(true, false), (false, false), (true, true)] {
                 await Task.yield()
-                let preview = ClipPreviewView(model: model, item: item, showsActions: showsActions)
+                let preview = ClipPreviewView(
+                    model: model, item: item, showsActions: showsActions, drawsGlassChrome: standalone
+                )
                 let host = NSHostingView(rootView: preview)
                 host.frame = CGRect(x: 0, y: 0, width: 376, height: 460)
                 host.layoutSubtreeIfNeeded()
                 let scroll = try #require(scrollView(in: host))
                 let frame = scroll.convert(scroll.bounds, to: host)
                 let top = host.isFlipped ? frame.minY : host.bounds.height - frame.maxY
-                #expect(top == HomeLayout.previewHeaderHeight)
-                #expect(host.bounds.height - top - frame.height == (showsActions ? HomeLayout.actionBarHeight : 0))
+                // Only the standalone preview needs space above its glass header.
+                let topInset: CGFloat = standalone ? HomeLayout.columnInset : 0
+                #expect(top == topInset + 32 + HomeLayout.columnInset)
+                let toolbarHeight = 32 + 2 * HomeLayout.columnInset
+                #expect(host.bounds.height - top - frame.height == (showsActions ? toolbarHeight : 0))
             }
         }
     }
@@ -144,7 +149,7 @@ struct HomeDesignTests {
         longSource.sourceApp = String(repeating: "合成应用", count: 20)
         let metadata = PreviewMetadata(item: longSource).frame(width: 352)
         let header = NSHostingView(rootView: metadata.fixedSize())
-        #expect(header.fittingSize.height == HomeLayout.previewHeaderHeight)
+        #expect(header.fittingSize.height == 32)
         let bar = PreviewActionBar(model: model, item: item)
         let actions = NSHostingView(rootView: bar.buttons(compact: true).fixedSize())
         let regular = NSHostingView(rootView: bar.buttons(compact: false).fixedSize())
@@ -158,7 +163,7 @@ struct HomeDesignTests {
                 renderer.scale = 2
                 let cg = try #require(renderer.cgImage)
                 #expect(cg.width == Int(width * 2))
-                let height = HomeLayout.actionHeight + 2 * (HomeLayout.plateInset + HomeLayout.columnInset)
+                let height = 32 + 2 * HomeLayout.columnInset
                 #expect(cg.height == Int(height * 2))
             }
         }

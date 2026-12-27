@@ -146,14 +146,15 @@ enum SettingsScrollingSelfTest {
                       model.selection.selectedIndex == 1 && nearStart())
             }
             let drag = layout.dragArea
+            let buttonSize: CGFloat = 32
             check("quick clipboard: four buttons fit with symmetric edge insets",
-                  layout.buttonGroup.width == 4 * HomeLayout.actionHeight + 3 * Space.unit + 2 * HomeLayout.plateInset
+                  layout.buttonGroup.width == 4 * buttonSize + 3 * Space.unit + 2 * HomeLayout.plateInset
                     && layout.countCapsule.minX == Space.sm && layout.buttonGroup.maxX == host.bounds.width - Space.sm
                     && layout.buttonGroup.minY == Space.xs && layout.countCapsule.minY == Space.xs)
-            check("quick clipboard: equal height glass capsules leave a clear drag area",
-                  layout.countCapsule.height == HomeLayout.capsuleHeight
-                    && layout.buttonGroup.height == HomeLayout.capsuleHeight
-                    && drag.width > 0 && drag.height == HomeLayout.capsuleHeight
+            check("quick clipboard: 32 pt glass capsules leave a clear drag area",
+                  layout.countCapsule.height == buttonSize
+                    && layout.buttonGroup.height == buttonSize
+                    && drag.width > 0 && drag.height == buttonSize
                     && !drag.intersects(layout.countCapsule) && !drag.intersects(layout.buttonGroup))
             var crowded = layout
             crowded.countCapsule.size.width += drag.width

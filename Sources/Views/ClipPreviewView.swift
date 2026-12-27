@@ -22,9 +22,11 @@ struct ClipPreviewView: View {
     @State private var image: NSImage?
     var body: some View {
         // Keep the glass clear of scrolling text and interactive file rows.
-        // Each capsule owns its padding, including in the toolbar-free preview.
+        // The main window already insets all three columns from the top.
         VStack(spacing: 0) {
             PreviewMetadata(item: item)
+                .padding(.top, drawsGlassChrome ? HomeLayout.columnInset : 0)
+                .padding(.bottom, HomeLayout.columnInset)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             if showsActions {
                 PreviewActionBar(model: model, item: item)
@@ -192,7 +194,7 @@ struct PreviewMetadata: View {
             .modifier(FloatingGlassCapsule())
         }
         .lineLimit(1)
-        .padding(HomeLayout.columnInset)
+        .padding(.horizontal, HomeLayout.columnInset)
     }
 }
 
@@ -235,7 +237,7 @@ struct PreviewActionBar: View {
                 compact: compact, emphasized: item.pinned
             ) { model.history.togglePin(item) }
         }
-        .padding(HomeLayout.plateInset)
+        .padding(.horizontal, HomeLayout.plateInset)
         .modifier(FloatingGlassCapsule())
         .fixedSize(horizontal: true, vertical: false)
         .padding(HomeLayout.columnInset)
@@ -266,11 +268,12 @@ private struct PreviewActionButton: View {
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, compact && !emphasized ? Space.unit : Space.xs)
-            .frame(height: HomeLayout.actionHeight)
+            .frame(height: HomeLayout.capsuleHeight)
             .background {
                 Capsule(style: .continuous).fill(
                     isHovering ? SelectionStyle.fill : (emphasized ? SelectionStyle.hoverFill : Color.clear)
                 )
+                .padding(.vertical, HomeLayout.plateInset)
             }
             .contentShape(Capsule(style: .continuous))
         }
