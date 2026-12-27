@@ -10,6 +10,7 @@ final class HistorySelection {
     @ObservationIgnored private var older = HistoryIndex()
     private var olderMatches = HistoryIndex()
     private var loadedOlder = 0
+    @ObservationIgnored private var pendingSelection: (id: Int64, index: Int)?
     private(set) var searchTask: Task<Void, Never>?
     var isSearching: Bool { searchTask != nil }
     var hasMore: Bool { loadedOlder < olderMatches[filter].count }
@@ -18,10 +19,18 @@ final class HistorySelection {
     private(set) var items: [ClipItem] = []
     private var search = HistorySearch()
     var searchText: String = "" {
-        didSet { if searchText != oldValue { rebuildFiltered() } }
+        didSet {
+            guard searchText != oldValue else { return }
+            pendingSelection = nil
+            rebuildFiltered()
+        }
     }
     var filter: ClipFilter = .all {
-        didSet { if filter != oldValue { applyFilter() } }
+        didSet {
+            guard filter != oldValue else { return }
+            pendingSelection = nil
+            applyFilter()
+        }
     }
     private(set) var filteredItems: [ClipItem] = []
     private(set) var selectedIndex: Int = 0
@@ -35,6 +44,10 @@ final class HistorySelection {
     }
 
     func replaceItems(_ rows: [ClipItem], older: HistoryIndex = HistoryIndex(), database: Database? = nil) {
+        // A refresh must not jump back to page one when browsing older clips.
+        if selectedIndex >= search.count(for: filter), let selectedItem {
+            pendingSelection = (selectedItem.id, selectedIndex)
+        }
         self.database = database
         self.older = older
         items = rows
@@ -42,6 +55,7 @@ final class HistorySelection {
     }
 
     func reset() {
+        pendingSelection = nil
         searchText = ""
         filter = .all
         selectedIndex = 0
@@ -65,7 +79,7 @@ final class HistorySelection {
 
         // Never leave rows from a previous query selectable while scanning.
         olderMatches = HistoryIndex()
-        applyFilter()
+        applyFilter(restoreSelection: false)
         searchTask = Task.detached(priority: .userInitiated) { [weak self, older] in
             let result = Result { try older.searching(query, in: database) }
             await self?.finishSearch(result)
@@ -82,16 +96,28 @@ final class HistorySelection {
             olderMatches = matches
             applyFilter()
         case .failure(let error):
+            pendingSelection = nil
             reportError(error.localizedDescription)
         }
     }
 
-    private func applyFilter() {
+    private func applyFilter(restoreSelection: Bool = true) {
         loadedOlder = 0
         filteredItems = search.items(for: filter)
         if filteredItems.count < Self.pageSize { loadMore() }
-        // Keep the selection on a valid row.
-        selectedIndex = filteredItems.isEmpty ? 0 : min(selectedIndex, filteredItems.count - 1)
+        var target = selectedIndex
+        if restoreSelection, let previous = pendingSelection {
+            pendingSelection = nil
+            target = filteredItems.firstIndex { $0.id == previous.id }
+                ?? olderMatches[filter].firstIndex(of: previous.id).map { search.count(for: filter) + $0 }
+                ?? previous.index
+            while target >= filteredItems.count && hasMore {
+                let before = loadedOlder
+                loadMore()
+                if before == loadedOlder { break } // read failed
+            }
+        }
+        selectedIndex = filteredItems.isEmpty ? 0 : min(target, filteredItems.count - 1)
     }
 
     func loadMore() {
@@ -107,6 +133,7 @@ final class HistorySelection {
 
     func moveSelection(by delta: Int) {
         guard !filteredItems.isEmpty else { return }
+        pendingSelection = nil
         let next = selectedIndex + delta
         if next >= filteredItems.count { loadMore() }
         selectedIndex = min(max(next, 0), filteredItems.count - 1)
@@ -115,6 +142,7 @@ final class HistorySelection {
     /// Move the selection to a specific row (main window list clicks).
     func select(_ item: ClipItem) {
         guard let index = filteredItems.firstIndex(where: { $0.id == item.id }) else { return }
+        pendingSelection = nil
         selectedIndex = index
     }
 }

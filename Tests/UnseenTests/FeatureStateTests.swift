@@ -94,6 +94,41 @@ struct FeatureStateTests {
         #expect(selection.filteredItems.isEmpty && selection.count(for: .all) == 0)
     }
 
+    @Test func refreshingADeepSelectionKeepsItsRowUntilRemoved() async throws {
+        let db = try Database(path: ":memory:")
+        let now = Date()
+        for i in 1...1_002 {
+            try db.upsert(payload: ClipPayload(kind: .text, text: "sample \(i)", fileURLs: []), at: now)
+        }
+        let selection = HistorySelection()
+        func reload() throws {
+            let rows = try db.fetch(limit: HistorySelection.pageSize)
+            let index = try db.historyIndex(after: rows.count, retentionDays: 0, now: now)
+            selection.replaceItems(rows, older: index, database: db)
+        }
+        try reload()
+        selection.loadMore()
+        selection.loadMore()
+        #expect(selection.filteredItems.count == 1_002 && !selection.hasMore)
+        let item = selection.filteredItems[799]
+        selection.select(item)
+        try reload()
+        #expect(selection.selectedIndex == 799 && selection.selectedItem?.id == item.id)
+        selection.searchText = "sample"
+        await selection.searchTask?.value
+        selection.loadMore()
+        selection.select(item)
+        let first = try #require(selection.items.first)
+        try db.delete(ids: [first.id])
+        try reload()
+        await selection.searchTask?.value
+        #expect(selection.selectedIndex == 798 && selection.selectedItem?.id == item.id)
+        try db.delete(ids: [item.id])
+        try reload()
+        await selection.searchTask?.value
+        #expect(selection.selectedIndex == 798 && selection.selectedItem?.text == "sample 202")
+    }
+
     @Test func committedCopyRemainsVisibleWhenRetentionFails() throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
