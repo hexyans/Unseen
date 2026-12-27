@@ -179,7 +179,7 @@ final class AppContainer {
                 return
             }
 
-            alert.informativeText = "选择要恢复的录像。已封装的片段会保存为一个视频。"
+            alert.informativeText = "选择要恢复的录像。录屏失败满 1 小时后，未恢复的片段会自动删除。"
             let picker = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
             for candidate in candidates {
                 let name = RecordingNaming.fileName(date: candidate.file.date, format: candidate.file.format)
