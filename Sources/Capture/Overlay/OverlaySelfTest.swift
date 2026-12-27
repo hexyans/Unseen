@@ -17490,17 +17490,7 @@ enum OverlaySelfTest {
               buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == false
                   && buttons.first { $0.tool == .pencil }?.toolTip?.contains(base.displayString) == true
                   && HotKeyConflicts.conflictingIDs(in: duplicates).count == 2)
-        let pencil = HotKeyRecorderView(
-            keyCode: .constant(Int(base.keyCode)), modifiers: .constant(0),
-            defaultConfiguration: settings.defaultAnnotationToolConfiguration(.pencil),
-            isAnnotationTool: true, restoreAnnotationDefault: { settings.restoreDefaultHotKey(.toolPencil) }
-        )
-        pencil.applyDefault()
-        settings.annotation.toolOrder = ["pencil", "arrow", "move"]
-        check("annotation recorder: context-menu reset follows a later reorder",
-              settings.annotationToolConfiguration(.pencil).annotationDigitIndex == 0
-                  && settings.shortcuts.annotationToolHotKeys.isEmpty)
-        settings.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
+        settings.restoreDefaultHotKey(.toolPencil)
         let keys: [(HotKeyBindingID, AnnotationTool, Int, String?)] = [
             (.toolArrow, .arrow, cmdKey, "撤销"),
             (.toolRectangle, .rectangle, cmdKey | shiftKey, "重做"),

@@ -88,8 +88,6 @@ struct HotKeyRecorderView: View {
     var showsDefaultButton: Bool = true
     var isAnnotationTool: Bool = false
     var allowsControlOnly: Bool = false
-    /// A toolbar default follows its position. Restoring it must remove the override.
-    var restoreAnnotationDefault: (() -> Void)?
     var onChange: () -> Void = {}
 
     @State private var isRecording = false
@@ -216,7 +214,7 @@ struct HotKeyRecorderView: View {
             Button("恢复默认") {
                 applyDefault()
             }
-            .disabled(restoreAnnotationDefault == nil && defaultConfiguration == configuration)
+            .disabled(defaultConfiguration == configuration)
             Button("清除快捷键", role: .destructive) { clearBinding() }
                 .disabled(!isBound)
         }
@@ -337,14 +335,8 @@ struct HotKeyRecorderView: View {
         GlobalHotKeyCenter.shared.setModifierRecording(false)
     }
 
-    func applyDefault() {
-        if let restoreAnnotationDefault {
-            restoreAnnotationDefault()
-            stopRecording()
-            onChange()
-        } else {
-            record(defaultConfiguration, finish: stopRecording)
-        }
+    private func applyDefault() {
+        record(defaultConfiguration, finish: stopRecording)
     }
 
     private func clearBinding() {
