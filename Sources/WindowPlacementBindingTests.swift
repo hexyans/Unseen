@@ -1,8 +1,14 @@
 import AppKit
+import SwiftUI
 import Carbon.HIToolbox
 
 @MainActor
 enum WindowPlacementBindingTests {
+    @MainActor private final class MenuTarget: NSObject {
+        var count = 0
+        @objc func placeWindowFromMenu(_ sender: NSMenuItem) { count += 1 }
+    }
+
     static func run(_ check: (String, Bool) -> Void) {
         for symbol in [NavItem.windowResize.symbol, HotKeyBindingID.windowResize.symbol, HotKeyBindingID.windowPlacement.symbol] {
             check("window tools: \(symbol) renders visible symbol pixels", rendersSymbol(symbol))
@@ -69,6 +75,29 @@ enum WindowPlacementBindingTests {
         check("placement recorder: a key-down or click interrupts the Control candidate",
               !recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: []))
 
+        // Both keys report the same .control flag until the last one is up.
+        for first in [kVK_Control, kVK_RightControl] {
+            let other = first == kVK_Control ? kVK_RightControl : kVK_Control
+            for last in [first, other] {
+                let released = last == first ? other : first
+                var chord = ControlShortcutRecording()
+                let events: [(Int, NSEvent.ModifierFlags)] = [
+                    (first, .control), (other, .control), (released, .control), (last, []),
+                    (last, .control), (last, [])
+                ]
+                let results = events.map { code, flags in
+                    chord.releasedAlone(keyCode: UInt16(code), flags: flags)
+                }
+                check("placement recorder: two Controls do not bind, the next tap does, \(first) to \(last)",
+                      results == [false, false, false, false, false, true])
+            }
+        }
+        _ = recorder.releasedAlone(keyCode: UInt16(kVK_Control), flags: .control)
+        check("placement recorder: a release from a different Control cannot complete a tap",
+              !recorder.releasedAlone(keyCode: UInt16(kVK_RightControl), flags: []))
+
+        checkHeldKeys(check)
+
         let suite = "UnseenPlacementBindings-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             check("placement: isolated preferences are available", false)
@@ -113,11 +142,85 @@ enum WindowPlacementBindingTests {
         check("placement: upgraded custom menus keep existing order and hidden rows",
               Array(upgraded.prefix(4)) == [.ocr, .windowResize, .windowPlacement, .keyDisplay] &&
                   saved.isMenuBarEntryHidden(.windowResize) && saved.isMenuBarEntryHidden(.ocr))
-        let item = menuItem(saved)
+        // Dispatch only to a detached status menu with a local target.
+        let target = MenuTarget()
+        let menu = AppMenuBuilder.statusMenu(settings: saved, target: target)
+        let item = menu.items.first { $0.action == #selector(AppDelegate.placeWindowFromMenu(_:)) }
         check("placement: the status command names its bound gesture",
-              item?.action == #selector(AppDelegate.placeWindowFromMenu(_:)) &&
-                  item?.keyEquivalent == "" && item?.keyEquivalentModifierMask == [] &&
+              item?.keyEquivalent == "⌃" && item?.keyEquivalentModifierMask == [] && item?.badge == nil &&
                   item?.toolTip?.contains("⌃ Control") == true)
+
+        func matches(_ menu: NSMenu, _ key: String, _ flags: NSEvent.ModifierFlags) -> Bool? {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: key,
+                                               charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(kVK_ANSI_6))
+            else { return nil }
+            return menu.performKeyEquivalent(with: event)
+        }
+        check("placement: ordinary keys and Control chords pass through the gesture hint",
+              matches(menu, "6", []) == false && matches(menu, "^", .shift) == false &&
+                  matches(menu, "6", .control) == false && target.count == 0)
+        check("placement: a literal Control glyph does not invoke the command",
+              matches(menu, "⌃", []) == false && target.count == 0)
+        if let item { menu.performActionForItem(at: menu.index(of: item)) }
+        check("placement: selecting the menu command still places once", target.count == 1)
+        saved.windowPlacementHotKeyKeyCode = kVK_ANSI_6
+        saved.windowPlacementHotKeyModifiers = controlKey
+        let rebound = AppMenuBuilder.statusMenu(settings: saved, target: target)
+        check("placement: a configured Control chord still invokes the command",
+              matches(rebound, "6", .control) == true && target.count == 2)
+    }
+
+    private static func checkHeldKeys(_ check: (String, Bool) -> Void) {
+        let control = UInt16(kVK_Control)
+        func key(_ code: Int, _ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = [],
+                 repeating: Bool = false) -> NSEvent {
+            let text = code == kVK_ANSI_K ? "k" : "j"
+            return NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                                    isARepeat: repeating, keyCode: UInt16(code))!
+        }
+        var tap = ControlShortcutRecording()
+        func pressed() { _ = tap.releasedAlone(keyCode: control, flags: .control) }
+        func released() -> Bool { tap.releasedAlone(keyCode: control, flags: []) }
+        let down = key(kVK_ANSI_K, .keyDown)
+        let up = key(kVK_ANSI_K, .keyUp)
+        let repeated = key(kVK_ANSI_K, .keyDown, flags: .control, repeating: true)
+        var finishes = 0
+        let slot = HotKeyRecorderView(keyCode: .constant(0), modifiers: .constant(0), allowsControlOnly: true)
+        func press(_ event: NSEvent) {
+            if tap.keyChanged(event) { _ = slot.handleKeyDown(event) { finishes += 1 } }
+        }
+
+        for keyFirst in [true, false] {
+            press(down)
+            pressed()
+            if keyFirst { tap.keyChanged(up) }
+            check("placement recorder: no Control tap with K held, K released first=\(keyFirst)", !released())
+            if !keyFirst { tap.keyChanged(up) }
+            pressed()
+            check("placement recorder: fresh tap works after both releases", released())
+        }
+        press(down)
+        pressed()
+        press(repeated)
+        check("placement recorder: a repeat with new modifiers cannot bind ⌃K", finishes == 0 && !released())
+        tap.keyChanged(up)
+        pressed()
+        check("placement recorder: one release clears a repeated key", released())
+
+        press(down)
+        press(key(kVK_ANSI_J, .keyDown))
+        tap.keyChanged(up)
+        pressed()
+        check("placement recorder: J remains down after K is up", !released())
+        tap.reset()
+        pressed()
+        check("placement recorder: a new session forgets held keys", released())
+        pressed()
+        let beforeChord = finishes
+        press(key(kVK_ANSI_K, .keyDown, flags: .control))
+        check("placement recorder: an intentional ⌃K still commits once", finishes == beforeChord + 1 && !released())
     }
 
     private static func rendersSymbol(_ symbol: String) -> Bool {

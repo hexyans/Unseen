@@ -275,6 +275,31 @@ struct PrivacyScanTests {
         }
     }
 
+    @Test(arguments: [1, 2, 6], [0.0, 0.97])
+    func highResolutionFieldKeepsAMarginOnlyInBlankColumns(gap: Int, neighborGray: Double) throws {
+        let c = try context()
+        let ink = CGRect(x: 160, y: 22, width: 264, height: 36)
+        let before = ink.offsetBy(dx: -ink.width - CGFloat(gap), dy: 0)
+        let after = ink.offsetBy(dx: ink.width + CGFloat(gap), dy: 0)
+        c.setFillColor(gray: 0, alpha: 1)
+        c.fill(ink)
+        // Even an antialiased neighbor below the normal ink threshold stops expansion.
+        c.setFillColor(gray: neighborGray, alpha: 1)
+        c.fill([before, after])
+        let image = try #require(c.makeImage())
+        let line = CGRect(x: 54, y: 17, width: 480, height: 46)
+        // Vision's word box can start inside a narrow first digit. The closest
+        // blank column then leaves only one pixel between the edge and the ink.
+        let boxes = SensitiveTextBounds.boxes(in: "电话13912345678收到", line: line, image: image) { _ in
+            ink.insetBy(dx: 2, dy: 0)
+        }
+        let mask = try #require(boxes.first)
+        let margin = CGFloat(min(gap, 3))
+        #expect(mask.minX == ink.minX - margin)
+        #expect(mask.maxX == ink.maxX + margin)
+        #expect(!mask.intersects(before) && !mask.intersects(after))
+    }
+
     @Test func wordBoxIncludingSpacesLeavesRoomAroundConjunction() throws {
         let c = try context()
         c.setFillColor(gray: 0, alpha: 1)

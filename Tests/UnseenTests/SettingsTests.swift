@@ -20,6 +20,7 @@ struct SettingsTests {
             from: Data(contentsOf: url), format: nil
         ) as? [String: Any])
         profile["captureShadowStyle"] = "light"
+        profile["autoPrivacyScan"] = false
         profile["privacyWallpaper"] = "automatic"
         profile["privacyRequiresAuthentication"] = false
         profile["privacyHidesCursor"] = true
@@ -101,6 +102,34 @@ struct SettingsTests {
         }
     }
 
+    @Test func autoPrivacyScanIsOptInAndSurvivesBackupAndReset() throws {
+        try withSettings { settings, defaults, _ in
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let backup = root.appendingPathComponent("settings.plist")
+            let capture = settings.capture
+            #expect(!capture.autoPrivacyScan)
+            capture.autoPrivacyScan = true
+            #expect(AppSettings(defaults: defaults).capture.autoPrivacyScan)
+            try settings.writePreferences(to: backup)
+            settings.resetAll()
+            #expect(!capture.autoPrivacyScan)
+            try settings.readPreferences(from: backup)
+            #expect(capture.autoPrivacyScan)
+            capture.autoPrivacyScan = false
+            #expect(!AppSettings(defaults: defaults).capture.autoPrivacyScan)
+
+            let invalid = ["autoPrivacyScan": "yes"]
+            try PropertyListSerialization.data(fromPropertyList: invalid, format: .xml, options: 0).write(to: backup)
+            #expect(throws: (any Error).self) { try settings.readPreferences(from: backup) }
+            #expect(!capture.autoPrivacyScan)
+            defaults.set("yes", forKey: "autoPrivacyScan")
+            let reopened = AppSettings(defaults: defaults)
+            #expect(!reopened.capture.autoPrivacyScan)
+            #expect(reopened.exportPreferences()["autoPrivacyScan"] as? Bool == false)
+        }
+    }
+
     @Test func disablingShadowsPreservesStyleAcrossRestarts() throws {
         try withSettings { settings, defaults, _ in
             settings.capture.shadowStyle = .dark
@@ -163,9 +192,9 @@ struct SettingsTests {
             }
 
             let held = try row("放置")
-            #expect(held.keyEquivalent.isEmpty && held.keyEquivalentModifierMask.isEmpty)
-            #expect(held.badge?.stringValue == "按住 ⌃")
-            #expect(held.toolTip?.contains("Control") == true)
+            #expect(held.keyEquivalent == "⌃" && held.keyEquivalentModifierMask.isEmpty)
+            #expect(held.badge == nil)
+            #expect(held.toolTip == "按住 ⌃ Control，松开放置窗口")
             let initial = try row("画中画")
             #expect(initial.keyEquivalent == "t" && initial.keyEquivalentModifierMask == .option)
 
@@ -191,7 +220,9 @@ struct SettingsTests {
             settings.restoreDefaultHotKey(.camera)
             settings.restoreDefaultHotKey(.windowPlacement)
             #expect(try row("画中画").keyEquivalent == "t")
-            #expect(try row("放置").badge?.stringValue == "按住 ⌃")
+            let restored = try row("放置")
+            #expect(restored.keyEquivalent == "⌃" && restored.keyEquivalentModifierMask.isEmpty)
+            #expect(restored.badge == nil && restored.toolTip == held.toolTip)
         }
     }
 
