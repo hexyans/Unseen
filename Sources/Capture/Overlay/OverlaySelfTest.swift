@@ -19486,7 +19486,10 @@ enum OverlaySelfTest {
                 let activeDeadline = await RecordingRecovery.menuDeadline(in: registry)
                 check("recovery: \(format.rawValue) menu visibility (active)", activeDeadline == nil)
                 let active = await RecordingRecovery.pending(in: registry)
-                check("recovery: \(format.rawValue) never offers a writer whose lease is held", live != nil && active.isEmpty)
+                let later = Date(timeIntervalSinceNow: 7200)
+                _ = await RecordingRecovery.cleanExpired(in: registry, now: { later })
+                check("recovery: \(format.rawValue) never offers or expires a writer whose lease is held",
+                      live != nil && active.isEmpty && files.fileExists(atPath: session.workingURL.path))
                 live = nil
 
                 try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3601)], ofItemAtPath: session.workingURL.path)
@@ -19507,7 +19510,10 @@ enum OverlaySelfTest {
                 check("recovery: \(format.rawValue) can read fragments after its writer was killed",
                       candidate.file.id == session.id && candidate.duration >= 20 && candidate.duration < 27,
                       "duration=\(candidate.duration)")
-                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                _ = await RecordingRecovery.cleanExpired(in: registry, now: { later })
+                check("recovery: \(format.rawValue) choosing a clip reserves it across the deadline",
+                      files.fileExists(atPath: session.workingURL.path))
+                let recovered = try await RecordingRecovery.recover(candidate)
                 let artifact = directory.appendingPathComponent("recovered-fragments.\(format.fileExtension)")
                 if files.fileExists(atPath: artifact.path) { try files.removeItem(at: artifact) }
                 try files.copyItem(at: recovered.url, to: artifact)
@@ -19539,7 +19545,7 @@ enum OverlaySelfTest {
                 withExtendedLifetime(lease) {}
             }
             if let candidate = await RecordingRecovery.pending(in: registry).first {
-                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                let recovered = try await RecordingRecovery.recover(candidate)
                 let asset = AVURLAsset(url: recovered.url)
                 let video = try await asset.loadTracks(withMediaType: .video)
                 let audio = try await asset.loadTracks(withMediaType: .audio)
@@ -19574,22 +19580,100 @@ enum OverlaySelfTest {
             let recent = try interrupted(age: 600)
             let paused = try interrupted(age: 7200, failed: true)
             let latest = await RecordingRecovery.menuDeadline(in: registry)
-            let mixed = await RecordingRecovery.pending(in: registry)
-            let failedClip = mixed.first { $0.file.id == paused.id }
-            check("recovery: a save failure after a long pause gets its own hour",
-                  latest == failedClip?.expiresAt && (latest ?? .distantPast) >= now.addingTimeInterval(3599))
-            check("recovery: mixed entries only list unexpired fragments and preserve older files",
-                  Set(mixed.map(\.file.id)) == [recent.id, paused.id]
-                    && files.fileExists(atPath: expired.workingURL.path)
-                    && files.fileExists(atPath: registry.appendingPathComponent(expired.id.uuidString).path))
-            guard let failedClip else { return }
-            _ = try await RecordingRecovery.recover(failedClip, in: registry)
+            let cleanup = await RecordingRecovery.cleanExpired(in: registry)
+            check("recovery: cleanup waits for the earliest remaining deadline",
+                  cleanup == now.addingTimeInterval(3000))
+            do {
+                let mixed = await RecordingRecovery.pending(in: registry)
+                let failedClip = mixed.first { $0.file.id == paused.id }
+                check("recovery: a save failure after a long pause gets its own hour",
+                      latest == failedClip?.expiresAt && (latest ?? .distantPast) >= now.addingTimeInterval(3599))
+                check("recovery: mixed entries only list unexpired fragments",
+                      Set(mixed.map(\.file.id)) == [recent.id, paused.id])
+                guard let failedClip else { return }
+                _ = try await RecordingRecovery.recover(failedClip)
+            }
             let remaining = await RecordingRecovery.menuDeadline(in: registry)
             check("recovery: removing the latest failure restores the earlier deadline without extending it",
                   remaining == now.addingTimeInterval(3000))
+            check("recovery: storage maintenance removes only the expired failed recording",
+                  !files.fileExists(atPath: expired.workingURL.path)
+                    && !files.fileExists(atPath: registry.appendingPathComponent(expired.id.uuidString).path)
+                    && files.fileExists(atPath: recent.workingURL.path))
+            try await runRecordingExpiryTests(fixtures: fixtures, sandbox: sandbox)
         } catch {
             check("recovery: finalize a crashed recording from disk", false, error.localizedDescription)
         }
+    }
+
+    private static func runRecordingExpiryTests(fixtures: URL, sandbox: URL) async throws {
+        let files = FileManager.default
+        let registry = sandbox.appendingPathComponent("expiry")
+        let volume = sandbox.appendingPathComponent("volume")
+        let offline = sandbox.appendingPathComponent("offline")
+        try files.createDirectory(at: volume, withIntermediateDirectories: false)
+        let failure = Date(timeIntervalSince1970: 1_700_000_000)
+        let deadline = failure.addingTimeInterval(3600)
+        for format in RecordingFormat.allCases {
+            let file = RecordingFile(directory: volume, date: failure.addingTimeInterval(-7200), format: format)
+            let entry = registry.appendingPathComponent(file.id.uuidString)
+            let tracks = RecordingAudioSource.allCases.map { file.audioURL(for: $0) }
+            let temporary = [file.workingURL] + tracks
+            let saved = file.suggestedURL
+            try Data([42]).write(to: saved)
+            do {
+                let lease = try RecordingRecovery.register(file, in: registry)
+                defer { withExtendedLifetime(lease) {} }
+                try files.copyItem(at: fixtures.appendingPathComponent("separate.\(format.fileExtension)"), to: file.workingURL)
+                for source in RecordingAudioSource.allCases {
+                    let name = "separate.\(format.fileExtension)-\(source.rawValue).mp4"
+                    try files.copyItem(at: fixtures.appendingPathComponent(name), to: file.audioURL(for: source))
+                }
+                // A legacy receipt has no marker. A paused recording can have
+                // a last frame much older than the actual save failure.
+                let anchor: URL
+                if format == .mp4 {
+                    anchor = file.workingURL
+                } else {
+                    try files.setAttributes([.modificationDate: file.date], ofItemAtPath: file.workingURL.path)
+                    lease.markFailed()
+                    anchor = entry.appendingPathComponent("failed")
+                }
+                try files.setAttributes([.modificationDate: failure], ofItemAtPath: anchor.path)
+            }
+            let scheduled = await RecordingRecovery.cleanExpired(in: registry, now: { deadline.addingTimeInterval(-1) })
+            check("recovery: \(format.rawValue) keeps the movie and both tracks at 59:59",
+                  scheduled == deadline && temporary.allSatisfy { files.fileExists(atPath: $0.path) })
+            try files.moveItem(at: volume, to: offline)
+            _ = await RecordingRecovery.cleanExpired(in: registry, now: { deadline })
+            check("recovery: \(format.rawValue) an absent volume keeps the receipt for retry",
+                  files.fileExists(atPath: entry.appendingPathComponent("record.json").path))
+            try files.moveItem(at: offline, to: volume)
+            _ = await RecordingRecovery.cleanExpired(in: registry, now: { deadline })
+            let preserved = try Data(contentsOf: saved) == Data([42])
+            check("recovery: \(format.rawValue) expires the clip and audio at 60:00 without touching the saved file",
+                  preserved && !files.fileExists(atPath: entry.path)
+                    && temporary.allSatisfy { !files.fileExists(atPath: $0.path) })
+        }
+
+        let timed = RecordingFile(directory: volume, date: failure, format: .mov)
+        do {
+            let lease = try RecordingRecovery.register(timed, in: registry)
+            try files.copyItem(at: fixtures.appendingPathComponent("crashed.mov"), to: timed.workingURL)
+            try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3599.5)],
+                                    ofItemAtPath: timed.workingURL.path)
+            withExtendedLifetime(lease) {}
+        }
+        let cleanup = RecordingRecoveryCleanup(in: registry)
+        cleanup.refresh()
+        cleanup.refresh()
+        for _ in 0..<200 {
+            if !files.fileExists(atPath: timed.workingURL.path) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        withExtendedLifetime(cleanup) {}
+        check("recovery: expiry runs without opening a menu",
+              !files.fileExists(atPath: timed.workingURL.path))
     }
 
     private static func runRecordingWindowFilterTests() {
