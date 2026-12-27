@@ -118,13 +118,28 @@ struct FeatureStateTests {
         await selection.searchTask?.value
         selection.loadMore()
         selection.select(item)
-        let first = try #require(selection.items.first)
-        try db.delete(ids: [first.id])
+        let neighbor = selection.filteredItems[798]
+        try db.delete(ids: [neighbor.id])
         try reload()
+        #expect(selection.selectedItem == nil)
         await selection.searchTask?.value
         #expect(selection.selectedIndex == 798 && selection.selectedItem?.id == item.id)
+        try reload()
+        let clicked = selection.filteredItems[7]
+        selection.select(clicked)
+        await selection.searchTask?.value
+        #expect(selection.selectedItem?.id == clicked.id)
+        selection.loadMore()
+        selection.select(item)
+        try reload()
+        selection.moveSelection(by: 1)
+        await selection.searchTask?.value
+        #expect(selection.selectedItem?.id == selection.items.first?.id)
+        selection.loadMore()
+        selection.select(item)
         try db.delete(ids: [item.id])
         try reload()
+        #expect(selection.selectedItem == nil)
         await selection.searchTask?.value
         #expect(selection.selectedIndex == 798 && selection.selectedItem?.text == "sample 202")
     }

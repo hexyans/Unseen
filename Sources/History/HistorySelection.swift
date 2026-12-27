@@ -104,9 +104,15 @@ final class HistorySelection {
     private func applyFilter(restoreSelection: Bool = true) {
         loadedOlder = 0
         filteredItems = search.items(for: filter)
+        if !restoreSelection, pendingSelection != nil {
+            // The previous row has not been verified yet. In particular, Return
+            // must never activate an unrelated row from the partial results.
+            selectedIndex = -1
+            return
+        }
         if filteredItems.count < Self.pageSize { loadMore() }
-        var target = selectedIndex
-        if restoreSelection, let previous = pendingSelection {
+        var target = max(0, selectedIndex)
+        if let previous = pendingSelection {
             pendingSelection = nil
             target = filteredItems.firstIndex { $0.id == previous.id }
                 ?? olderMatches[filter].firstIndex(of: previous.id).map { search.count(for: filter) + $0 }
