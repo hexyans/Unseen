@@ -1160,7 +1160,6 @@ enum OverlaySelfTest {
         let settings = AppSettings(defaults: defaults)
         let overlay = makeOverlay(settings: settings)
         overlay.applySelectionForTesting(CGRect(x: 200, y: 200, width: 400, height: 300))
-        // The toolbar puts line before ellipse, unlike the fixed Command shortcuts.
         let visible = overlay.toolbarToolFramesForTesting().map(\.tool)
         check("tool hotkey: the default toolbar has ten numbered positions", visible.count >= 10)
         for (digit, tool) in zip([1, 2, 3, 4, 5, 6, 7, 8, 9, 0], visible) {
@@ -1168,10 +1167,12 @@ enum OverlaySelfTest {
             check("tool hotkey: bare \(digit) selects \(tool.title)", overlay.currentToolForTesting == tool)
         }
         do {
-            let hidden = AnnotationToolbarLayout.hidden
-            let order = AnnotationToolbarLayout.order
-            defer { AnnotationToolbarLayout.rebuild(hidden: hidden, order: order) }
-            AnnotationToolbarLayout.rebuild(hidden: [.move], order: [.move, .pencil, .arrow])
+            defer {
+                settings.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
+                settings.annotation.hiddenTools = []
+            }
+            settings.annotation.toolOrder = ["arrow", "pencil", "move"]
+            settings.annotation.hiddenTools = AnnotationTool.allCases.filter { ![.pencil, .move].contains($0) }.map(\.rawValue)
             overlay.keyDown(with: digitEvent(1))
             check("tool hotkey: 1 selects the first visible tool after reordering",
                   overlay.currentToolForTesting == .pencil)
@@ -1194,6 +1195,14 @@ enum OverlaySelfTest {
         locked.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 300, y: 250)))
         locked.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: 300, y: 250)))
         check("tool hotkey: a square crop retains its lock", locked.lockedAspectForTesting == 1)
+        settings.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_0), modifiers: 0), for: .arrow
+        )
+        locked.keyDown(with: digitEvent(0))
+        check("tool hotkey: explicitly assigning zero still takes priority",
+              locked.lockedAspectForTesting == 1 && locked.currentToolForTesting == .arrow)
+        settings.restoreDefaultHotKey(.toolArrow)
+        locked.keyDown(with: digitEvent(1))
         locked.keyDown(with: digitEvent(0))
         check("tool hotkey: first zero releases the lock without changing tools",
               locked.lockedAspectForTesting == nil && locked.currentToolForTesting == .move)
@@ -1226,11 +1235,14 @@ enum OverlaySelfTest {
             keyEvent(keyCode: digitEvent(digit).keyCode, modifiers: .command, characters: String(digit))
         }
         for (digit, tool) in digits {
+            let custom = HotKeyConfiguration(keyCode: UInt32(digitEvent(digit).keyCode), modifiers: UInt32(cmdKey))
+            settings.setAnnotationToolConfiguration(custom, for: tool)
             overlay.keyDown(with: commandDigit(digit))
             check("tool hotkey: selected region maps ⌘\(digit) to \(tool.title)",
                   overlay.currentToolForTesting == tool && overlay.lockedAspectForTesting == nil)
         }
 
+        settings.resetAnnotationToolHotKeys()
         // Explicit bindings take precedence over the toolbar position.
         settings.setAnnotationToolConfiguration(
             HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_5), modifiers: 0), for: .pencil
@@ -1238,7 +1250,9 @@ enum OverlaySelfTest {
         overlay.keyDown(with: digitEvent(5))
         check("tool hotkey: a custom bare digit selects a tool inside the crop", overlay.currentToolForTesting == .pencil)
         settings.setAnnotationToolConfiguration(.unbound, for: .pencil)
-        overlay.keyDown(with: commandDigit(2))
+        overlay.keyDown(with: digitEvent(2))
+        overlay.keyDown(with: digitEvent(6))
+        check("tool hotkey: a cleared tool does not accept its positional digit", overlay.currentToolForTesting == .arrow)
         let crop = overlay.selectionRectForTesting
         overlay.keyDown(with: digitEvent(5))
         check("tool hotkey: clearing the override restores the fifth tool without changing the crop",
@@ -1246,11 +1260,13 @@ enum OverlaySelfTest {
                   && overlay.lockedAspectForTesting == nil)
         settings.resetAnnotationToolHotKeys()
         overlay.keyDown(with: commandDigit(6))
-        check("tool hotkey: resetting restores ⌘6 for the pencil", overlay.currentToolForTesting == .pencil)
+        check("tool hotkey: resetting drops the custom ⌘6", overlay.currentToolForTesting == .ellipse)
+        overlay.keyDown(with: digitEvent(6))
+        check("tool hotkey: resetting restores 6 for the pencil", overlay.currentToolForTesting == .pencil)
 
         let shot = makeOverlay(settings: settings)
         shot.applySelectionForTesting(CGRect(x: 360, y: 240, width: 720, height: 440))
-        shot.keyDown(with: commandDigit(2))
+        shot.keyDown(with: digitEvent(2))
         let canvas = TestCanvasView(frame: CGRect(origin: .zero, size: canvasSize))
         canvas.addSubview(shot)
         shot.layoutSubtreeIfNeeded()
@@ -11235,7 +11251,7 @@ enum OverlaySelfTest {
         }
         check(
             "hotkeys: 标注工具 导出 / 导入 carries an unbound tool slot",
-            !settings.annotationToolConfiguration(.arrow).isBound,
+            settings.annotationToolConfiguration(.arrow) == .unbound,
             "config=\(settings.annotationToolConfiguration(.arrow).displayString)"
         )
         try? FileManager.default.removeItem(at: toolBackupURL)
@@ -17465,6 +17481,26 @@ enum OverlaySelfTest {
         let buttons = toolbar.subviews.compactMap { $0 as? CaptureToolbarToolButton }
         check("annotation toolbar: the default shortcut is advertised",
               buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == true)
+        settings.setAnnotationToolConfiguration(base, for: .pencil)
+        toolbar.setToolShortcuts(settings: settings)
+        let duplicates = [HotKeyBindingID.toolArrow, .toolPencil].map {
+            HotKeyBinding(id: $0.rawValue, title: $0.title, configuration: settings.hotKeyState($0).configuration, isEnabled: true)
+        }
+        check("annotation toolbar: only the explicit winner advertises a duplicate digit",
+              buttons.first { $0.tool == .arrow }?.toolTip?.contains(base.displayString) == false
+                  && buttons.first { $0.tool == .pencil }?.toolTip?.contains(base.displayString) == true
+                  && HotKeyConflicts.conflictingIDs(in: duplicates).count == 2)
+        let pencil = HotKeyRecorderView(
+            keyCode: .constant(Int(base.keyCode)), modifiers: .constant(0),
+            defaultConfiguration: settings.defaultAnnotationToolConfiguration(.pencil),
+            isAnnotationTool: true, restoreAnnotationDefault: { settings.restoreDefaultHotKey(.toolPencil) }
+        )
+        pencil.applyDefault()
+        settings.annotation.toolOrder = ["pencil", "arrow", "move"]
+        check("annotation recorder: context-menu reset follows a later reorder",
+              settings.annotationToolConfiguration(.pencil).annotationDigitIndex == 0
+                  && settings.shortcuts.annotationToolHotKeys.isEmpty)
+        settings.annotation.toolOrder = AppSettings.defaultAnnotationToolOrder
         let keys: [(HotKeyBindingID, AnnotationTool, Int, String?)] = [
             (.toolArrow, .arrow, cmdKey, "撤销"),
             (.toolRectangle, .rectangle, cmdKey | shiftKey, "重做"),
@@ -17543,10 +17579,14 @@ enum OverlaySelfTest {
               focused && !route(commandDigit(2)) && target.visits == ["2"])
         target.visits.removeAll()
         overlay.applySelectionForTesting(rect)
+        check("annotation menu: factory defaults leave command digits with the menu after selection",
+              !route(commandDigit(2)) && target.visits == ["2"] && overlay.currentToolForTesting == .move)
         for (offset, tool) in [AnnotationTool.move, .arrow, .rectangle, .ellipse, .line].enumerated() {
             target.visits.removeAll()
             overlay.selectToolForTesting(.pencil)
             let digit = offset + 1
+            let custom = HotKeyConfiguration(keyCode: UInt32(digitEvent(digit).keyCode), modifiers: UInt32(cmdKey))
+            settings.setAnnotationToolConfiguration(custom, for: tool)
             check("annotation menu: ⌘\(digit) selects \(tool.rawValue) before navigation",
                   route(commandDigit(digit)) && overlay.currentToolForTesting == tool && target.visits.isEmpty)
         }
@@ -17635,7 +17675,7 @@ enum OverlaySelfTest {
         for mode in ["window", "record", "scroll"] {
             let other = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: false, rendersOffscreen: true,
                                            startsInWindowPick: mode == "window", scrollMode: mode == "scroll",
-                                           recordingMode: mode == "record")
+                                           recordingMode: mode == "record", settings: settings)
             panel.contentView = other
             panel.makeFirstResponder(other)
             other.applySelectionForTesting(rect)
@@ -17742,12 +17782,12 @@ enum OverlaySelfTest {
         check("toolbar: losing the key window cancels a pending tap",
               panelView.isToolbarVisibleForTesting && !panel.isVisible && !panel.isKeyWindow)
 
-        let digit = digitEvent(2)
+        let digit = digitEvent(3)
         panelView.keyDown(with: digit)
         panelView.flagsChanged(with: flagsEvent(.control))
         let release = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: .control,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-            context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: digit.keyCode)!
+            context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: digit.keyCode)!
         panel.sendEvent(release)
         panelView.flagsChanged(with: flagsEvent([]))
         check("toolbar: releasing a previously held key interrupts Control", panelView.isToolbarVisibleForTesting)
@@ -17756,13 +17796,13 @@ enum OverlaySelfTest {
         panel.contentView = held
         panel.makeFirstResponder(held)
         panel.sendEvent(digit)
-        check("toolbar: the panel delivers the initial digit to the canvas", held.currentToolForTesting == .arrow)
+        check("toolbar: the panel delivers the initial digit to the canvas", held.currentToolForTesting == .rectangle)
         held.flagsChanged(with: flagsEvent(.control))
         held.flagsChanged(with: flagsEvent([]))
         check("toolbar: releasing Control before a held key keeps tools visible", held.isToolbarVisibleForTesting)
         panel.sendEvent(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-            context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: digit.keyCode)!)
+            context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: digit.keyCode)!)
         held.flagsChanged(with: flagsEvent(.control))
         held.flagsChanged(with: flagsEvent([]))
         check("toolbar: Control works again when the held key is up", held.isToolbarSuppressedForTesting)
@@ -22757,7 +22797,7 @@ enum OverlaySelfTest {
               visibleBar() != nil && overlay.isToolbarVisibleForTesting && overlay.style(for: .rectangle) == editedCustomStyle)
         select(.move)
         check("style bar: returning to move hides the subtoolbar", visibleBar() == nil)
-        overlay.keyDown(with: keyEvent(keyCode: digitEvent(3).keyCode, modifiers: .command, characters: "3"))
+        overlay.keyDown(with: digitEvent(3))
         check("style bar: an annotation shortcut opens the same tool and accessory",
               overlay.currentToolForTesting == .rectangle && visibleBar() != nil)
 
@@ -22918,6 +22958,12 @@ enum OverlaySelfTest {
         check("toolbar preferences: secondary-click options honor which tools were checked",
               options.contains(AnnotationTool.sticker.title) && !options.contains(AnnotationTool.arrow.title)
               && options.contains("另存为…"))
+        check("toolbar preferences: settings use only the visible positions",
+              reopened.annotationToolConfiguration(.sticker).annotationDigitIndex == 0
+                  && reopened.annotationToolConfiguration(.arrow) == .unbound)
+        reopened.setAnnotationToolConfiguration(
+            HotKeyConfiguration(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(cmdKey)), for: .arrow
+        )
         few.keyDown(with: keyEvent(keyCode: digitEvent(2).keyCode, modifiers: .command, characters: "2"))
         check("toolbar preferences: a hidden tool's shortcut still works without changing the strip",
               few.currentToolForTesting == .arrow && few.toolbarToolFramesForTesting().map(\.tool) == custom)
