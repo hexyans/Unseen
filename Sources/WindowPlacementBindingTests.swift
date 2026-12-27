@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Carbon.HIToolbox
 
 @MainActor
@@ -66,6 +67,8 @@ enum WindowPlacementBindingTests {
         check("placement recorder: a release from a different Control cannot complete a tap",
               !recorder.releasedAlone(keyCode: UInt16(kVK_RightControl), flags: []))
 
+        checkHeldKeys(check)
+
         let suite = "UnseenPlacementBindings-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else {
             check("placement: isolated preferences are available", false)
@@ -115,6 +118,58 @@ enum WindowPlacementBindingTests {
               item?.action == #selector(AppDelegate.placeWindowFromMenu(_:)) &&
                   item?.keyEquivalent == "" && item?.keyEquivalentModifierMask == [] &&
                   item?.toolTip?.contains("⌃ Control") == true)
+    }
+
+    private static func checkHeldKeys(_ check: (String, Bool) -> Void) {
+        let control = UInt16(kVK_Control)
+        func key(_ code: Int, _ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = [],
+                 repeating: Bool = false) -> NSEvent {
+            let text = code == kVK_ANSI_K ? "k" : "j"
+            return NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                                    windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                                    isARepeat: repeating, keyCode: UInt16(code))!
+        }
+        var tap = ControlShortcutRecording()
+        func pressed() { _ = tap.releasedAlone(keyCode: control, flags: .control) }
+        func released() -> Bool { tap.releasedAlone(keyCode: control, flags: []) }
+        let down = key(kVK_ANSI_K, .keyDown)
+        let up = key(kVK_ANSI_K, .keyUp)
+        let repeated = key(kVK_ANSI_K, .keyDown, flags: .control, repeating: true)
+        var finishes = 0
+        let slot = HotKeyRecorderView(keyCode: .constant(0), modifiers: .constant(0), allowsControlOnly: true)
+        func press(_ event: NSEvent) {
+            if tap.keyChanged(event) { _ = slot.handleKeyDown(event) { finishes += 1 } }
+        }
+
+        for keyFirst in [true, false] {
+            press(down)
+            pressed()
+            if keyFirst { tap.keyChanged(up) }
+            check("placement recorder: no Control tap with K held, K released first=\(keyFirst)", !released())
+            if !keyFirst { tap.keyChanged(up) }
+            pressed()
+            check("placement recorder: fresh tap works after both releases", released())
+        }
+        press(down)
+        pressed()
+        press(repeated)
+        check("placement recorder: a repeat with new modifiers cannot bind ⌃K", finishes == 0 && !released())
+        tap.keyChanged(up)
+        pressed()
+        check("placement recorder: one release clears a repeated key", released())
+
+        press(down)
+        press(key(kVK_ANSI_J, .keyDown))
+        tap.keyChanged(up)
+        pressed()
+        check("placement recorder: J remains down after K is up", !released())
+        tap.reset()
+        pressed()
+        check("placement recorder: a new session forgets held keys", released())
+        pressed()
+        let beforeChord = finishes
+        press(key(kVK_ANSI_K, .keyDown, flags: .control))
+        check("placement recorder: an intentional ⌃K still commits once", finishes == beforeChord + 1 && !released())
     }
 
     private static func rendersSymbol(_ symbol: String) -> Bool {
