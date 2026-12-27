@@ -5,17 +5,31 @@ import SwiftUI
 /// A Control chord can also be recorded here. Commit Control alone only when
 /// its release closes a press that no other key or mouse button interrupted.
 struct ControlShortcutRecording {
-    private var candidate = false
+    private enum Phase {
+        case idle, pressed(UInt16), chord
+    }
+    private var phase = Phase.idle
 
     mutating func releasedAlone(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
-        let isControl = keyCode == kVK_Control || keyCode == kVK_RightControl
         let held = flags.intersection([.control, .shift, .option, .command, .function])
-        let complete = isControl && held.isEmpty && candidate
-        candidate = isControl && held == .control
-        return complete
+        if held.contains(.control) {
+            // AppKit reports .control until both keys are up. An intervening
+            // modifier change must never rearm a tap on the first release.
+            let isControl = keyCode == kVK_Control || keyCode == kVK_RightControl
+            if case .idle = phase, isControl, held == .control {
+                phase = .pressed(keyCode)
+            } else {
+                phase = .chord
+            }
+            return false
+        }
+
+        defer { phase = .idle }
+        guard case .pressed(let down) = phase else { return false }
+        return held.isEmpty && keyCode == down
     }
 
-    mutating func interrupt() { candidate = false }
+    mutating func interrupt() { phase = .idle }
 }
 
 /// Click-to-record control for a global hotkey.
