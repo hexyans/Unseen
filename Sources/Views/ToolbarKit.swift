@@ -66,6 +66,7 @@ struct NeutralSegmentedControl<Item: Hashable>: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .onHover { hovering in
                     hovered = hovering ? item : (hovered == item ? nil : hovered)
                 }
@@ -587,6 +588,7 @@ struct SegmentedPillBar<Item: Hashable & Identifiable>: View {
                         .contentShape(Capsule(style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
             }
         }
@@ -747,9 +749,10 @@ struct CapsuleSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(HomeFont.metadata)
-                        .foregroundStyle(HomeInk.icon)
+                        .foregroundStyle(HomeInk.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
             }
         }
         .padding(.horizontal, Space.xs)

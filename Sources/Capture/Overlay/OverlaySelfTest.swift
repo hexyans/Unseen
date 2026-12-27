@@ -14958,7 +14958,7 @@ enum OverlaySelfTest {
               Set(rows) == expectedRows && rows.count == expectedRows.count)
         let host = NSHostingView(rootView: MainView(model: model, navigation: nav))
         let frame = CGRect(x: 0, y: 0, width: 1060, height: 680)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = MainWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.frame = frame
@@ -15054,6 +15054,30 @@ enum OverlaySelfTest {
                 && (system == .aqua ? ((simulated ?? 255) < 83 && (returned ?? 0) > 205)
                                     : ((simulated ?? 0) > 205 && (returned ?? 255) < 83)),
               "simulated=\(String(describing: simulated)) restored=\(String(describing: returned))")
+
+        // Use the same hidden window to check both the SwiftUI sidebar and
+        // the resolved AppKit background when Harbor follows the system.
+        let backgroundChange = NotificationCenter.default.addObserver(
+            forName: .backgroundStyleDidChange, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { window.applyBackgroundStyle(.solid) }
+        }
+        settings.appearanceTheme = .harborSystem
+        let initialHarbor = mainBackground()
+        NSApp.appearance = NSAppearance(named: system == .aqua ? .darkAqua : .aqua)
+        try? await Task.sleep(for: .milliseconds(35))
+        let oppositeHarbor = mainBackground()
+        let oppositeCanvas = window.backgroundColor
+        NSApp.appearance = nil
+        try? await Task.sleep(for: .milliseconds(35))
+        NotificationCenter.default.removeObserver(backgroundChange)
+        check("theme: Harbor follows and restores the system appearance in one window",
+              settings.appearanceTheme == .harborSystem && AppearanceRuntime.overrideAppearance == nil
+                && oppositeHarbor != nil && oppositeHarbor == harbor && oppositeHarbor != initialHarbor
+                && initialHarbor != nil && mainBackground() == initialHarbor)
+        check("theme: Harbor notifies the AppKit shell of both system changes",
+              oppositeCanvas == (system == .aqua ? HarborColors.night : HarborColors.day).canvas
+                && window.backgroundColor == (system == .aqua ? HarborColors.day : HarborColors.night).canvas)
 
         // Compare the real separator to a palette swatch in the same color space.
         // Keep this view mounted as the palette changes without a mode change.

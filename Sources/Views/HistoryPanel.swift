@@ -182,6 +182,7 @@ struct HistoryPanel: View {
                         .foregroundStyle(HomeInk.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
             }
         }
         .padding(.horizontal, Space.sm)
