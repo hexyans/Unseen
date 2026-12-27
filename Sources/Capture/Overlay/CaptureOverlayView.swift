@@ -1541,11 +1541,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
            event.modifierFlags.contains(.shift),
            !selectionBorder.hasSelection {
             if !usesInjectedWindowCandidates { refreshCandidateWindowsIfStale() }
-            if let target = pickWindowUnderPoint(point).pick?.candidate {
-                // The composer only accepts isolated windows, just like multi-window mode.
-                if candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
-                    toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
-                }
+            let target = pickWindowUnderPoint(point).pick?.candidate
+            // The composer only accepts isolated windows, just like multi-window mode.
+            if let target, candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
+                toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
+            }
+            // A Shift-drag on empty space must not create a hidden crop behind the selected windows.
+            if target != nil || !windowSelection.windows.isEmpty {
                 suppressMouseUp = true
                 return
             }
@@ -2448,7 +2450,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     // Only new, user-selected crops start a review. Layout, moves and resizes
     // must leave an applied or cancelled review alone.
     private func scanPrivacyIfEnabled() {
-        guard settings?.capture.autoPrivacyScan == true, mode == .region,
+        guard settings?.capture.autoPrivacyScan == true, mode == .region, windowSelection.windows.isEmpty,
               !selectionBorder.isCreatingSelection, !autoConfirmOnSelectionEnd, !windowConfirmationOnly else { return }
         scanPrivacy()
     }

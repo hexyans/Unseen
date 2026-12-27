@@ -21,8 +21,8 @@ struct AutoPrivacyScanTests {
         try body(settings)
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
-        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: 0,
                                         windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 
@@ -36,17 +36,19 @@ struct AutoPrivacyScanTests {
                                       charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
     }
 
-    private func select(_ view: CaptureOverlayView, from a: CGPoint, to b: CGPoint) throws {
-        view.mouseDown(with: try mouse(.leftMouseDown, a))
-        if a != b { view.mouseDragged(with: try mouse(.leftMouseDragged, b)) }
+    private func select(_ view: CaptureOverlayView, from a: CGPoint, to b: CGPoint,
+                        flags: NSEvent.ModifierFlags = []) throws {
+        view.mouseDown(with: try mouse(.leftMouseDown, a, flags))
+        if a != b { view.mouseDragged(with: try mouse(.leftMouseDragged, b, flags)) }
         #expect(review(in: view) == nil)
-        view.mouseUp(with: try mouse(.leftMouseUp, b))
+        view.mouseUp(with: try mouse(.leftMouseUp, b, flags))
     }
 
     @Test func dragPreviewsOnlyNewSelectionsAndKeepsManualReview() throws {
         try withSettings { settings in
             let view = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: true,
                                           rendersOffscreen: true, settings: settings)
+            view.onConfirm = { _, _, _ in Issue.record("Review must not export the capture") }
             try select(view, from: start, to: end)
             let preview = try #require(review(in: view))
             #expect(!view.isToolbarVisibleForTesting && !view.isIndicatorVisibleForTesting)
@@ -127,6 +129,26 @@ struct AutoPrivacyScanTests {
             #expect(review(in: view) == nil && view.isToolbarVisibleForTesting)
             #expect(view.performMoreMenuForTesting(title: "智能打码…"))
             #expect(review(in: view) != nil)
+            view.cancelOperation(nil)
+        }
+    }
+
+    @Test func shiftSelectedWindowsKeepReturnAfterDraggingFromEmptySpace() throws {
+        try withSettings { settings in
+            let view = CaptureOverlayView(frame: screen, mode: .region, showCrosshair: false,
+                                          rendersOffscreen: true, settings: settings)
+            view.setWindowPickCandidatesForTesting([window])
+            var confirmed: [CGWindowID] = []
+            view.onWindowsConfirmed = { confirmed = $0.map { $0.0 } }
+            try select(view, from: start, to: start, flags: .shift)
+            #expect(view.selectedWindowIDsForTesting == [71])
+            try select(view, from: CGPoint(x: 10, y: 10), to: end, flags: .shift)
+            #expect(review(in: view) == nil)
+            #expect(view.committedRect == nil)
+            view.pressReturnForTesting()
+            #expect(confirmed == [71])
+            try select(view, from: start, to: end)
+            #expect(view.selectedWindowIDsForTesting.isEmpty && review(in: view) != nil)
             view.cancelOperation(nil)
         }
     }
