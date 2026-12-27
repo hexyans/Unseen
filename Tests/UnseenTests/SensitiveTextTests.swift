@@ -74,6 +74,11 @@ struct SensitiveTextTests {
         check("请发给 ‘o’neil @ example . org’ 或 Ａ＆Ｂ＠ｅｘａｍｐｌｅ．ｏｒｇ！",
               ["o’neil @ example . org", "Ａ＆Ｂ＠ｅｘａｍｐｌｅ．ｏｒｇ"])
         check("From: <a'b&c@example.org> (d@example.org)", ["a'b&c@example.org", "d@example.org"])
+        for separator in ["&", "＆", " &", " & ", "& ", "'"] {
+            check("alice@example.org\(separator)bob@example.net", ["alice@example.org", "bob@example.net"])
+        }
+        check("alice@example.org&team.o’neil&demo@example.net", ["alice@example.org", "team.o’neil&demo@example.net"])
+        check("'alice@example.org'&'bob@example.net'", ["alice@example.org", "bob@example.net"])
         check("O'Neil & team, meet @ noon.", [])
     }
 
@@ -85,6 +90,13 @@ struct SensitiveTextTests {
         check("🔑［QWER］ is your OTP. Verification code: (AZBY).", ["QWER", "AZBY"])
         check("ABCD是您的登录验证码。 WXYZ is your one-time code.", ["ABCD", "WXYZ"])
         check("OTP is [ZXCV] and 验证码：【A2CD】", ["ZXCV", "A2CD"])
+        check("HERE IS YOUR OTP: 123456", ["123456"])
+        check("THIS IS YOUR VERIFICATION CODE: 123456", ["123456"])
+        check("HERE is your OTP: [AZBY].", ["AZBY"])
+        check("THIS IS YOUR OTP.", [])
+        check("[THIS] is your OTP. OTP: HERE", ["THIS", "HERE"])
+        check("CODE IS YOUR OTP: 123456", ["123456"])
+        check("ABCD is your OTP: do not share.", ["ABCD"])
         check("验证码：[ ABCD ]，( 123456 ) is your OTP.", ["ABCD", "123456"])
         for text in ["OTP: expired.", "OTP is [sent]", "This is your verification code.",
                      "Time is your OTP.", "验证码已发送", "验证码：[ABCDEFghi]", "10:20 is your OTP."] {
