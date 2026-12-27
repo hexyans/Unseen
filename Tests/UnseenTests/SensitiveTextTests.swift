@@ -138,6 +138,14 @@ struct SensitiveTextTests {
         check("HERE] IS YOUR OTP: 123456", ["123456"])
         check("THIS] IS YOUR OTP.", [])
         check("TQWER］ IS your message.", [])
+        check("Notice: ISPECTRUM］ is your OTP.", ["SPECTRUM"])
+        check("提示： LLETTERIS」 is your OTP.", ["LETTERIS"])
+        for text in ["[IMPORTANT] Is your OTP safe?", "[IABCDEFGH] is your OTP.",
+                     "［ LABCDEFGH ］ is your OTP.", "【  ISPECTRUM】是你的验证码。",
+                     "noticeISPECTRUM] is your OTP.", "A-LLANGELOP] is your OTP.",
+                     "ORDER_LLETTERIS] is your OTP.", "ID5IBROADWAY] is your OTP."] {
+            check(text, [])
+        }
         // The same word appears in a status and a code. Mask the second occurrence only.
         let text = "OTP: VALID UNTIL 10:20. Your OTP: [VALID]."
         let expected = try #require(text.range(of: "VALID", options: .backwards))

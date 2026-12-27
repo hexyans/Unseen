@@ -128,7 +128,15 @@ enum SensitiveText {
         // Vision can read [ as I or L, and ] as I. The possessive capture
         // keeps all four to eight letters. Treat an extra letter as a
         // bracket only with the other bracket present and a code label.
-        let capitalStart = #"(?:\#(openCode)\h*+ | (?-i:[IL])(?=[a-z]{8}\h*+\#(closeCode)))"#
+        let misreadOpen = #"(?-i:[IL])(?=[a-z]{8}\h*+\#(closeCode))"#
+        let capitalStart = #"(?:\#(openCode)\h*+ | \#(misreadOpen))"#
+        // Before a label there is no fixed starting point. Check for a
+        // real opening bracket before any spaces and for a whole word
+        // after them. Never reinterpret the I in [IMPORTANT] as a bracket.
+        let leadingStart = #"""
+            (?:\#(openCode)\h*+
+             | (?<!\h)(?<!\#(openCode))\h*+ (?<![a-z0-9_-])\#(misreadOpen))
+            """#
         let capitalEnd = #"(?:\h*+\#(closeCode) | (?=(?-i:I)?\h*+[.。·・]?\h*$))"#
         // In an all-caps introduction, prefer the value actually supplied
         // after the label over a preceding word such as "CODE".
@@ -159,7 +167,7 @@ enum SensitiveText {
             #"(?:\#(codeLabel))\#(label) \#(capitalStart) (\#(capitals)) \#(capitalEnd)"#,
             #"(?:\#(codeLabel))\#(label) \#(openCode)?\h* (\#(code)) \#(codeEnd)"#,
             #"(?<![a-z0-9_-]) (\#(code)) \#(codeSeparator)\#(beforeLabel)"#,
-            #"\#(capitalStart) (\#(capitals)) (?:\h*+\#(closeCode)|(?-i:I))\h*+ \#(beforeLabel)"#,
+            #"\#(leadingStart) (\#(capitals)) (?:\h*+\#(closeCode)|(?-i:I))\h*+ \#(beforeLabel)"#,
             #"(?<![a-z0-9_-]) (\#(leadingLetters)) \#(codeSeparator)\#(beforeLabel) (?!\#(followingValue))"#,
             #"(?:护照号?|passport)\#(label) ([a-z]{1,2}[0-9]{7,8}) (?![0-9])"#,
             #"(?<![0-9]) (\#(octet)(?:\h*\.\h*\#(octet)){3}) (?![0-9]|\h*\.\h*[0-9])"#,
