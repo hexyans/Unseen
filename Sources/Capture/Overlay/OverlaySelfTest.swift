@@ -17808,6 +17808,20 @@ enum OverlaySelfTest {
             check("toolbar: scrolling only accepts Control while interactive, passthrough=\(start)→\(end)",
                   (before != scrolling.isToolbarSuppressedForTesting) == (!start && !end))
         }
+        scrolling.setScrollPointerOverToolbar(true)
+        let beforeRoundTrip = scrolling.isToolbarSuppressedForTesting
+        scrolling.flagsChanged(with: flagsEvent(.control))
+        for hot in [false, true] {
+            scrolling.setScrollPointerOverToolbar(hot)
+            panel.ignoresMouseEvents = !hot
+        }
+        scrolling.flagsChanged(with: flagsEvent([]))
+        check("toolbar: passing through to the page mid-hold cancels a tap even after returning",
+              scrolling.isToolbarSuppressedForTesting == beforeRoundTrip)
+        scrolling.flagsChanged(with: flagsEvent(.control))
+        scrolling.flagsChanged(with: flagsEvent([]))
+        check("toolbar: the next tap on the scroll toolbar still works",
+              scrolling.isToolbarSuppressedForTesting != beforeRoundTrip)
         panel.contentView = panelView
         panel.makeFirstResponder(panelView)
 

@@ -1217,6 +1217,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// ever arrives to clear it.
     func setScrollPointerOverToolbar(_ over: Bool) {
         guard scrollPointerIsOverToolbar != over else { return }
+        // A hold can reach window placement while the page owns the pointer.
+        interruptToolbarControlTap()
         scrollPointerIsOverToolbar = over
         if !over { toolbar.clearPointerHover() }
     }
