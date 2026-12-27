@@ -42,9 +42,11 @@ final class WindowPlacementControlHold {
             if shouldCommit { held.receive(pressed: false) } else { held.cancel() }
             return
         }
-        if otherInputDown || !controlKeyChanged {
+        // The Control flag stays set until both keys are released. A second
+        // transition during the same hold cancels even an active preview.
+        if otherInputDown || !controlKeyChanged || phase != .idle {
             suppress()
-        } else if phase == .idle {
+        } else {
             phase = .pending
             let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.beginPendingHold() }

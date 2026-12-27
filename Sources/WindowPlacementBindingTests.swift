@@ -29,6 +29,30 @@ enum WindowPlacementBindingTests {
         check("placement shortcut: a new gesture can succeed after cancellation",
               Array(events.suffix(2)) == ["down", "up"])
 
+        let hold = WindowPlacementControlHold(held)
+        for first in [kVK_Control, kVK_RightControl] {
+            let second = first == kVK_Control ? kVK_RightControl : kVK_Control
+            for last in [first, second] {
+                for started in [false, true] {
+                    events.removeAll()
+                    hold.receive(.flagsChanged, flags: .maskControl, modifierCode: first)
+                    if started { hold.beginPendingHold() }
+                    hold.receive(.flagsChanged, flags: .maskControl, modifierCode: second)
+                    hold.beginPendingHold()
+                    hold.receive(.flagsChanged, flags: .maskControl, modifierCode: last == second ? first : second)
+                    hold.beginPendingHold()
+                    hold.receive(.flagsChanged, flags: [], modifierCode: last)
+                    check("placement Control: two keys cancel before and during a preview \(first)-\(last) active=\(started)",
+                          events == (started ? ["down", "cancel"] : []))
+                    events.removeAll()
+                    hold.receive(.flagsChanged, flags: .maskControl, modifierCode: last)
+                    hold.beginPendingHold()
+                    hold.receive(.flagsChanged, flags: [], modifierCode: last)
+                    check("placement Control: a new hold works after both keys are up", events == ["down", "up"])
+                }
+            }
+        }
+
         let bothControls = [kVK_Control, kVK_RightControl].allSatisfy { code in
             var recorder = ControlShortcutRecording()
             let flags: [NSEvent.ModifierFlags] = [[], .control, [], []]
