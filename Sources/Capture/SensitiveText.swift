@@ -65,6 +65,7 @@ enum SensitiveText {
         let area = #"0(?:10|2[0-9]|[3-9][0-9]{2})"#
         let landline = #"(?:\(\h*\#(area)\h*\)|\#(area))\#(digit){7}[0-9]?"#
         let service = #"[48]00\#(digit){7}"#
+        let domestic = #"(?:\#(mobile)|\#(landline)|\#(service))"#
         // Try known lengths first so a following list item or phone stays independent.
         let internationalDigit = #"(?:[.()\h-]{0,4}[0-9])"#
         let international = #"""
@@ -72,7 +73,8 @@ enum SensitiveText {
                 (?:1|44|81)\#(internationalDigit){10}
               | (?:65|852)\#(internationalDigit){8}
               | (?:61|886)\#(internationalDigit){9}
-              | [1-9]\#(internationalDigit){7,14}(?<!\h[0-9])
+              | [1-9]\#(internationalDigit){7}
+                (?:(?!\h+\#(domestic)(?![0-9]))\#(internationalDigit)){0,7}(?<!\h[0-9])
             )
             """#
 
@@ -89,7 +91,8 @@ enum SensitiveText {
         let telegram = #"@(?:\h+(?=[a-z]*[0-9_]))?[a-z](?:[a-z0-9]|\h*_){3,31}|(?:https?://)?t\.me(?:/[a-z0-9_+-]+)+"#
         let qq = #"[1-9][0-9]{4,11}|[1-9][0-9]{2,3}(?:[\h-][0-9]{2,4}){1,2}"#
         // Vision sometimes reads 证 as 让 or f as t at small sizes. Require the rest of the label.
-        let codeLabel = #"[验驗]\h*[证證让]\h*[码碼]|(?<![a-z])(?:otp|veri[ft]ication\h+code|one[-\h]time\h+code)"#
+        let chineseCode = #"[验驗]\h*[证證让]\h*[码碼]"#
+        let codeLabel = #"\#(chineseCode)|(?<![a-z])(?:otp|veri[ft]ication\h+code|one[-\h]time\h+code)"#
         // Keep spaced digits in groups of 4, 6 or 8 to leave a following "5 min" out.
         let code = #"""
             [0-9]{4}[\h-]+[0-9]{4}
@@ -102,11 +105,15 @@ enum SensitiveText {
         let birth = #"(?:19|20)[0-9]{2}[\h-]?(?:0[1-9]|1[012])[\h-]?(?:0[1-9]|[12][0-9]|3[01])"#
         let credential = #"(?:密\h*码|password|secret|token|(?:api|access|secret)[\h_-]*key)\h*(?:[:=]|[是为]\h*[:=]?)"#
         return [
-            #"\#(order) | (?<![a-z0-9]) (\#(mobile)|\#(landline)|\#(service)|\#(international)) (?![0-9]|:[0-9]{2})"#,
+            #"\#(order) | (?<![a-z0-9]) (\#(domestic)|\#(international)) (?![0-9]|:[0-9]{2})"#,
             #"(?<![a-z0-9_%+.-]) (\#(local)\h*@\h*(?:\#(domain))) (?![a-z0-9-])"#,
             #"(?<![a-z0-9_]) (\#(telegram)|wxid_[a-z0-9_-]{4,}) (?![a-z0-9_])"#,
             #"(?:微\h*信\h*号|wechat[\h_-]*id)\#(label) ([a-z0-9][a-z0-9_-]{2,})"#,
             #"(?<![a-z])(?:q\h*q(?:\h*(?:号码?|id))?|0q\h*号)\#(label) (\#(qq)) (?![0-9]|:[0-9]{2})"#,
+            // Require an explicit delimiter for letters alone. In English, avoid
+            // mistaking ordinary status words such as "expired" for a code.
+            #"\#(chineseCode)\h*[是为為]?\h*[:=]\h* ([a-z]{4,8}) (?![a-z0-9])"#,
+            #"(?:\#(codeLabel))\h*[:=]\h* ((?-i:[A-Z]{4,8})) (?![a-z0-9])"#,
             #"(?:\#(codeLabel))\#(label) [【\[(]?\h* (\#(code)) (?![a-z0-9]|[:/-][0-9])"#,
             #"""
                 (?<![a-z0-9_-]) (\#(code)) [】\])]?\h*
@@ -119,7 +126,7 @@ enum SensitiveText {
             #"(?:银行卡号?|卡号|card\h+number)\#(label) (\#(card)) (?![0-9])"#,
             #"\#(credential)\h*["“] ([^"”\r\n]+) ["”]"#,
             #"\#(credential)\h*['‘] ([^'’\r\n]+) ['’]"#,
-            #"\#(credential)\h*(?:bearer\h+)? ([a-z0-9_!\x23$%&*+./:=@^~?()-]+) (?<![.!?])"#,
+            #"\#(credential)\h*(?:bearer\h+)? ([\x21-\x7E&&[^"',;]]+) (?<![.!?])"#,
             #"bearer\h+ ([a-z0-9._-]{8,}) (?<!\.)"#,
             #"(?<![a-z0-9]) ((?:sk-|gh[pousr]_|github_pat_)[a-z0-9._-]{8,}) (?<!\.)"#
         ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive, .allowCommentsAndWhitespace]) }

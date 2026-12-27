@@ -12,6 +12,10 @@ struct SensitiveTextTests {
         check("请打13812345678或139 1234 5678，谢谢", ["13812345678", "139 1234 5678"])
         check("13812345678 13912345678", ["13812345678", "13912345678"])
         check("1. +86 138-1234-5678 2. 138.1234.5678", ["+86 138-1234-5678", "138.1234.5678"])
+        check("电话：+49 30 123456 139 1234 5678", ["+49 30 123456", "139 1234 5678"])
+        check("+49 30 123456 010-12345678", ["+49 30 123456", "010-12345678"])
+        check("+49 30 123456 400 123 4567", ["+49 30 123456", "400 123 4567"])
+        check("+49 30 123456 13812345678", ["+49 30 123456", "13812345678"])
         check("1. +1 202 555 0136 2. +44 20 7946 0958", ["+1 202 555 0136", "+44 20 7946 0958"])
         check("+1 202-555-0136 139 1234 5678 10:20", ["+1 202-555-0136", "139 1234 5678"])
         check("1. 0571-1234567 2. +65 6123 4567 138-1234-5678", ["0571-1234567", "+65 6123 4567", "138-1234-5678"])
@@ -89,6 +93,16 @@ struct SensitiveTextTests {
                      "telephonebook 13812O45678"] {
             check(text, [])
         }
+    }
+
+    @Test func explicitCredentialsKeepSymbolsAndAlphabeticCodes() {
+        check("密码：aB[7]k9，请保密", ["aB[7]k9"])
+        check("Token: demo|secret42. See you at 10:20", ["demo|secret42"])
+        check(#"Password: {demo}\key<>7; OTP: ABCD"#, [#"{demo}\key<>7"#, "ABCD"])
+        check("验证码：ABCD，请在 10:20 前输入", ["ABCD"])
+        check("验证码是：ａｂｃｄ。", ["ａｂｃｄ"])
+        check("OTP: expired. Verification code sent. 10:20", [])
+        check("ABCD，验证码已发送。", [])
     }
 
     @Test func existingSecretsAndDocumentsRemainProtected() {
