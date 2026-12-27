@@ -13,19 +13,31 @@ struct CaptureSoundTests {
         #expect(file.length > 0)
     }
 
-    @Test func respectsMuteAndRetriesAfterFailure() {
+    @Test func onlySuccessfulScreenshotRequestsUseTheSharedPlayer() {
+        var loads = 0
         var attempts = 0
-        var fallbacks = 0
-        let sound = CaptureSound(playEffect: {
-            attempts += 1
-            return attempts > 1
-        }, fallback: { fallbacks += 1 })
-        sound.play(enabled: false)
-        #expect(attempts == 0)
-        #expect(fallbacks == 0)
-        sound.play(enabled: true)
-        sound.play(enabled: true)
+        var standardSounds = 0
+        let sound = CaptureSound(makeShutter: {
+            loads += 1
+            return {
+                attempts += 1
+                return attempts > 1
+            }
+        }, standard: { standardSounds += 1 })
+
+        sound.play(.screenshot, enabled: false)
+        sound.play(.tool, enabled: false)
+        #expect(standardSounds == 0)
+        sound.play(.tool, enabled: true)
+        #expect(standardSounds == 1)
+        #expect(loads == 0)
+
+        sound.play(.screenshot, enabled: true)
+        #expect(standardSounds == 2)
+        sound.play(.screenshot, enabled: true)
+        sound.play(.screenshot, enabled: false)
+        #expect(loads == 1)
         #expect(attempts == 2)
-        #expect(fallbacks == 1)
+        #expect(standardSounds == 2)
     }
 }
