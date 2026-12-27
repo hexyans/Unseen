@@ -258,8 +258,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private var selectionSnapping: SelectionSnapping?
     /// iShot's "tap Control to hide the toolbar" state.
     private var toolbarSuppressed = false
-    private var controlWasDown = false
-    private var pendingToolbarControlTap = false
+    private var toolbarControlTap = ControlShortcutRecording()
     enum PointerCursorMode {
         case overlay, crosshair, arrow, iBeam
     }
@@ -509,11 +508,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         toolbar.onUserMoved = { [weak self] in
             self?.layoutSelection()
         }
-        toolbar.onControlClick = { [weak self] in
-            self?.pendingToolbarControlTap = false
-            // AppKit can consume the key-up while a context menu is tracking.
-            self?.controlWasDown = false
-        }
+        // AppKit can consume the key-up while a context menu is tracking.
+        toolbar.onControlClick = { [weak self] in self?.resetToolbarControlTap() }
         let radius: CGFloat = settings?.capture.cornerRadiusEnabled == true ? (settings?.capture.exportCornerRadius ?? 0) : 0
         indicator.cornerRadiusValue = radius
         selectionBorder.cornerRadius = radius
@@ -1475,7 +1471,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func mouseDown(with event: NSEvent) {
         guard privacyReview == nil else { return }
-        pendingToolbarControlTap = false
+        interruptToolbarControlTap()
         cancelRegionHover()
         // The panels are click-through for a live recording; if an event does
         // arrive (test seam, a synthetic click), the rectangle is frozen.
@@ -2669,6 +2665,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     /// iShot: the scroll wheel adjusts the highlighter's opacity.
     override func scrollWheel(with event: NSEvent) {
+        if event.momentumPhase.isEmpty { interruptToolbarControlTap() }
         // Whether the wheel reaches the overlay at all is the whole question
         // behind "长截图滑不动", so arrival is traced before any policy runs.
         DebugLog.log(
@@ -2811,6 +2808,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     // The main menu also binds ⌘1–4. A focused annotation canvas must get
     // first refusal before the menu consumes a tool or history shortcut.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        interruptToolbarControlTap()
         if event.type == .keyDown, event.modifierFlags.contains(.command),
            window?.firstResponder === self || styleSliderHasFocus, selectionBorder.hasSelection,
            !selectionBorder.isCreatingSelection, handleAnnotationShortcut(event) {
@@ -2833,6 +2831,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
+        interruptToolbarControlTap()
         if let privacyReview {
             if event.keyCode == 53 { privacyReview.cancel() }
             if event.keyCode == 36 || event.keyCode == 76 { privacyReview.apply() }
@@ -3010,30 +3009,37 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         requestCancel("cancelOperation")
     }
 
-    /// iShot: tapping Control hides/shows the annotation toolbar.
+    @objc private func windowResignedKey(_ notification: Notification) {
+        resetToolbarControlTap()
+    }
+
+    func trackToolbarKey(_ event: NSEvent) {
+        toolbarControlTap.keyChanged(event)
+    }
+
+    func interruptToolbarControlTap() {
+        toolbarControlTap.interrupt()
+    }
+
+    private func resetToolbarControlTap() {
+        toolbarControlTap.reset()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        resetToolbarControlTap()
+        return super.resignFirstResponder()
+    }
+
+    /// Commit only on release. A modifier change while Control stays down
+    /// (including a second Control key) interrupts the whole gesture.
     override func flagsChanged(with event: NSEvent) {
-        guard !isRecordingLive else { return }
-        let down = event.modifierFlags.contains(.control)
-        guard down != controlWasDown else { return }
-        controlWasDown = down
-        guard privacyReview == nil else { return }
-        if down {
-            guard selectionBorder.hasSelection else { return }
-            let point: CGPoint
-            if let window, !rendersOffscreen {
-                point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-            } else {
-                point = localPoint(for: event)
-            }
-            // Keep a visible tool under the pointer until Control-click has
-            // had a chance to request its context menu or annotation style.
-            pendingToolbarControlTap = isPointOnToolbar(point)
-            if pendingToolbarControlTap { return }
-        } else {
-            guard pendingToolbarControlTap else { return }
-            pendingToolbarControlTap = false
-            guard selectionBorder.hasSelection else { return }
+        guard selectionBorder.hasSelection, !isRecordingLive, privacyReview == nil,
+              window?.ignoresMouseEvents != true, !sizeEditActive, textInputField == nil,
+              rendersOffscreen || NSEvent.pressedMouseButtons == 0 else {
+            interruptToolbarControlTap()
+            return
         }
+        guard toolbarControlTap.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) else { return }
         toolbarSuppressed.toggle()
         if !toolbarSuppressed {
             cancelToolbarReveal()
@@ -3149,6 +3155,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        resetToolbarControlTap()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
         // Tear down the inline field (and its local key monitor) if the
         // overlay is closed while the user is still editing, plus any open
         // emoji grid.
@@ -3161,11 +3170,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             dismissStickerPicker()
             return
         }
+        center.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                           name: NSWindow.didResignKeyNotification, object: window)
         if mode == .multiWindow { refreshCandidateWindows() }
         resyncPointerAfterActivation()
     }
 
     @objc private func applicationActivityChanged(_ notification: Notification) {
+        resetToolbarControlTap()
         if notification.name == NSApplication.didBecomeActiveNotification {
             resyncPointerAfterActivation()
             return
