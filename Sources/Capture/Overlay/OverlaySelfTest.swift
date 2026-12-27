@@ -1073,7 +1073,7 @@ enum OverlaySelfTest {
         let expected: [HotKeyBindingID: String] = [
             .region: "⌥A", .window: "⌥S", .capturePreset: "⌥D", .fullScreen: "⌥F",
             .scroll: "⌥Z", .instantWindow: "⌥X", .instantFullScreen: "⌥C", .beautify: "⌥V",
-            .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R",
+            .record: "⌥Q", .ocr: "⌥W", .colorPicker: "⌥E", .keyDisplay: "⌥R", .camera: "⌥T",
             .windowResize: "⌘O", .windowPlacement: "⌃ Control", .privacyScreen: "⌥P", .openPanel: "⌘P", .pin: "⇧⌘P"
         ]
         check("capture defaults: cursor, decoration, sampling interval and portable folder",
@@ -14886,9 +14886,13 @@ enum OverlaySelfTest {
             try? FileManager.default.removeItem(at: backup)
         }
 
-        check("theme: new and reset preferences default to following macOS",
-              AppSettings(defaults: defaults).appearanceTheme == .system && settings.appearanceTheme == .system
-                && AppAppearanceTheme.allCases.map(\.title) == ["跟随系统", "浅色", "深色"])
+        settings.applyAppearance()
+        check("theme: fresh and reset preferences apply dark Harbor to windows and menus",
+              AppSettings(defaults: defaults).appearanceTheme == .harborDark && settings.appearanceTheme == .harborDark
+                && NSApp.appearance?.name == .darkAqua
+                && MainWindowChrome.windowBackgroundColor(for: .solid) == HarborColors.night.canvas
+                && AppMenuBuilder.statusMenu(settings: settings, target: NSObject()).appearance?.name == .darkAqua
+                && AppAppearanceTheme.Mode.allCases.map(\.rawValue) == ["跟随系统", "浅色", "深色"])
         settings.appearanceTheme = .light
         check("theme: a live settings change updates AppKit and persists light mode",
               NSApp.appearance?.name == .aqua && AppSettings(defaults: defaults).appearanceTheme == .light
@@ -14910,6 +14914,21 @@ enum OverlaySelfTest {
         }
         settings.glassOpacity = GlassOpacityRuntime.defaultValue
         settings.panelOpacity = GlassOpacityRuntime.panelDefaultValue
+        settings.appearanceTheme = .harborLight
+        let day = materialSample(.solid, over: .clear)
+        check("theme: choose harbor without changing light mode",
+              AppearanceRuntime.harbor?.canvas == HarborColors.day.canvas && NSApp.appearance?.name == .aqua
+                && day?.a == 255 && (235...245).contains(day?.r ?? -1))
+        settings.appearanceTheme = .harborDark
+        let night = materialSample(.solid, over: .clear, scheme: .dark)
+        check("theme: harbor dark persists and renders a distinct dark canvas",
+              NSApp.appearance?.name == .darkAqua && AppSettings(defaults: defaults).appearanceTheme == .harborDark
+                && night?.a == 255 && (10...22).contains(night?.r ?? -1) && (26...38).contains(night?.b ?? -1))
+        settings.appearanceTheme = .harborSystem
+        check("theme: harbor can follow macOS without forcing an appearance",
+              NSApp.appearance == nil && AppearanceRuntime.harbor != nil)
+        settings.appearanceTheme = .light
+        check("theme: returning to the original palette clears the custom colors", AppearanceRuntime.harbor == nil)
         let lightTint = materialSample(.translucent, over: .clear)
         let darkTint = materialSample(.translucent, over: .clear, scheme: .dark)
         check("theme: 0% preserves a dark legibility floor and a lighter aqua wash",
@@ -14943,7 +14962,7 @@ enum OverlaySelfTest {
               Set(rows) == expectedRows && rows.count == expectedRows.count)
         let host = NSHostingView(rootView: MainView(model: model, navigation: nav))
         let frame = CGRect(x: 0, y: 0, width: 1060, height: 680)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = MainWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.frame = frame
@@ -15003,6 +15022,15 @@ enum OverlaySelfTest {
             return pixel(image, x: image.width * 22 / 100, y: image.height * 90 / 100)?.r
         }
         let forced = mainBackground()
+        let mode = settings.appearanceTheme.mode
+        settings.appearanceTheme.palette = .harbor
+        let harbor = mainBackground()
+        settings.appearanceTheme.palette = .standard
+        check("theme: a live palette change repaints the same sidebar without switching mode",
+              settings.appearanceTheme.mode == mode && mainBackground() == forced
+                && (mode == .dark ? (18...30).contains(harbor ?? -1) : (250...255).contains(harbor ?? -1))
+                && harbor != forced,
+              "standard=\(String(describing: forced)) harbor=\(String(describing: harbor))")
         settings.appearanceTheme = .system
         let inherited = mainBackground()
         check("theme: following macOS clears the application and menu overrides",
@@ -15030,6 +15058,67 @@ enum OverlaySelfTest {
                 && (system == .aqua ? ((simulated ?? 255) < 83 && (returned ?? 0) > 205)
                                     : ((simulated ?? 0) > 205 && (returned ?? 255) < 83)),
               "simulated=\(String(describing: simulated)) restored=\(String(describing: returned))")
+
+        // Use the same hidden window to check both the SwiftUI sidebar and
+        // the resolved AppKit background when Harbor follows the system.
+        let backgroundChange = NotificationCenter.default.addObserver(
+            forName: .backgroundStyleDidChange, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { window.applyBackgroundStyle(.solid) }
+        }
+        settings.appearanceTheme = .harborSystem
+        let initialHarbor = mainBackground()
+        NSApp.appearance = NSAppearance(named: system == .aqua ? .darkAqua : .aqua)
+        try? await Task.sleep(for: .milliseconds(35))
+        let oppositeHarbor = mainBackground()
+        let oppositeCanvas = window.backgroundColor
+        NSApp.appearance = nil
+        try? await Task.sleep(for: .milliseconds(35))
+        NotificationCenter.default.removeObserver(backgroundChange)
+        check("theme: Harbor follows and restores the system appearance in one window",
+              settings.appearanceTheme == .harborSystem && AppearanceRuntime.overrideAppearance == nil
+                && oppositeHarbor != nil && oppositeHarbor == harbor && oppositeHarbor != initialHarbor
+                && initialHarbor != nil && mainBackground() == initialHarbor)
+        check("theme: Harbor notifies the AppKit shell of both system changes",
+              oppositeCanvas == (system == .aqua ? HarborColors.night : HarborColors.day).canvas
+                && window.backgroundColor == (system == .aqua ? HarborColors.day : HarborColors.night).canvas)
+
+        // Compare the real separator to a palette swatch in the same color space.
+        // Keep this view mounted as the palette changes without a mode change.
+        let detail = NSHostingView(rootView: HStack(spacing: 0) {
+            GroupSlab {
+                Color.clear.frame(height: 12)
+                GroupDivider()
+                Color.clear.frame(height: 12)
+            }
+            .background(WindowMaterialTint(style: .solid))
+            HarborColors.day.border.frame(width: 12)
+            HarborColors.night.border.frame(width: 12)
+        })
+        detail.frame = CGRect(x: 0, y: 0, width: 160, height: 25)
+        for mode in [AppAppearanceTheme.Mode.light, .dark] {
+            settings.appearanceTheme = .init(mode: mode, palette: .standard)
+            let before = renderImage(of: detail)
+            settings.appearanceTheme.palette = .harbor
+            guard let before, let image = renderImage(of: detail) else {
+                check("theme: render detail group in \(mode)", false)
+                continue
+            }
+            let x = image.width / 2
+            let y = image.height / 2
+            let sample = image.width * (mode == .light ? 142 : 154) / 160
+            let line = pixel(image, x: x, y: y)
+            let reference = pixel(image, x: sample, y: y)
+            check("theme: the \(mode) detail divider matches its column border",
+                  line != nil && line?.r == reference?.r && line?.g == reference?.g && line?.b == reference?.b)
+            let old = pixel(before, x: x, y: y / 2)
+            let panel = pixel(image, x: x, y: y / 2)
+            settings.appearanceTheme.palette = .standard
+            let restored = renderImage(of: detail).flatMap { pixel($0, x: x, y: y / 2) }
+            check("theme: switching \(mode) palettes updates and restores the detail group",
+                  old != nil && panel != nil && old?.r != panel?.r && old?.r == restored?.r)
+        }
+        settings.appearanceTheme = .system
 
         let surface = GlassSurfaceContainer(frame: frame)
         surface.configure(cornerRadius: 12, style: .clear, interactive: false, tint: nil, backgroundStyle: .solid)
@@ -16283,8 +16372,8 @@ enum OverlaySelfTest {
             !settings.album.autoImportEnabled && settings.album.watchedFolderPath.isEmpty && settings.captureDirectoryPath == "~/Desktop"
         )
         check(
-            "defaults: solid background and system theme with the configured capture defaults",
-            settings.backgroundStyleValue == .solid && settings.appearanceTheme == .system
+            "defaults: solid background and dark Harbor with the configured capture defaults",
+            settings.backgroundStyleValue == .solid && settings.appearanceTheme == .harborDark
                 && settings.capture.exportCornerRadius == 12
                 && settings.capture.exportShadowSize == 28
                 && settings.glassOpacity == 0
@@ -16312,7 +16401,7 @@ enum OverlaySelfTest {
                 && reopened.album.autoImportEnabled)
         reopened.resetAll()
         check("defaults: reset restores appearance, privacy, retention and folder import",
-              reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .system
+              reopened.backgroundStyleValue == .solid && reopened.appearanceTheme == .harborDark
                 && reopened.glassOpacity == GlassOpacityRuntime.defaultValue
                 && reopened.panelOpacity == GlassOpacityRuntime.panelDefaultValue
                 && reopened.clipboard.retentionDays == 0 && !reopened.clipboard.ignorePasswordManagers && !reopened.clipboard.ignoreConcealed
@@ -16590,8 +16679,7 @@ enum OverlaySelfTest {
         /// writes it: modifiers in system order, then the key.
         func text(_ item: NSMenuItem?) -> String {
             guard let item else { return "missing" }
-            // Separators and unbound rows have no key, so they draw no glyph.
-            guard !item.keyEquivalent.isEmpty else { return "" }
+            guard !item.keyEquivalent.isEmpty else { return item.badge?.stringValue ?? "" }
             var symbols = ""
             let mask = item.keyEquivalentModifierMask
             if mask.contains(.control) { symbols += "⌃" }
@@ -16614,14 +16702,14 @@ enum OverlaySelfTest {
             (.colorPicker, "e", [.option], "⌥E"),
             (.keyDisplay, "r", [.option], "⌥R"),
             (.windowResize, "o", [.command], "⌘O"),
-            (.windowPlacement, "", [], ""),
+            (.windowPlacement, "", [], "按住 ⌃"),
+            (.camera, "t", [.option], "⌥T"),
             (.privacyScreen, "p", [.option], "⌥P"),
             (.capturePreset, "d", [.option], "⌥D"),
             // Rows with no active global binding fall back to the app menu's key.
             (.settings, ",", [.command], "⌘,"),
             (.quit, "q", [.command], "⌘Q"),
             // No shortcut anywhere: no key, and therefore no glyph.
-            (.camera, "", [], ""),
             (.about, "", [], "")
         ]
 
@@ -16647,7 +16735,7 @@ enum OverlaySelfTest {
             mismatches.isEmpty ? "\(expected.count) rows" : mismatches.joined(separator: " ")
         )
 
-        let unboundEntries = expected.filter { $0.key.isEmpty && $0.entry != .windowPlacement }.map(\.entry)
+        let unboundEntries = expected.filter { $0.text.isEmpty }.map(\.entry)
         check(
             "status menu: an unbound row reserves no key and draws no placeholder",
             unboundEntries.allSatisfy { text(find($0, in: status)).isEmpty },
@@ -16726,7 +16814,7 @@ enum OverlaySelfTest {
         check(
             "status menu: only the rows with a real slot print a key",
             Set(MenuBarEntry.allCases.filter { !text(find($0, in: status)).isEmpty })
-                == Set(expected.filter { !$0.key.isEmpty }.map(\.entry)),
+                == Set(expected.filter { !$0.text.isEmpty }.map(\.entry)),
             "rows=" + MenuBarEntry.allCases
                 .filter { !text(find($0, in: status)).isEmpty }
                 .map(\.rawValue).joined(separator: ",")
@@ -16880,7 +16968,7 @@ enum OverlaySelfTest {
         let pane: CGFloat = 538
         // SettingsView.page's horizontal padding. Quoted here only to place the
         // name column; the anchors themselves are measured.
-        let pagePadding: CGFloat = 22
+        let pagePadding = HomeLayout.columnInset
 
         let privacy = render(section: .privacy, groupID: PageGroupID.privacyScreen, width: pane, height: 860)
         check("privacy: settings show the shortcut, wallpapers and power controls",
@@ -19538,7 +19626,7 @@ enum OverlaySelfTest {
             try files.createDirectory(at: destination, withIntermediateDirectories: true)
             for format in RecordingFormat.allCases {
                 let source = fixtures.appendingPathComponent("separate.\(format.fileExtension)")
-                let session = RecordingFile(directory: destination, date: Date(), format: format)
+                let session = RecordingFile(directory: destination, date: Date(timeIntervalSinceNow: -7200), format: format)
                 let original = session.suggestedURL
                 let collision = Data("existing movie".utf8)
                 try collision.write(to: original)
@@ -19548,14 +19636,25 @@ enum OverlaySelfTest {
                     let fragment = fixtures.appendingPathComponent("separate.\(format.fileExtension)-\(audio.rawValue).mp4")
                     try files.copyItem(at: fragment, to: session.audioURL(for: audio))
                 }
-                let activeVisible = await RecordingRecovery.hasPending(in: registry)
-                check("recovery: \(format.rawValue) menu visibility (active)", !activeVisible)
+                let activeDeadline = await RecordingRecovery.menuDeadline(in: registry)
+                check("recovery: \(format.rawValue) menu visibility (active)", activeDeadline == nil)
                 let active = await RecordingRecovery.pending(in: registry)
-                check("recovery: \(format.rawValue) never offers a writer whose lease is held", live != nil && active.isEmpty)
+                let later = Date(timeIntervalSinceNow: 7200)
+                _ = await RecordingRecovery.cleanExpired(in: registry, now: { later })
+                check("recovery: \(format.rawValue) never offers or expires a writer whose lease is held",
+                      live != nil && active.isEmpty && files.fileExists(atPath: session.workingURL.path))
                 live = nil
 
-                let pendingVisible = await RecordingRecovery.hasPending(in: registry)
-                check("recovery: \(format.rawValue) menu visibility (pending)", pendingVisible)
+                try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3601)], ofItemAtPath: session.workingURL.path)
+                let staleDeadline = await RecordingRecovery.menuDeadline(in: registry)
+                let stale = await RecordingRecovery.pending(in: registry)
+                check("recovery: \(format.rawValue) hides expired fragments in menus and picker without deleting them",
+                      staleDeadline == nil && stale.isEmpty && files.fileExists(atPath: session.workingURL.path))
+                let lastWrite = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down) - 1800)
+                try files.setAttributes([.modificationDate: lastWrite], ofItemAtPath: session.workingURL.path)
+                let deadline = await RecordingRecovery.menuDeadline(in: registry)
+                check("recovery: \(format.rawValue) a long recording expires an hour after its last fragment",
+                      deadline == lastWrite.addingTimeInterval(3600))
                 let pending = await RecordingRecovery.pending(in: registry)
                 guard let candidate = pending.first, pending.count == 1 else {
                     check("recovery: \(format.rawValue) can read fragments after its writer was killed", false)
@@ -19564,7 +19663,10 @@ enum OverlaySelfTest {
                 check("recovery: \(format.rawValue) can read fragments after its writer was killed",
                       candidate.file.id == session.id && candidate.duration >= 20 && candidate.duration < 27,
                       "duration=\(candidate.duration)")
-                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                _ = await RecordingRecovery.cleanExpired(in: registry, now: { later })
+                check("recovery: \(format.rawValue) choosing a clip reserves it across the deadline",
+                      files.fileExists(atPath: session.workingURL.path))
+                let recovered = try await RecordingRecovery.recover(candidate)
                 let artifact = directory.appendingPathComponent("recovered-fragments.\(format.fileExtension)")
                 if files.fileExists(atPath: artifact.path) { try files.removeItem(at: artifact) }
                 try files.copyItem(at: recovered.url, to: artifact)
@@ -19573,8 +19675,8 @@ enum OverlaySelfTest {
                 let audio = try await asset.loadTracks(withMediaType: .audio)
                 let duration = try await asset.load(.duration).seconds
                 let preserved = try Data(contentsOf: original) == collision
-                let afterVisible = await RecordingRecovery.hasPending(in: registry)
-                check("recovery: \(format.rawValue) menu visibility (after)", !afterVisible)
+                let afterDeadline = await RecordingRecovery.menuDeadline(in: registry)
+                check("recovery: \(format.rawValue) menu visibility (after)", afterDeadline == nil)
                 let after = await RecordingRecovery.pending(in: registry)
                 check("recovery: \(format.rawValue) publishes one playable movie without overwriting an existing file",
                       video.count == 1 && audio.count == 1 && abs(duration - candidate.duration) < 0.1
@@ -19596,7 +19698,7 @@ enum OverlaySelfTest {
                 withExtendedLifetime(lease) {}
             }
             if let candidate = await RecordingRecovery.pending(in: registry).first {
-                let recovered = try await RecordingRecovery.recover(candidate, in: registry)
+                let recovered = try await RecordingRecovery.recover(candidate)
                 let asset = AVURLAsset(url: recovered.url)
                 let video = try await asset.loadTracks(withMediaType: .video)
                 let audio = try await asset.loadTracks(withMediaType: .audio)
@@ -19615,9 +19717,116 @@ enum OverlaySelfTest {
             let afterCancel = await RecordingRecovery.pending(in: registry)
             check("recovery: a cancellation survives process exit and is never offered again",
                   afterCancel.isEmpty && !files.fileExists(atPath: cancelled.workingURL.path))
+
+            // The freshest playable failure keeps both menus visible. An older
+            // fragment must not reappear in the picker alongside a new one.
+            let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+            func interrupted(age: TimeInterval, failed: Bool = false) throws -> RecordingFile {
+                let file = RecordingFile(directory: destination, date: now.addingTimeInterval(-10800), format: .mov)
+                let lease = try RecordingRecovery.register(file, in: registry)
+                try files.copyItem(at: fixtures.appendingPathComponent("crashed.mov"), to: file.workingURL)
+                try files.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: file.workingURL.path)
+                if failed { lease.markFailed() }
+                return file
+            }
+            let expired = try interrupted(age: 7200)
+            let recent = try interrupted(age: 600)
+            let paused = try interrupted(age: 7200, failed: true)
+            let latest = await RecordingRecovery.menuDeadline(in: registry)
+            let cleanup = await RecordingRecovery.cleanExpired(in: registry)
+            check("recovery: cleanup waits for the earliest remaining deadline",
+                  cleanup == now.addingTimeInterval(3000))
+            do {
+                let mixed = await RecordingRecovery.pending(in: registry)
+                let failedClip = mixed.first { $0.file.id == paused.id }
+                check("recovery: a save failure after a long pause gets its own hour",
+                      latest == failedClip?.expiresAt && (latest ?? .distantPast) >= now.addingTimeInterval(3599))
+                check("recovery: mixed entries only list unexpired fragments",
+                      Set(mixed.map(\.file.id)) == [recent.id, paused.id])
+                guard let failedClip else { return }
+                _ = try await RecordingRecovery.recover(failedClip)
+            }
+            let remaining = await RecordingRecovery.menuDeadline(in: registry)
+            check("recovery: removing the latest failure restores the earlier deadline without extending it",
+                  remaining == now.addingTimeInterval(3000))
+            check("recovery: storage maintenance removes only the expired failed recording",
+                  !files.fileExists(atPath: expired.workingURL.path)
+                    && !files.fileExists(atPath: registry.appendingPathComponent(expired.id.uuidString).path)
+                    && files.fileExists(atPath: recent.workingURL.path))
+            try await runRecordingExpiryTests(fixtures: fixtures, sandbox: sandbox)
         } catch {
             check("recovery: finalize a crashed recording from disk", false, error.localizedDescription)
         }
+    }
+
+    private static func runRecordingExpiryTests(fixtures: URL, sandbox: URL) async throws {
+        let files = FileManager.default
+        let registry = sandbox.appendingPathComponent("expiry")
+        let volume = sandbox.appendingPathComponent("volume")
+        let offline = sandbox.appendingPathComponent("offline")
+        try files.createDirectory(at: volume, withIntermediateDirectories: false)
+        let failure = Date(timeIntervalSince1970: 1_700_000_000)
+        let deadline = failure.addingTimeInterval(3600)
+        for format in RecordingFormat.allCases {
+            let file = RecordingFile(directory: volume, date: failure.addingTimeInterval(-7200), format: format)
+            let entry = registry.appendingPathComponent(file.id.uuidString)
+            let tracks = RecordingAudioSource.allCases.map { file.audioURL(for: $0) }
+            let temporary = [file.workingURL] + tracks
+            let saved = file.suggestedURL
+            try Data([42]).write(to: saved)
+            do {
+                let lease = try RecordingRecovery.register(file, in: registry)
+                defer { withExtendedLifetime(lease) {} }
+                try files.copyItem(at: fixtures.appendingPathComponent("separate.\(format.fileExtension)"), to: file.workingURL)
+                for source in RecordingAudioSource.allCases {
+                    let name = "separate.\(format.fileExtension)-\(source.rawValue).mp4"
+                    try files.copyItem(at: fixtures.appendingPathComponent(name), to: file.audioURL(for: source))
+                }
+                // A legacy receipt has no marker. A paused recording can have
+                // a last frame much older than the actual save failure.
+                let anchor: URL
+                if format == .mp4 {
+                    anchor = file.workingURL
+                } else {
+                    try files.setAttributes([.modificationDate: file.date], ofItemAtPath: file.workingURL.path)
+                    lease.markFailed()
+                    anchor = entry.appendingPathComponent("failed")
+                }
+                try files.setAttributes([.modificationDate: failure], ofItemAtPath: anchor.path)
+            }
+            let scheduled = await RecordingRecovery.cleanExpired(in: registry, now: { deadline.addingTimeInterval(-1) })
+            check("recovery: \(format.rawValue) keeps the movie and both tracks at 59:59",
+                  scheduled == deadline && temporary.allSatisfy { files.fileExists(atPath: $0.path) })
+            try files.moveItem(at: volume, to: offline)
+            _ = await RecordingRecovery.cleanExpired(in: registry, now: { deadline })
+            check("recovery: \(format.rawValue) an absent volume keeps the receipt for retry",
+                  files.fileExists(atPath: entry.appendingPathComponent("record.json").path))
+            try files.moveItem(at: offline, to: volume)
+            _ = await RecordingRecovery.cleanExpired(in: registry, now: { deadline })
+            let preserved = try Data(contentsOf: saved) == Data([42])
+            check("recovery: \(format.rawValue) expires the clip and audio at 60:00 without touching the saved file",
+                  preserved && !files.fileExists(atPath: entry.path)
+                    && temporary.allSatisfy { !files.fileExists(atPath: $0.path) })
+        }
+
+        let timed = RecordingFile(directory: volume, date: failure, format: .mov)
+        do {
+            let lease = try RecordingRecovery.register(timed, in: registry)
+            try files.copyItem(at: fixtures.appendingPathComponent("crashed.mov"), to: timed.workingURL)
+            try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3599.5)],
+                                    ofItemAtPath: timed.workingURL.path)
+            withExtendedLifetime(lease) {}
+        }
+        let cleanup = RecordingRecoveryCleanup(in: registry)
+        cleanup.refresh()
+        cleanup.refresh()
+        for _ in 0..<200 {
+            if !files.fileExists(atPath: timed.workingURL.path) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        withExtendedLifetime(cleanup) {}
+        check("recovery: expiry runs without opening a menu",
+              !files.fileExists(atPath: timed.workingURL.path))
     }
 
     private static func runRecordingWindowFilterTests() {

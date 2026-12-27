@@ -14,18 +14,10 @@ struct UsagePage: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            SettingsScrollView {
-                VStack(alignment: .leading, spacing: SettingsPageMetrics.sectionSpacing) {
-                    header.id(PageGroupID.usageHeatmap)
-                    heatmapCard
-                    summary.id(PageGroupID.usageSummary)
-                    breakdown.id(PageGroupID.usageWeek)
-                }
-                .padding(.horizontal, 22)
-                .padding(.top, SettingsPageMetrics.headerTopPadding)
-                .padding(.bottom, 24)
-                .frame(maxWidth: 760, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+            HomeDetailPage(maxWidth: 760, header: header) {
+                heatmapCard.id(PageGroupID.usageHeatmap)
+                summary.id(PageGroupID.usageSummary)
+                breakdown.id(PageGroupID.usageWeek)
             }
             .onChange(of: scrollTarget, initial: true) { _, target in
                 proxy.scrollTo(target, anchor: .top)
@@ -44,23 +36,14 @@ struct UsagePage: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: SettingsPageMetrics.headerTitleSpacing) {
-                Text("用量")
-                    .font(.system(size: 26, weight: .bold))
-            }
-            Spacer()
-            // A bare `Button` is AppKit's white pill, which reads as a foreign
-            // control next to the glass card below it; the page's one action
-            // wears the same capsule as every settings row.
-            NeutralCapsuleButton(
-                title: "刷新",
-                symbol: "arrow.clockwise",
-                help: "重新统计用量数据"
-            ) {
-                load()
-            }
-        }
+        HomeDetailHeader(
+            title: NavItem.usage.title,
+            symbol: NavItem.usage.symbol,
+            action: HomeGlassButton(
+                title: "刷新", symbol: "arrow.clockwise",
+                help: "重新统计用量数据", action: load
+            )
+        )
     }
 
     private var heatmapCard: some View {
@@ -74,24 +57,18 @@ struct UsagePage: View {
             Heatmap(counts: counts, weeks: weeks)
         }
         .padding(14)
-        .background {
-            PanelBackground(
-                shape: RoundedRectangle(cornerRadius: 12, style: .continuous),
-                style: model.settings.backgroundStyleValue,
-                wash: GlassWash.slab
-            )
-        }
+        .modifier(DetailGroupSurface(style: model.settings.backgroundStyleValue))
     }
 
     private var legend: some View {
         HStack(spacing: 4) {
-            Text("少").font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text("少").font(.system(size: 10)).foregroundStyle(HomeInk.hint)
             ForEach([0, 1, 3, 6, 10], id: \.self) { level in
                 RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                     .fill(Heatmap.color(for: level))
                     .frame(width: 11, height: 11)
             }
-            Text("多").font(.system(size: 10)).foregroundStyle(.tertiary)
+            Text("多").font(.system(size: 10)).foregroundStyle(HomeInk.hint)
         }
     }
 
@@ -99,13 +76,12 @@ struct UsagePage: View {
     private var summary: some View {
         if total > 0 {
             HStack(spacing: 6) {
-                Text("🎉").font(.system(size: 13))
                 Text("累计收录 **\(total)** 条")
                     .font(.system(size: 12))
                 if let busiestDay {
-                    Text("· 最忙的一天是 \(busiestDay.0.formatted(.dateTime.month().day()))（\(busiestDay.1) 条）")
+                    Text("· 单日最高 \(busiestDay.1) 条（\(busiestDay.0.formatted(.dateTime.month().day()))）")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(HomeInk.secondary)
                 }
             }
         }
@@ -195,7 +171,7 @@ struct Heatmap: View {
                 ForEach(0..<7, id: \.self) { row in
                     Text(["日", "", "二", "", "四", "", "六"][row])
                         .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(HomeInk.hint)
                         .frame(width: 12, height: cell)
                 }
             }

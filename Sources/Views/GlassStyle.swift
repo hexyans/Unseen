@@ -16,9 +16,12 @@ enum AppearanceRuntime {
     private static let light = NSAppearance(named: .aqua)!
     private static let state = AppearanceState()
     private static var appearanceObservation: NSKeyValueObservation?
-    private(set) static var theme: AppAppearanceTheme = .system
+    static var theme: AppAppearanceTheme { state.theme }
+    static var harbor: HarborColors? {
+        theme.palette == .harbor ? (colorScheme == .dark ? .night : .day) : nil
+    }
     static var overrideAppearance: NSAppearance? {
-        switch theme {
+        switch theme.mode {
         case .system: nil
         case .light: light
         case .dark: dark
@@ -33,23 +36,29 @@ enum AppearanceRuntime {
                 Task { @MainActor in refreshColorScheme() }
             }
         }
-        self.theme = theme
+        let previousPalette = state.theme.palette
+        state.theme = theme
         if NSApp.appearance?.name != overrideAppearance?.name {
             NSApp.appearance = overrideAppearance
         }
         NSApp.mainMenu?.appearance = overrideAppearance
-        refreshColorScheme()
+        refreshColorScheme(paletteChanged: previousPalette != theme.palette)
     }
 
-    private static func refreshColorScheme() {
+    private static func refreshColorScheme(paletteChanged: Bool = false) {
         let scheme: ColorScheme = LightAppearance.usesLight(appearance) ? .light : .dark
-        if state.colorScheme != scheme { state.colorScheme = scheme }
+        let schemeChanged = state.colorScheme != scheme
+        if schemeChanged { state.colorScheme = scheme }
+        // The AppKit window behind the SwiftUI canvas holds a resolved color.
+        if paletteChanged || (schemeChanged && theme.palette == .harbor) {
+            NotificationCenter.default.post(name: .backgroundStyleDidChange, object: nil)
+        }
     }
-    /// When true every glyph is grey and the selection is the only colour.
+    /// Monochrome icons follow the active palette.
     static var monochromeIcons = true
     /// Mirrors 外观 → 背景. Glass surfaces read it while they are built, so the
     /// three background tiers do not have to be threaded through every call.
-    /// 纯色 turns every glass surface into an opaque card.
+    /// 纯色 gives the window and its columns an opaque background.
     static var backgroundStyle: AppBackgroundStyle {
         get { state.backgroundStyle }
         set { state.backgroundStyle = newValue }
@@ -59,6 +68,7 @@ enum AppearanceRuntime {
 @MainActor
 @Observable
 private final class AppearanceState {
+    var theme: AppAppearanceTheme = .system
     var colorScheme: ColorScheme = .light
     var backgroundStyle: AppBackgroundStyle = .defaultValue
 }
@@ -136,7 +146,7 @@ enum GlassWash {
 
     @MainActor
     static func fill(_ amount: Double) -> Color {
-        Color(nsColor: .windowBackgroundColor)
+        Color(nsColor: AppearanceRuntime.harbor?.panel ?? .windowBackgroundColor)
             .opacity(amount * GlassOpacityRuntime.shared.panelCoatScale)
     }
 }
@@ -151,14 +161,17 @@ struct PanelBackground: View {
     var body: some View {
         ZStack {
             if style == .solid {
-                shape.fill(Color(nsColor: GlassSurfaceFactory.adaptiveCardColor))
+                shape.fill(Color(nsColor: AppearanceRuntime.harbor?.panel ?? GlassSurfaceFactory.adaptiveCardColor))
                 shape.strokeBorder(stroke, lineWidth: 1)
             } else if let wash {
-                shape.fill(Color(nsColor: .windowBackgroundColor).opacity(0.20))
+                shape.fill(Color(nsColor: WindowMaterialTint.solidColor).opacity(0.20))
                 shape.fill(GlassWash.fill(wash))
             } else {
                 shape.fill(.black.opacity(GlassOpacityRuntime.shared.columnDepth(in: scheme)))
                 shape.fill(GlassWash.fill(GlassWash.card))
+                if let harbor = AppearanceRuntime.harbor {
+                    shape.fill(Color(nsColor: harbor.panel).opacity(GlassOpacityRuntime.shared.columnDepth(in: scheme)))
+                }
             }
         }
         .allowsHitTesting(false)
@@ -669,7 +682,7 @@ private struct BackdropShadow: NSViewRepresentable {
 }
 
 struct WindowMaterialTint: View {
-    static let solidColor = NSColor.windowBackgroundColor
+    static var solidColor: NSColor { AppearanceRuntime.harbor?.canvas ?? .windowBackgroundColor }
 
     let style: AppBackgroundStyle
     @Environment(\.colorScheme) private var scheme
@@ -679,7 +692,7 @@ struct WindowMaterialTint: View {
             Color(nsColor: Self.solidColor)
         } else {
             let dark = scheme == .dark
-            let base = Color(nsColor: .windowBackgroundColor)
+            let base = Color(nsColor: Self.solidColor)
             ZStack {
                 base.opacity(GlassOpacityRuntime.shared.windowWash(in: scheme))
                 if dark { base.opacity(GlassWash.darkScrim) }
