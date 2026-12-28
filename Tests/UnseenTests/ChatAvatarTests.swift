@@ -176,6 +176,62 @@ struct ChatAvatarTests {
         try check(height: 68, top: 8, radius: 9, bubble: CGRect(x: 72, y: 8, width: 280, height: 52), stamp: true)
     }
 
+    @Test(arguments: [true, false])
+    func croppedPortraitOutsideTheMiddleOfAShortRow(incoming: Bool) throws {
+        func check(width: Int, height: Int, face: CGRect, message: CGRect,
+                   horizontal: Bool = false, vertical: Bool = false, panel: Bool = false) throws {
+            let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(height))
+            c.scaleBy(x: 1, y: -1)
+            for x in 0..<width {
+                let fade = horizontal ? min(x, width - 1 - x) / 4 : 0
+                c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
+            if vertical {
+                let colors = [0, 0.08, 0].map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            if panel {
+                c.setFillColor(gray: 0.5, alpha: 0.8)
+                c.fill(CGRect(x: 0, y: 8, width: width, height: 48))
+            }
+            func placed(_ box: CGRect) -> CGRect {
+                incoming ? box : box.offsetBy(dx: CGFloat(width) - box.maxX - box.minX, dy: 0)
+            }
+            let avatar = placed(face), bubble = placed(message)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([avatar, bubble])
+            let image = try #require(c.makeImage())
+            let word = placed(CGRect(x: message.minX + 11, y: message.midY - 7, width: 30, height: 14))
+            for lines in [[], [word]] {
+                let masks = PrivacyScan.chatRegions(image, lines: lines)
+                #expect(masks.contains { $0.contains(avatar.insetBy(dx: 1, dy: 1)) },
+                        "avatar=\(avatar) bubble=\(bubble) lines=\(lines.count)")
+                #expect(!masks.contains { $0.intersects(bubble) })
+            }
+        }
+        // The middle scan crosses only the message, missing the portrait.
+        let shifted = CGRect(x: 16, y: 2, width: 44, height: 44)
+        try check(width: 320, height: 96, face: shifted,
+                  message: CGRect(x: 70, y: 24, width: 230, height: 48), horizontal: true)
+        try check(width: 320, height: 96, face: shifted,
+                  message: CGRect(x: 70, y: 24, width: 180, height: 48), horizontal: true, vertical: true)
+        // Only eight pixels remain. The four-pixel gap is near the crop edge.
+        for vertical in [false, true] {
+            try check(width: 240, height: 64, face: CGRect(x: 0, y: 10, width: 8, height: 44),
+                      message: CGRect(x: 12, y: 10, width: 212, height: 44), vertical: vertical)
+        }
+        try check(width: 240, height: 96, face: CGRect(x: 0, y: 2, width: 8, height: 44),
+                  message: CGRect(x: 12, y: 24, width: 212, height: 48), horizontal: true, vertical: true)
+        // A real pane can be barely taller than its contents.
+        try check(width: 320, height: 64, face: CGRect(x: 16, y: 10, width: 44, height: 44),
+                  message: CGRect(x: 72, y: 10, width: 120, height: 44), panel: true)
+    }
+
     @Test func faintOutlineOnDarkChatBackground() throws {
         let c = try #require(CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

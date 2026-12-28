@@ -308,6 +308,34 @@ enum PrivacyScan {
             return Margins(leading: width(first.width, from: start, toward: step),
                            trailing: width(last.width, from: end, toward: -step))
         }
+        let xMargins: Margins, yMargins: Margins
+        if w >= h {
+            xMargins = margins(length: w, step: 1, across: h, stride: w)
+            yMargins = margins(length: h, step: w, across: w, stride: 1,
+                               matching: xMargins.paired ? xMargins.leading : 0)
+        } else {
+            yMargins = margins(length: h, step: w, across: w, stride: 1)
+            xMargins = margins(length: w, step: 1, across: h, stride: w,
+                               matching: yMargins.paired ? yMargins.leading : 0)
+        }
+        // In a short strip the middle scan can miss an offset portrait.
+        // Check the outer half of the proposed padding for substantial
+        // content, tolerating small badges that straddle a real frame.
+        func containsContent(width: Int, start: Int, step: Int) -> Bool {
+            guard width > 1 else { return false }
+            var count = 0
+            for y in 0..<h {
+                let edge = y * w + start
+                if (0...(width / 2)).contains(where: { bytes[4 * (edge + $0 * step) + 3] >= 192 }) {
+                    count += 1
+                    if count > h / 12 { return true }
+                }
+            }
+            return false
+        }
+        let plausibleFrame = h >= w ||
+            (!containsContent(width: xMargins.leading, start: 0, step: 1)
+              && !containsContent(width: xMargins.trailing, start: w - 1, step: -1))
         // A weak fade alone can be part of a rounded avatar on a dark pane.
         // Scan the central half of a column, clear of rounded corners.
         // A long bubble may span the middle of a horizontal strip. Look
@@ -323,7 +351,7 @@ enum PrivacyScan {
             let trailing = max(length / 10, padding.trailing + 1)
             // Cropping both ends removes the corners. Two matching outer
             // margins still distinguish the frame from a lone pane divider.
-            let paired = padding.paired
+            let paired = padding.paired && plausibleFrame
 
             var result: [Edge] = (0..<length).map { offset in
                 guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
@@ -332,7 +360,16 @@ enum PrivacyScan {
                 // Badges can interrupt a border. On a wide crop even one
                 // clear pixel may separate a long message from its portrait.
                 var allowedGaps = horizontal && length < across ? 0 : span / 40
-                for position in middle {
+                let first = offset * step
+                let last = first + (across - 1) * stride
+                // A crop can leave only a few pixels of a portrait. When
+                // content reaches that edge, check all the way to the cut.
+                func reachesEdge(_ i: Int, margin: Int) -> Bool {
+                    horizontal && margin == 0 && (bytes[4*i+3] >= 128 || bytes[4*(i-step)+3] >= 128)
+                }
+                let begin = reachesEdge(first, margin: ends.leading) ? 0 : middle.lowerBound
+                let end = reachesEdge(last, margin: ends.trailing) ? across - 1 : middle.upperBound
+                for position in begin...end {
                     let sample = offset * step + position * stride
                     if different(4 * sample, 4 * (sample - step)) { continue }
                     // A blended edge can split its contrast across two
@@ -348,11 +385,14 @@ enum PrivacyScan {
                 if paired && abs(offset - boundary) <= 1 { return .frame }
                 // Only trust a vertical edge away from matching margins
                 // when a horizontal frame supports the corner as well.
-                guard checkCorners else { return .divider }
+                guard plausibleFrame && checkCorners else { return .divider }
+                // An exposed portrait beside the cut is not a fading corner.
+                if !horizontal && (fromStart ? padding.leading : padding.trailing) == 0 {
+                    let outside = (fromStart ? 0 : length - 1) * step
+                    if middle.contains(where: { bytes[4 * (outside + $0 * stride) + 3] >= 128 }) { return .divider }
+                }
                 // A divider can disappear under a title bar. Check the outer
                 // side of the frame for a shadow fading around a corner.
-                let first = offset * step
-                let last = first + (across - 1) * stride
                 func hasMargin(_ i: Int, inward: Int) -> Bool {
                     guard !different(4 * i, 4 * (i - step)) else { return false }
                     let outer = offset <= length / 2 ? i - step : i
@@ -383,16 +423,6 @@ enum PrivacyScan {
                 }
             }
             return result
-        }
-        let xMargins: Margins, yMargins: Margins
-        if w >= h {
-            xMargins = margins(length: w, step: 1, across: h, stride: w)
-            yMargins = margins(length: h, step: w, across: w, stride: 1,
-                               matching: xMargins.paired ? xMargins.leading : 0)
-        } else {
-            yMargins = margins(length: h, step: w, across: w, stride: 1)
-            xMargins = margins(length: w, step: 1, across: h, stride: w,
-                               matching: yMargins.paired ? yMargins.leading : 0)
         }
         let frameRows = frameEdges(length: h, step: w, across: w, stride: 1, padding: yMargins, ends: xMargins)
         // A centered message also has equal top and bottom margins. Check
@@ -440,10 +470,8 @@ enum PrivacyScan {
         }
         // The divider and a selected row can outline the whole contact
         // pane. Measure full height without the transparent window padding.
-        // A tinted background is visible even outside a framed window.
-        // Keep a pane-sized outline from swallowing all of its portraits.
         let visibleHeight = lastVisible < firstVisible ? h : lastVisible - firstVisible + 1
-        let contentHeight = framed ? min(visibleHeight, h - yMargins.leading - yMargins.trailing) : visibleHeight
+        let paneHeight = h - yMargins.leading - yMargins.trailing
         let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
         // Detach a clipped avatar from the window frame, preserving interior dividers
         // connected to highlighted rows. In a short crop the avatar itself can span a
@@ -513,7 +541,11 @@ enum PrivacyScan {
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             let dx = x1-x0+1, dy = y1-y0+1
-            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < contentHeight * 9 / 10 else { continue }
+            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < visibleHeight * 9 / 10 else { continue }
+            // A portrait can fill most of a compact pane. Only remove
+            // outlines running all the way from one border to the other.
+            if framed, dy >= paneHeight * 9 / 10,
+               y0 <= yMargins.leading + 1, y1 >= h - yMargins.trailing - 1 { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }
