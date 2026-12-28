@@ -230,14 +230,20 @@ enum PrivacyScan {
             return alpha - Int(bytes[4*sample+3]) > (nearFrame ? 0 : 5)
         }
         // A weak fade alone can be part of a rounded avatar on a dark pane.
-        // Require a continuous edge across the middle half, away from window corners.
+        // Look for the frame across the middle half, away from window corners.
+        // A small obstruction can interrupt it, but gaps between portraits should not qualify.
         func frameEdges(length: Int, step: Int, across: Int, stride: Int) -> [Bool] {
-            (0..<length).map { offset in
+            let middle = across / 4...across * 3 / 4
+            return (0..<length).map { offset in
                 guard offset > 0, min(offset, length - offset) <= length / 10 else { return false }
-                return (across / 4...across * 3 / 4).allSatisfy { position in
+                var allowedGaps = middle.count / 20
+                for position in middle {
                     let sample = offset * step + position * stride
-                    return different(4 * sample, 4 * (sample - step))
+                    if different(4 * sample, 4 * (sample - step)) { continue }
+                    guard allowedGaps > 0 else { return false }
+                    allowedGaps -= 1
                 }
+                return true
             }
         }
         let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w)

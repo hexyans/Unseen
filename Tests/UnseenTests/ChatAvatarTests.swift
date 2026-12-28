@@ -221,15 +221,17 @@ struct ChatAvatarTests {
         }
     }
 
-    @Test func softShadowKeepsLastContactAndReplySeparate() throws {
+    @Test(arguments: [false, true])
+    func softShadowKeepsLastContactAndReplySeparate(interruptedFrame: Bool) throws {
         try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
-                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25)
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             interruptedFrame: interruptedFrame)
     }
 
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
-                                  opacity: CGFloat = 1) throws {
+                                  opacity: CGFloat = 1, interruptedFrame: Bool = false) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -249,6 +251,7 @@ struct ChatAvatarTests {
             c.fillPath()
             c.restoreGState()
         }
+        c.saveGState()
         c.addPath(outline)
         c.clip()
         func fill(_ r: CGRect, _ value: CGFloat, radius: CGFloat = 0) {
@@ -294,6 +297,13 @@ struct ChatAvatarTests {
             fill(first, 0.84, radius: 9)
             fill(firstBubble, 0.6, radius: 11)
         }
+        c.restoreGState()
+        if interruptedFrame {
+            // Small marks straddle the frame between contacts.
+            for x in [window.minX, window.maxX] {
+                fill(CGRect(x: x - 6, y: 268, width: 12, height: 4), 0.55)
+            }
+        }
         let image = try #require(c.makeImage())
         let pixels = CGAffineTransform(scaleX: factor, y: factor).translatedBy(x: CGFloat(inset), y: CGFloat(inset))
         var recognized = names.map { $0.insetBy(dx: badges ? -2 : 0, dy: 0) }
@@ -302,7 +312,7 @@ struct ChatAvatarTests {
         let masks = PrivacyScan.chatRegions(image, lines: lines)
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
         let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
-            + "shadow=\(String(describing: shadow)) opacity=\(opacity)"
+            + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
