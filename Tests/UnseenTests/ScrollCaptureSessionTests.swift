@@ -4,12 +4,89 @@ import Testing
 @testable import Unseen
 
 struct ScrollCaptureSessionTests {
-    private func screenshot() throws -> CapturedScreenshot {
+    private func screenshot(width: Int = 10, height: Int = 90) throws -> CapturedScreenshot {
         let bitmap = try #require(CGContext(
-            data: nil, width: 10, height: 90, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         return CapturedScreenshot(image: try #require(bitmap.makeImage()), scale: 2)
+    }
+
+    @MainActor private func lastPageEditor() throws -> (CaptureOverlayView, CGImage) {
+        let rect = CGRect(x: 130, y: 190, width: 760, height: 380)
+        let view = CaptureOverlayView(frame: CGRect(x: 0, y: 0, width: 1100, height: 760),
+                                      mode: .region, prefilledSelection: rect,
+                                      showCrosshair: false, rendersOffscreen: true)
+        view.onStartScroll = { _ in }
+        view.revealToolbarForTesting()
+        view.performToolbarActionForTesting(.scroll)
+        let image = try screenshot(width: 760, height: 1140).image
+        view.presentScrollResult(image, resumable: true)
+        view.navigateScrollDocument(to: 1)
+        try #require(view.scrollPodForTesting.review?.visibleRows == 760..<1140)
+        return (view, image)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    @Test(arguments: [AnnotationTool.text, .note])
+    @MainActor func resumeCommitsTextOnceAtItsOriginalDocumentPosition(tool: AnnotationTool) throws {
+        let (view, image) = try lastPageEditor()
+        view.selectToolForTesting(tool)
+        let rect = view.selectionRectForTesting
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        for value in ["committed", "pending"] {
+            view.mouseDown(with: try mouse(.leftMouseDown, at: point))
+            view.mouseUp(with: try mouse(.leftMouseUp, at: point))
+            try #require(view.textInputFieldForTesting != nil)
+            view.setTextInputValueForTesting(value)
+            if value == "committed" { #expect(view.handleScrollKey(36)) }
+        }
+        view.updateScrollPreview(preview: nil, phase: .capturing, autoScrolling: false)
+        #expect(view.textInputFieldForTesting == nil)
+        #expect(view.annotationsForExport.map(\.text) == ["committed", "pending"])
+        view.presentScrollResult(image, resumable: true)
+        let annotations = view.finishAnnotationEditing()
+        #expect(annotations.map(\.text) == ["committed", "pending"])
+        for annotation in annotations {
+            #expect(annotation.tool == tool)
+            #expect(annotation.points.first == CGPoint(x: 0.5, y: 2.5))
+        }
+    }
+
+    @Test(arguments: [AnnotationTool.text, .note, .sticker, .line])
+    @MainActor func resumeDiscardsEmptyOrUnfinishedEditsWithoutClearingRedo(tool: AnnotationTool) throws {
+        let (view, image) = try lastPageEditor()
+        view.addAnnotationForTesting(Annotation(tool: .line, points: [.zero, CGPoint(x: 1, y: 1)],
+                                               color: .blue, lineWidth: 3))
+        try #require(view.undoForTesting())
+        view.selectToolForTesting(tool)
+        let rect = view.selectionRectForTesting
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        let end = CGPoint(x: point.x + 50, y: point.y + 20)
+        view.mouseDown(with: try mouse(.leftMouseDown, at: point))
+        if tool == .line {
+            view.mouseDragged(with: try mouse(.leftMouseDragged, at: end))
+        } else {
+            view.mouseUp(with: try mouse(.leftMouseUp, at: point))
+            if tool == .sticker {
+                try #require(view.pendingStickerAnchorForTesting == point)
+            } else {
+                try #require(view.textInputFieldForTesting != nil)
+                view.setTextInputValueForTesting("  ")
+            }
+        }
+        view.updateScrollPreview(preview: nil, phase: .capturing, autoScrolling: false)
+        #expect(view.textInputFieldForTesting == nil)
+        #expect(view.pendingStickerAnchorForTesting == nil)
+        view.presentScrollResult(image, resumable: true)
+        #expect(view.scrollPodForTesting.review?.visibleRows == 0..<380)
+        if tool == .line { view.mouseUp(with: try mouse(.leftMouseUp, at: end)) }
+        #expect(view.finishAnnotationEditing().isEmpty)
+        #expect(view.redoForTesting())
     }
 
     @Test @MainActor func enteringLongImageEditingCannotRedoMasksForThePreviousFrame() throws {
