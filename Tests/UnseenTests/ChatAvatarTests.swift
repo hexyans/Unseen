@@ -228,10 +228,30 @@ struct ChatAvatarTests {
                              interruptedFrame: interruptedFrame)
     }
 
+    @Test(arguments: [0.0, 1.0], [0.25, 1.0])
+    func faintColorBehindShadowKeepsTheLastRowSeparate(gray: CGFloat, opacity: CGFloat) throws {
+        for (dark, scale) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: opacity,
+                                 underlayGray: gray)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func shadowChangingColorPartwayDownTheFrame(dark: Bool) throws {
+        // Reconstruct the shadow profiles observed on two failing 2x rasters.
+        let color = dark ? CGColor(gray: 1, alpha: 161.0 / 255) : CGColor(gray: 0.21, alpha: 0.25)
+        try checkCroppedList(dark: dark, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             lowerShadow: (dark ? 359 : 510, color))
+    }
+
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
-                                  opacity: CGFloat = 1, interruptedFrame: Bool = false) throws {
+                                  opacity: CGFloat = 1, interruptedFrame: Bool = false,
+                                  underlayGray: CGFloat? = nil,
+                                  lowerShadow: (y: CGFloat, color: CGColor)? = nil) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -243,13 +263,32 @@ struct ChatAvatarTests {
         c.scaleBy(x: factor, y: -factor)
         let corner: CGFloat = rounded ? 22 : 0
         let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        if let shadow {
+        let canvas = window.insetBy(dx: -CGFloat(inset), dy: -CGFloat(inset))
+        if let underlayGray {
+            // Identical alpha in both cases. The lighter backing adds just one
+            // level of premultiplied RGB to the shadow beside the last row.
             c.saveGState()
-            c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur,
-                        color: CGColor(gray: 0, alpha: shadow.alpha))
-            c.addPath(outline)
-            c.fillPath()
+            c.setFillColor(gray: underlayGray, alpha: 1.0 / 255)
+            c.fill(CGRect(x: canvas.minX, y: 520, width: canvas.width, height: canvas.maxY - 520))
             c.restoreGState()
+        }
+        if let shadow {
+            func cast(_ color: CGColor, in clip: CGRect? = nil) {
+                c.saveGState()
+                if let clip { c.clip(to: clip) }
+                c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur, color: color)
+                c.addPath(outline)
+                c.fillPath()
+                c.restoreGState()
+            }
+            let black = CGColor(gray: 0, alpha: shadow.alpha)
+            if let lowerShadow {
+                let split = canvas.divided(atDistance: lowerShadow.y - canvas.minY, from: .minYEdge)
+                cast(black, in: split.slice)
+                cast(lowerShadow.color, in: split.remainder)
+            } else {
+                cast(black)
+            }
         }
         c.saveGState()
         c.addPath(outline)
@@ -262,7 +301,15 @@ struct ChatAvatarTests {
         let ink: CGFloat = dark ? 0.92 : 0.08
         fill(window, dark ? 0.12 : 0.95)
         let sidebar = CGRect(x: 0, y: 0, width: 433, height: window.height)
-        if opacity < 1 { c.clear(sidebar) }
+        if opacity < 1 {
+            // Clearing through a rounded clip while other tests draw shadows
+            // can change their colors. Copy transparent pixels into the clip.
+            c.saveGState()
+            c.setBlendMode(.copy)
+            c.setFillColor(CGColor.clear)
+            c.fill(sidebar)
+            c.restoreGState()
+        }
         c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
         c.fill(sidebar)
         let icons = [45, 175, 305, 435, 565].map { CGRect(x: left, y: $0, width: 72, height: 72) }
@@ -313,6 +360,7 @@ struct ChatAvatarTests {
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
         let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
             + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
+            + " underlayGray=\(String(describing: underlayGray))"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
@@ -321,6 +369,24 @@ struct ChatAvatarTests {
         for box in messages + previews + times + [reply, time, firstBubble] {
             #expect(!masks.contains { $0.intersects(box.applying(pixels)) },
                     "unexpected mask at \(box.origin), \(sample)")
+        }
+        guard underlayGray != nil else { return }
+        // Cropping to the last row or the contacts pane can leave shadow
+        // padding wider than a tenth of the remaining image.
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let rows = [corner, 154, 474].map {
+            full.divided(atDistance: (CGFloat(inset) + $0) * factor, from: .minYEdge).remainder
+        }
+        for crop in rows + [full.divided(atDistance: 260 * factor, from: .minXEdge).slice] {
+            let partial = try #require(image.cropping(to: crop))
+            let text = lines.filter { crop.contains($0) }.map { $0.offsetBy(dx: 0, dy: -crop.minY) }
+            let cropped = PrivacyScan.chatRegions(partial, lines: text).map { $0.offsetBy(dx: 0, dy: crop.minY) }
+            for box in [icons[4], names[4], outgoing] {
+                let visible = box.intersection(window).insetBy(dx: 2, dy: 2).applying(pixels)
+                guard crop.contains(visible) else { continue }
+                #expect(cropped.contains { $0.contains(visible) }, "\(crop) missed \(box.origin), \(sample)")
+            }
+            #expect(!cropped.contains { $0.intersects(reply.applying(pixels)) })
         }
     }
 
@@ -493,6 +559,23 @@ struct ChatAvatarTests {
                 let opacity = 64 + (min(y, 319 - y) + 3) / 4
                 c.setFillColor(gray: 0, alpha: CGFloat(opacity) / 255)
                 c.fill(CGRect(x: 0, y: y, width: 800, height: 1))
+            }
+        }
+    }
+
+    @Test(arguments: [5, 44], [false, true])
+    func dividerKeepsTheFirstAvatarColumn(width: Int, titleBar: Bool) throws {
+        // The last few pixels of a cropped avatar can be flush with a pane.
+        let avatars = [60, 160].map { CGRect(x: 16, y: $0, width: width, height: 44) }
+        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32) { c in
+            let colors = [36, 50, 36].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
+            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+            c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 120, y: 0), options: [.drawsAfterEndLocation])
+            c.setFillColor(gray: 0.1, alpha: 0.4)
+            c.fill(CGRect(x: 16, y: 0, width: 284, height: 320))
+            if titleBar {
+                c.setFillColor(gray: 0.8, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: 800, height: 20))
             }
         }
     }

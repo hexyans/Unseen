@@ -204,10 +204,11 @@ enum PrivacyScan {
         let bytes = data.assumingMemoryBound(to: UInt8.self)
         // A white bubble on a pale background can differ by just 13 levels,
         // split across two anti-aliased pixels.
+        let colorTolerance = 6
         func different(_ i: Int, _ j: Int) -> Bool {
-            abs(Int(bytes[i]) - Int(bytes[j])) > 6
-                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > 6
-                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > 6
+            abs(Int(bytes[i]) - Int(bytes[j])) > colorTolerance
+                || abs(Int(bytes[i+1]) - Int(bytes[j+1])) > colorTolerance
+                || abs(Int(bytes[i+2]) - Int(bytes[j+2])) > colorTolerance
                 || abs(Int(bytes[i+3]) - Int(bytes[j+3])) > 7
         }
         var active = [Bool](repeating: false, count: w * h)
@@ -216,39 +217,91 @@ enum PrivacyScan {
         var runs = [Int](repeating: 0, count: w)
         var verticalSupport = [Int](repeating: 0, count: w)
         // Translucent panes can have the same opacity as a window shadow.
-        // Look for black pixels fading away from this edge, along its normal.
-        func fades(_ i: Int, toward step: Int, available: Int, nearFrame: Bool = false) -> Bool {
+        // Look for opacity fading away from this edge, along its normal.
+        enum Edge { case interior, divider, frame, corner }
+        func fades(_ i: Int, toward step: Int, available: Int, edge: Edge = .interior) -> Bool {
             let p = 4 * i
             let alpha = Int(bytes[p+3])
             if alpha < 8 { return true }
-            guard alpha < 128, bytes[p] == 0, bytes[p+1] == 0, bytes[p+2] == 0 else { return false }
-            // Near the frame, a crop can leave one shadow pixel or a one-level fade.
-            // Keep the stronger threshold inside the image and when measuring pane
-            // height, since a translucent pane can itself fade toward both ends.
-            if nearFrame && available == 0 { return true }
-            let sample = i + step * min(16, available)
-            return alpha - Int(bytes[4*sample+3]) > (nearFrame ? 0 : 5)
+            guard alpha < 128 else { return false }
+            let black = bytes[p] == 0 && bytes[p+1] == 0 && bytes[p+2] == 0
+            if !black && edge != .frame && edge != .corner { return false }
+            let nearFrame = edge == .frame || edge == .divider
+            if available == 0 { return nearFrame && black }
+            let sample = 4 * (i + step * min(16, available))
+            let fade = alpha - Int(bytes[sample+3])
+            guard fade > (nearFrame ? 0 : 5) else { return false }
+            if black { return true }
+            // In premultiplied RGBA a shadow of any hue loses at most as much
+            // of each channel as it loses alpha. Keep independent color edges.
+            for channel in 0..<3 {
+                let drop = Int(bytes[p + channel]) - Int(bytes[sample + channel])
+                if drop < -colorTolerance || drop > fade + colorTolerance { return false }
+            }
+            return true
+        }
+        // Estimate the clear margin on the short axis of a crop. Search no
+        // further than the first edge, so a pane behind it stays separate.
+        typealias Margins = (leading: Int, trailing: Int)
+        func margins(length: Int, step: Int, across: Int, stride: Int) -> Margins {
+            let usual = length / 10, limit = min(length / 4, across / 10)
+            guard limit > usual else { return (0, 0) }
+            let center = (across / 2) * stride
+            func padding(from start: Int, toward direction: Int) -> Int {
+                guard bytes[4*start+3] < 8 else { return 0 }
+                for distance in 1...limit {
+                    let i = start + distance * direction
+                    if different(4 * i, 4 * (i - direction)) { return distance }
+                }
+                return 0
+            }
+            return (padding(from: center, toward: step), padding(from: center + (length - 1) * step, toward: -step))
         }
         // A weak fade alone can be part of a rounded avatar on a dark pane.
-        // Look for the frame across the middle half, away from window corners.
-        // A small obstruction can interrupt it, but gaps between portraits should not qualify.
-        func frameEdges(length: Int, step: Int, across: Int, stride: Int) -> [Bool] {
-            let middle = across / 4...across * 3 / 4
-            return (0..<length).map { offset in
-                guard offset > 0, min(offset, length - offset) <= length / 10 else { return false }
+        // Look across the middle half of the visible area, away from corners.
+        // Allow a small obstruction, but not the gaps between portraits.
+        func frameEdges(length: Int, step: Int, across: Int, stride: Int,
+                        padding: Margins, ends: Margins) -> [Edge] {
+            let span = across - ends.leading - ends.trailing
+            let middle = (ends.leading + span / 4)...(ends.leading + span * 3 / 4)
+            guard length >= 10 else { return Array(repeating: .interior, count: length) }
+            let leading = max(length / 10, padding.leading + 1)
+            let trailing = max(length / 10, padding.trailing + 1)
+
+            var result: [Edge] = (0..<length).map { offset in
+                guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
                 var allowedGaps = middle.count / 20
                 for position in middle {
                     let sample = offset * step + position * stride
                     if different(4 * sample, 4 * (sample - step)) { continue }
-                    guard allowedGaps > 0 else { return false }
+                    guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
-                return true
+                // A tinted shadow needs a margin. A pane divider may run to the
+                // crop boundary or disappear under an opaque title bar.
+                let first = offset * step
+                let last = first + (across - 1) * stride
+                func hasMargin(_ i: Int) -> Bool {
+                    bytes[4*i+3] < 128 && !different(4 * i, 4 * (i - step))
+                }
+                return hasMargin(first) || hasMargin(last) ? .frame : .divider
             }
+            // A rounded frame can still meet the avatar just inside the
+            // straight edge. Require a stronger fade on this narrow strip.
+            for index in result.indices where result[index] == .frame {
+                for k in 1...4 {
+                    let inside = index + (index <= length / 2 ? k : -k)
+                    guard result.indices.contains(inside), result[inside] == .interior else { break }
+                    result[inside] = .corner
+                }
+            }
+            return result
         }
-        let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w)
-        let frameRows = frameEdges(length: h, step: w, across: w, stride: 1)
-        func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, nearFrame: Bool) -> Bool {
+        let xMargins = margins(length: w, step: 1, across: h, stride: w)
+        let yMargins = margins(length: h, step: w, across: w, stride: 1)
+        let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins)
+        let frameRows = frameEdges(length: h, step: w, across: w, stride: 1, padding: yMargins, ends: xMargins)
+        func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, edge: Edge) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A shadow fades toward the nearest edge of the screenshot.
             // A rounded corner may cover two pixels after downscaling.
@@ -256,9 +309,9 @@ enum PrivacyScan {
             let outer = leading ? i - step : i
             let direction = leading ? -step : step
             let remaining = leading ? offset - 1 : length - 1 - offset
-            return fades(outer, toward: direction, available: remaining, nearFrame: nearFrame)
+            return fades(outer, toward: direction, available: remaining, edge: edge)
                 || (remaining > 0 && fades(outer + direction, toward: direction,
-                                          available: remaining - 1, nearFrame: nearFrame))
+                                          available: remaining - 1, edge: edge))
         }
         var firstVisible = h, lastVisible = -1
         for y in 0..<h {
@@ -273,8 +326,8 @@ enum PrivacyScan {
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
                 // Keep the opacity edge as pane evidence, but don't join
                 // cropped portraits to the window's rounded corners or shadow.
-                let alphaEdge = vertical && shadowEdge(i, step: 1, offset: x, length: w, nearFrame: frameColumns[x])
-                let alphaRow = horizontal && shadowEdge(i, step: w, offset: y, length: h, nearFrame: frameRows[y])
+                let alphaEdge = vertical && shadowEdge(i, step: 1, offset: x, length: w, edge: frameColumns[x])
+                let alphaRow = horizontal && shadowEdge(i, step: w, offset: y, length: h, edge: frameRows[y])
                 active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
                 runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])
