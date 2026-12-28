@@ -4,20 +4,25 @@ import CoreGraphics
 /// bottom-left. This reflection is its own inverse on every display. Coordinates
 /// are global points, independent of each display's backing scale.
 enum DisplayCoordinates {
-    /// Prefer the half-open hit on a shared boundary. Only use an inclusive
-    /// top or right edge when no other display owns the point.
+    /// Prefer the half-open hit. At a seam's outer end, keep the owner of
+    /// the shared axis instead of jumping back to a screen's top-right corner.
     static func screen<Screen>(at point: CGPoint, in screens: [Screen], frame: (Screen) -> CGRect) -> Screen? {
-        var outerEdge: Screen?
+        var top: Screen?, right: Screen?, corner: Screen?
         for screen in screens {
             let bounds = frame(screen)
             if bounds.contains(point) { return screen }
-            if outerEdge == nil, !bounds.isEmpty,
-               point.x >= bounds.minX, point.x <= bounds.maxX,
-               point.y >= bounds.minY, point.y <= bounds.maxY {
-                outerEdge = screen
+            guard !bounds.isEmpty, point.x >= bounds.minX, point.x <= bounds.maxX,
+                  point.y >= bounds.minY, point.y <= bounds.maxY else { continue }
+            if point.x < bounds.maxX {
+                top = top ?? screen
+            } else if point.y < bounds.maxY {
+                right = right ?? screen
+            } else {
+                corner = corner ?? screen
             }
         }
-        return outerEdge
+        // At an L-shaped junction keep x on its normal side if both edges qualify.
+        return top ?? right ?? corner
     }
 
     static func flip(_ point: CGPoint, primaryMaxY: CGFloat) -> CGPoint {

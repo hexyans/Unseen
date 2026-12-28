@@ -302,9 +302,10 @@ final class PanelController: NSObject {
     /// a secondary display with its own frame.
     private func positionAtPointer() {
         let pointer = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+        let screens = NSScreen.screens
+        guard let screen = DisplayCoordinates.screen(at: pointer, in: screens, frame: \.frame)
             ?? NSScreen.main
-            ?? NSScreen.screens.first
+            ?? screens.first
         else { return }
 
         let size = panel.frame.size

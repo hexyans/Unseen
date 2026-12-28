@@ -70,7 +70,7 @@ final class WindowResizePanel: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     func show(for pid: pid_t?) {
         if !(target != nil && pid == targetPID && panel.isKeyWindow) {
             prepare(for: pid)
-            if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
+            if let screen = DisplayCoordinates.screen(at: NSEvent.mouseLocation, in: NSScreen.screens, frame: \.frame) {
                 let visible = screen.visibleFrame
                 panel.setFrameOrigin(PanelPlacement.clamp(
                     CGPoint(x: visible.midX - panel.frame.width / 2,
