@@ -371,10 +371,7 @@ final class ColorPickerController {
     }
 
     static func screenUnderMouse() -> NSScreen? {
-        let location = NSEvent.mouseLocation
-        return NSScreen.screens.first { $0.frame.contains(location) }
-            ?? NSScreen.main
-            ?? NSScreen.screens.first
+        InstantCaptureSession.screen(under: NSEvent.mouseLocation)
     }
 }
 
