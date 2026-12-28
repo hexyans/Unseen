@@ -91,6 +91,28 @@ struct HomeDesignTests {
         }
     }
 
+    @Test func filterCountsKeepTheirWidthWhenDigitsChange() {
+        func width(_ count: Int) -> CGFloat {
+            let label = HistoryFilterLabel(title: "文本", count: count, selected: false)
+            return NSHostingView(rootView: label.fixedSize()).fittingSize.width
+        }
+        #expect(width(111) == width(888))
+        #expect(width(11111) == width(18888))
+    }
+
+    @Test func sidebarFitsTheFullHistoryCount() {
+        let item = NavItem.history
+        let count = 20_000
+        let row = HomeNavigationRow(
+            symbol: item.symbol, title: item.title, selected: true, compact: true, action: {}
+        ) {
+            Text("\(count)").font(HomeFont.badge)
+        }
+        let size = NSHostingView(rootView: row.fixedSize()).fittingSize
+        #expect(size.width <= MainColumnMetrics.navigation - 2 * HomeLayout.columnInset)
+        #expect(size.height == HomeLayout.navigationHeight)
+    }
+
     @Test func compactNavigationAndSelection() async throws {
         let item = NavItem.windowResize
         #expect(item.title == "调整窗口")
@@ -183,12 +205,43 @@ struct HomeDesignTests {
         #expect(height(SettingsView.pinRecoveryNotice) > height("示例说明"))
     }
 
+    @Test func settingsDescriptionsGrowWithoutExpandingCompactRows() {
+        func height(_ subtitle: String, adaptive: Bool, width: CGFloat) -> CGFloat {
+            let row = GroupRow(symbol: "photo", title: "阴影外观", subtitle: subtitle) {
+                Color.clear.frame(width: 130, height: 28)
+            }
+            .environment(\.usesAdaptiveSettingsRows, adaptive)
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            return NSHostingView(rootView: row).fittingSize.height
+        }
+
+        let description = "浅色保留 PNG 透明背景，深色使用深灰底"
+        let longer = description + "。导出时在图片四周添加阴影。"
+        #expect(height(longer, adaptive: true, width: 360) > height(description, adaptive: true, width: 360))
+        #expect(height(longer, adaptive: true, width: 360) > height(longer, adaptive: true, width: 560))
+        #expect(height(longer, adaptive: false, width: 360) == height("简短说明", adaptive: false, width: 360))
+    }
+
     @Test func detailNoticesDescribeWhichFilesAreAffected() {
         #expect(AlbumPage.importNotice(onlyImages: true).contains("图片"))
         #expect(!AlbumPage.importNotice(onlyImages: true).contains("视频"))
         #expect(AlbumPage.importNotice(onlyImages: false).contains("图片和视频"))
         #expect(SettingsView.pinRecoveryNotice.contains("下次启动时无法恢复"))
         #expect(SettingsView.pinRecoveryNotice.contains("独立钉图不受影响"))
+    }
+
+    @Test func textPreviewWrapsAtAReadableWidth() {
+        let text = String(repeating: "这是一段用于测试 Unseen 剪贴板长文预览的中英文混排文字。", count: 24)
+        func height(_ width: CGFloat) -> CGFloat {
+            let view = PreviewText(text: text).frame(width: width).fixedSize(horizontal: false, vertical: true)
+            return NSHostingView(rootView: view).fittingSize.height
+        }
+        // The minimum detail pane, Space preview and saved window all reflow.
+        #expect(height(376) > height(480))
+        #expect(height(480) > height(576))
+        #expect(height(576) > height(680))
+        #expect(height(680) == height(1100))
     }
 
     @Test func previewScrollAreaStaysBetweenGlassControls() async throws {

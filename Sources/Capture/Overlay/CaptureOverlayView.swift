@@ -1086,6 +1086,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         guard isScrollActive else { return }
         let wasFinished = scrollPhase == .finished
         if wasFinished, phase != .finished {
+            // The pending text still belongs to the viewport we are leaving.
+            endAnnotationInput()
             reviewImage = nil
             annotationCanvas.scrollDocument = nil
             reviewTopRow = 0
@@ -1159,8 +1161,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     private func showScrollDocument(from top: Int) {
         guard let image = reviewImage, reviewViewportRows > 0, !isPainting else { return }
-        if textInputField != nil { commitTextInput() }
-        dismissStickerPicker()
+        endAnnotationInput()
         let row = min(max(0, top), image.height - reviewViewportRows)
         guard row != reviewTopRow || annotationCanvas.selectionImage == nil else { return }
         guard let viewport = image.cropping(to: CGRect(x: 0, y: row, width: image.width, height: reviewViewportRows)) else { return }
@@ -2427,22 +2428,22 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func selectTool(_ tool: AnnotationTool) {
-        // Switching tools is an implicit "done" for an open text field, an
-        // open size editor and a sticker picker that is still waiting for a
-        // pick.
         if sizeEditActive { commitSizeEdit() }
-        commitTextInput()
-        dismissStickerPicker()
+        endAnnotationInput()
         currentTool = tool
         toolbar.setCurrentTool(tool)
+        layoutSelection()
+    }
 
-        // A tool switch mid-stroke discards only the uncommitted draft.
+    /// Preserve typed text, but a pending sticker or unfinished stroke has no final placement.
+    private func endAnnotationInput() {
+        commitTextInput()
+        dismissStickerPicker()
         if isPainting {
             isPainting = false
             activeStroke = nil
             annotationCanvas.draft = nil
         }
-        layoutSelection()
     }
 
     private var hasPrivacyMask: Bool { annotationStore.annotations.contains { $0.isPrivacyMask } }
