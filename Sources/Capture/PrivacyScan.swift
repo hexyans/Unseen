@@ -227,7 +227,9 @@ enum PrivacyScan {
             let black = bytes[p] == 0 && bytes[p+1] == 0 && bytes[p+2] == 0
             if !black && edge != .frame && edge != .corner { return false }
             let nearFrame = edge == .frame || edge == .divider
-            if available == 0 { return nearFrame && black }
+            // A single retained shadow pixel cannot show a fade. Only a
+            // continuous frame with a translucent end supports color here.
+            if available == 0 { return edge == .frame || (black && edge == .divider) }
             let sample = 4 * (i + step * min(16, available))
             let fade = alpha - Int(bytes[sample+3])
             guard fade > (nearFrame ? 0 : 5) else { return false }

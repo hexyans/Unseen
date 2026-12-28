@@ -237,13 +237,27 @@ struct ChatAvatarTests {
         }
     }
 
-    @Test(arguments: [true, false])
-    func shadowChangingColorPartwayDownTheFrame(dark: Bool) throws {
+    @Test(arguments: [0.0, 1.0])
+    func singleShadowColumnKeepsTheOutgoingPortraitSeparate(gray: CGFloat) throws {
+        // After downscaling there is no second pixel to sample outside this frame.
+        try checkCroppedList(dark: true, scale: 2, inset: 1, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             underlayGray: gray)
+    }
+
+    @Test(arguments: [true, false], [1, 4, 56])
+    func shadowChangingColorPartwayDownTheFrame(dark: Bool, inset: Int) throws {
         // Reconstruct the shadow profiles observed on two failing 2x rasters.
         let color = dark ? CGColor(gray: 1, alpha: 161.0 / 255) : CGColor(gray: 0.21, alpha: 0.25)
-        try checkCroppedList(dark: dark, scale: 2, inset: 56, rounded: true,
+        for scale in [1, 2] {
+            try checkCroppedList(dark: dark, scale: scale, inset: inset, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (dark ? 359 : 510, color))
+        }
+        let tint = CGColor(red: 0.1, green: 0.5, blue: 0.8, alpha: 0.26)
+        try checkCroppedList(dark: dark, scale: 2, inset: inset, rounded: true,
                              shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
-                             lowerShadow: (dark ? 359 : 510, color))
+                             lowerShadow: (520, tint))
     }
 
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
