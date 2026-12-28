@@ -74,6 +74,14 @@ struct InstantWindowEdgeTests {
         let pair = [window(4, low), window(5, high)]
         #expect(pick(CGPoint(x: -850, y: 540), pair).pick?.rect == high)
         #expect(pick(CGPoint(x: -700, y: left.maxY), pair).pick == nil)
+        // At the very end of a display seam, only the outer coordinate moves inward.
+        let corner = CGPoint(x: primary.maxX, y: primary.maxY)
+        for neighbor in [primary.offsetBy(dx: primary.width, dy: 0), primary.offsetBy(dx: 0, dy: primary.height)] {
+            let stack = ScreenCapture.instantWindowStack(at: corner, candidates: [window(1, primary), window(2, neighbor)],
+                                                         screens: [primary, neighbor], ownPID: 7)
+            let outcome = stack.pick(ownCapturableWindowNumbers: [], probe: { _ in .unavailable })
+            #expect(outcome.pick?.rect == neighbor)
+        }
     }
 
     @Test func exposedZeroCoordinateEdgesRemainOnTheNegativeDisplay() {
