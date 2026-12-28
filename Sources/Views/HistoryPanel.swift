@@ -29,7 +29,7 @@ struct HistoryPanel: View {
     private static let actionBarSpace = "clipboard-panel-action-bar"
 
     @Bindable var model: AppModel
-    /// Supplied by the panel controller so Space can open the quick-look overlay.
+    /// Show the selection after the context menu has selected its row.
     var onPreview: (() -> Void)?
     /// Supplied by the panel controller so it can place its drag strip in the
     /// measured blank middle of the action row.
@@ -132,7 +132,7 @@ struct HistoryPanel: View {
         HStack(spacing: Space.xs) {
             Text("剪贴板")
                 .font(HomeFont.label.weight(.semibold))
-            Text("\(model.history.totalCount) 条")
+            Text("\(model.history.retainedCount) 条")
                 .font(HomeFont.metadata.monospacedDigit())
                 .foregroundStyle(.primary)
         }
@@ -140,7 +140,7 @@ struct HistoryPanel: View {
         .frame(height: HomeLayout.capsuleHeight)
         .modifier(FloatingGlassCapsule())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("剪贴板 \(model.history.totalCount) 条")
+        .accessibilityLabel("剪贴板 \(model.history.retainedCount) 条")
     }
 
     /// Hands the measured action-row geometry to `PanelController`.
@@ -247,7 +247,7 @@ struct HistoryPanel: View {
 
     private var footer: some View {
         HStack(spacing: Space.xs) {
-            Text("\(model.history.totalCount) 条")
+            Text("\(model.history.retainedCount) 条")
                 .font(.caption)
                 .foregroundStyle(HomeInk.secondary)
 

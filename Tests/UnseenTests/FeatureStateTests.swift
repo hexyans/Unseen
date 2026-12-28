@@ -30,6 +30,37 @@ struct FeatureStateTests {
         #expect(state.selectedItem == nil && state.selectedIndex == 0)
     }
 
+    @Test(arguments: [0, 500, 501])
+    func unpinningExpiredHistoryUpdatesTheListCount(recent: Int) async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.count.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.clipboard.retentionDays = 7
+        settings.clipboard.maxItems = 1_000
+        let db = try Database(path: root.appendingPathComponent("history.sqlite").path)
+        let expired = try db.upsert(payload: ClipPayload(kind: .text, text: "expired", fileURLs: []),
+                                    at: Date().addingTimeInterval(-8 * 86_400))
+        try db.setPinned(id: expired, pinned: true)
+        for index in 0..<recent {
+            try db.upsert(payload: ClipPayload(kind: .text, text: "recent \(index)", fileURLs: []))
+        }
+        let history = ClipboardStore(directory: root, settings: settings.clipboard) { Issue.record("\($0)") }
+        #expect(history.retainedCount == recent + 1)
+        history.togglePin(try #require(history.items.first))
+        #expect(history.selection.count(for: .all) == recent)
+        #expect(history.retainedCount == recent)
+        #expect(history.totalCount == recent + 1)
+        #expect(try db.count() == recent + 1)
+        history.selection.searchText = "no match"
+        history.selection.filter = .image
+        await history.selection.searchTask?.value
+        #expect(history.selection.filteredItems.isEmpty)
+        #expect(history.retainedCount == recent)
+    }
+
     @Test func retainedHistoryBeyondFiveHundredIsSearchable() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

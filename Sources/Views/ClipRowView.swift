@@ -117,14 +117,19 @@ struct ClipRowView: View {
         }
     }
 
+    func preview() {
+        guard let onPreview, model.selection.select(item) else { return }
+        onPreview()
+    }
+
     @ViewBuilder
     private var menuItems: some View {
         Button("复制") { model.copy(item, paste: false) }
         Button(model.settings.clipboard.autoPaste ? "粘贴到当前 App" : "粘贴到当前 App（需在设置中开启）") {
             model.copy(item, paste: true)
         }
-        if let onPreview {
-            Button("预览") { onPreview() }
+        if onPreview != nil {
+            Button("预览", action: preview)
         }
         if item.hasImage {
             Button("钉在屏幕上") { model.pinToScreen(item) }

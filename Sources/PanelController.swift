@@ -129,7 +129,7 @@ final class PanelController: NSObject {
 
         let hosting = NSHostingView(rootView: HistoryPanel(
             model: model,
-            onPreview: { [weak self] in self?.togglePreview() },
+            onPreview: { [weak self] in self?.showPreview() },
             onActionBarLayout: { [weak self] layout in
                 self?.applyActionBarLayout(layout)
             },
@@ -339,18 +339,7 @@ final class PanelController: NSObject {
         keyMonitor = nil
     }
 
-    /// Wraps `process` so an open preview follows the selection, including when
-    /// the selection moves because the user kept typing in the search field.
     private func handle(_ event: NSEvent) -> Bool {
-        let previous = model.selection.selectedItem?.id
-        let consumed = process(event)
-        if quickLook.isVisible, model.selection.selectedItem?.id != previous, let item = model.selection.selectedItem {
-            quickLook.show(for: item, beside: panel.frame)
-        }
-        return consumed
-    }
-
-    private func process(_ event: NSEvent) -> Bool {
         switch Int(event.keyCode) {
         case kVK_Escape:
             if quickLook.isVisible {
@@ -376,7 +365,7 @@ final class PanelController: NSObject {
             // A space is a meaningful character in a search query, so only
             // claim it when there is nothing being typed.
             if isEditingText, !model.selection.searchText.isEmpty { return false }
-            togglePreview()
+            if quickLook.isVisible { quickLook.hide() } else { showPreview() }
             return true
 
         case kVK_ANSI_P:
@@ -433,12 +422,9 @@ final class PanelController: NSObject {
         panel.firstResponder is NSTextView
     }
 
-    private func togglePreview() {
-        if quickLook.isVisible {
-            quickLook.hide()
-        } else if let item = model.selection.selectedItem {
-            quickLook.show(for: item, beside: panel.frame)
-        }
+    private func showPreview() {
+        guard panel.isVisible else { return }
+        quickLook.show(beside: panel.frame)
     }
 
     /// ⌘P: pin the selected row.

@@ -145,10 +145,12 @@ final class HistorySelection {
         selectedIndex = min(max(next, 0), filteredItems.count - 1)
     }
 
-    /// Move the selection to a specific row (main window list clicks).
-    func select(_ item: ClipItem) {
-        guard let index = filteredItems.firstIndex(where: { $0.id == item.id }) else { return }
+    /// A context menu can outlive the result set it was opened on.
+    @discardableResult
+    func select(_ item: ClipItem) -> Bool {
+        guard let index = filteredItems.firstIndex(where: { $0.id == item.id }) else { return false }
         pendingSelection = nil
         selectedIndex = index
+        return true
     }
 }
