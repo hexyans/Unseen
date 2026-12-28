@@ -3,6 +3,53 @@ import Testing
 @testable import Unseen
 
 struct GeometryTests {
+    @Test func pointerDisplayIncludesOuterEdgesWithoutStealingSharedEdges() {
+        let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let above = CGRect(x: 0, y: 900, width: 1440, height: 800)
+        let frames = [left, primary, above]
+        func screen(_ x: CGFloat, _ y: CGFloat) -> CGRect? {
+            DisplayCoordinates.screen(at: CGPoint(x: x, y: y), in: frames, frame: \.self)
+        }
+        #expect(screen(-500, 1079) == left)
+        #expect(screen(-500, 1080) == left)
+        #expect(screen(1440, 1000) == above)
+        #expect(screen(1440, 1700) == above)
+        #expect(screen(0, 800) == primary)
+        #expect(screen(100, 900) == above)
+        #expect(screen(0, 900) == above)
+        #expect(screen(-500, 1100) == nil)
+        #expect(DisplayCoordinates.screen(at: .zero, in: [CGRect](), frame: \.self) == nil)
+    }
+
+    @MainActor
+    @Test func instantWindowStackUsesTheOriginalPointerDisplay() async throws {
+        let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let suite = "UnseenTests.instant.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var pointer = CGPoint(x: -20, y: 512)
+        let session = InstantCaptureSession(preferences: CapturePreferences(defaults: defaults), point: pointer)
+        let candidates = ["HazeOver", "Workspace"].enumerated().map { index, owner in
+            WindowCandidate(windowNumber: index + 1, bounds: left, layer: 0, ownerPID: 23,
+                            ownerName: owner, isOwnedBySelf: false)
+        }
+        let pending = Task { @MainActor in
+            ScreenCapture.instantWindowStack(at: session.point, candidates: candidates, screens: [primary, left])
+        }
+        pointer = CGPoint(x: 20, y: 512)
+        let stack = await pending.value
+        #expect(stack.screenHeight == left.height)
+        let outcome = WindowPicker.pick(at: session.point, candidates: stack.candidates, ownPID: 7,
+                                        screenHeight: stack.screenHeight)
+        #expect(outcome.pick?.candidate.windowNumber == 2)
+        #expect(outcome.rows.first?.reject == .helperOverlay)
+
+        let moved = ScreenCapture.instantWindowStack(at: pointer, candidates: candidates, screens: [primary, left])
+        #expect(moved.screenHeight == primary.height)
+    }
+
     @Test func placementTilesOddDisplays() {
         for width in [899, 1200, 1921] {
             let area = CGRect(x: -width, y: -201, width: width, height: 799)

@@ -202,7 +202,7 @@ final class CaptureCoordinator {
     @discardableResult
     func startInstant(
         _ kind: InstantCaptureKind,
-        pointer: CGPoint? = nil,
+        pointer: CGPoint = NSEvent.mouseLocation,
         candidates: [WindowCandidate]? = nil
     ) -> Task<InstantCaptureResult, Never>? {
         guard !isBusy, overlay == nil, delayController == nil else {
@@ -218,17 +218,18 @@ final class CaptureCoordinator {
         }
 
         captureInProgress = true
+        // Bind the target before the main-actor task can be delayed by other events.
+        let session = InstantCaptureSession(preferences: settings.capture, point: pointer)
         DebugLog.log(
             "instant: start \(kind.rawValue) pointer="
-            + NSStringFromPoint(pointer ?? NSEvent.mouseLocation)
+            + NSStringFromPoint(session.point)
         )
 
         return Task { @MainActor [weak self] in
             guard let self else { return InstantCaptureResult.failure(kind) }
             defer { self.captureInProgress = false }
             do {
-                let session = InstantCaptureSession(preferences: settings.capture)
-                let frame = try await session.capture(kind, pointer: pointer, candidates: candidates)
+                let frame = try await session.capture(kind, candidates: candidates)
                 return try await deliverInstant(frame, kind: kind)
             } catch {
                 return refuseInstant(kind, message: error.localizedDescription, error: error)
