@@ -261,17 +261,22 @@ struct Annotation: Equatable {
     /// Reject a click that produced no visible stroke. Lengths are compared in
     /// the selection's *points* because the normalised space is anisotropic.
     func hasMinimumGeometry(in selectionSize: CGSize) -> Bool {
-        let usable = points.filter { $0.x.isFinite && $0.y.isFinite }
-        guard usable.count >= 2 else { return false }
-        let scaled = usable.map {
-            CGPoint(x: $0.x * selectionSize.width, y: $0.y * selectionSize.height)
+        let scaled = points.lazy
+            .filter { $0.x.isFinite && $0.y.isFinite }
+            .map { CGPoint(x: $0.x * selectionSize.width, y: $0.y * selectionSize.height) }
+        guard let first = scaled.first else { return false }
+        // A mosaic needs a nonempty destination rectangle, even on a long drag.
+        if tool == .mosaic, !isPrivacyMask {
+            guard let last = scaled.last, first.x != last.x, first.y != last.y else { return false }
         }
+        var previous = first
         var length: CGFloat = 0
-        for index in 1..<scaled.count {
-            length += hypot(scaled[index].x - scaled[index - 1].x,
-                            scaled[index].y - scaled[index - 1].y)
+        for point in scaled.dropFirst() {
+            length += hypot(point.x - previous.x, point.y - previous.y)
+            if length >= 2.5 { return true }
+            previous = point
         }
-        return length >= 2.5
+        return false
     }
 }
 
