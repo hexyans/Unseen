@@ -26,12 +26,7 @@ struct InstantCaptureSession {
 
         switch kind {
         case .window:
-            let stack: ScreenCapture.WindowStack = candidates.map {
-                ScreenCapture.WindowStack(
-                    candidates: $0,
-                    screenHeight: Self.screen(under: point)?.frame.height ?? 0
-                )
-            } ?? ScreenCapture.instantWindowStack()
+            let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates)
 
             let outcome = WindowPicker.pick(
                 at: point,
@@ -91,11 +86,10 @@ struct InstantCaptureSession {
         return Frame(shot: shot, windowNumber: windowNumber, windowFrame: windowFrame, point: point)
     }
 
-    /// The screen containing `point` (global AppKit points). Half-open like
-    /// `CGRect.contains`, so a point on a shared edge picks the first screen.
     static func screen(under point: CGPoint) -> NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(point) }
+        let screens = NSScreen.screens
+        return DisplayCoordinates.screen(at: point, in: screens, frame: \.frame)
             ?? NSScreen.main
-            ?? NSScreen.screens.first
+            ?? screens.first
     }
 }
