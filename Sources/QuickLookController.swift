@@ -8,6 +8,39 @@ final class QuickLookPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// Keep the preview and its actions on the same row as Return, including
+/// changes that happen after the key event (text input and older search hits).
+enum HistoryPreview: Equatable {
+    case item(ClipItem), searching, empty
+
+    @MainActor init(_ selection: HistorySelection) {
+        if let item = selection.selectedItem {
+            self = .item(item)
+        } else {
+            self = selection.isSearching ? .searching : .empty
+        }
+    }
+}
+
+private struct QuickLookContent: View {
+    let model: AppModel
+    let dismiss: () -> Void
+
+    var body: some View {
+        switch HistoryPreview(model.selection) {
+        case .item(let item):
+            ClipPreviewView(model: model, item: item, drawsGlassChrome: ClipPreviewView.quickLookUsesGlassChrome)
+                .id(item.id)
+        case .searching:
+            ProgressView("正在搜索历史…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial)
+        case .empty:
+            Color.clear.onAppear(perform: dismiss)
+        }
+    }
+}
+
 /// The Space-bar preview overlay.
 @MainActor
 final class QuickLookController {
@@ -22,26 +55,20 @@ final class QuickLookController {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
-    /// Show the preview for `item`, placed next to `anchor` (the history panel).
-    func show(for item: ClipItem, beside anchor: NSRect) {
+    func show(beside anchor: NSRect) {
+        guard model.selection.selectedItem != nil, !isVisible else { return }
         let panel = panel ?? makePanel()
         self.panel = panel
-
-        // The root view is replaced rather than mutated so that switching rows
-        // reloads image data from the database.
-        panel.contentView = NSHostingView(
-            rootView: ClipPreviewView(
-                model: model,
-                item: item,
-                drawsGlassChrome: ClipPreviewView.quickLookUsesGlassChrome
-            )
-        )
+        panel.contentView = NSHostingView(rootView: QuickLookContent(model: model) { [weak self] in
+            self?.hide()
+        })
         position(panel, beside: anchor)
         panel.orderFront(nil)
     }
 
     func hide() {
         panel?.orderOut(nil)
+        panel?.contentView = nil
     }
 
     private func makePanel() -> QuickLookPanel {
@@ -59,7 +86,6 @@ final class QuickLookController {
         panel.hasShadow = true
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: Color.clear)
         return panel
     }
 
