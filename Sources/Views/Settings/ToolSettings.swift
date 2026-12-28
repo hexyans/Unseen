@@ -215,7 +215,7 @@ extension SettingsView {
             if isSelected(PageGroupID.windowResizeShortcut) {
                 group(
                     "快捷键与权限",
-                    footer: "输入 400 × 300 后按回车。按住快捷放置键选方向，松开确认。在圆心停留 0.6 秒可最大化。"
+                    footer: "输入 400\u{00A0}×\u{00A0}300 后按回车。按住快捷放置键选方向，松开确认。在圆心停留 0.6\u{00A0}秒可最大化。"
                 ) {
                     hotKeyRow(.windowResize)
                     GroupDivider()
@@ -445,8 +445,8 @@ extension SettingsView {
                 symbol: "arrow.up.left.and.arrow.down.right",
                 color: .purple,
                 title: "尺寸",
-                subtitle: "\(Int(settings.tools.cameraOverlaySizeValue.size.width)) × "
-                    + "\(Int(settings.tools.cameraOverlaySizeValue.size.height)) pt"
+                subtitle: "\(Int(settings.tools.cameraOverlaySizeValue.size.width))\u{00A0}×\u{00A0}"
+                    + "\(Int(settings.tools.cameraOverlaySizeValue.size.height))\u{00A0}pt"
             ) {
                 NeutralSegmentedControl(
                     items: CameraSize.allCases.map(\.rawValue),
