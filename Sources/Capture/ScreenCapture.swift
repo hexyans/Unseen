@@ -346,35 +346,33 @@ enum ScreenCapture {
     }
 
     private static func captureWindow(_ window: SCWindow, includeCursor: Bool) async throws -> CapturedScreenshot {
-        let scale = screenScale(forQuartzFrame: window.frame)
-        let width = max(1, Int((window.frame.width * scale).rounded()))
-        let height = max(1, Int((window.frame.height * scale).rounded()))
-        // Quartz captures only the selected window and retains its native alpha.
-        // The legacy API cannot draw the cursor, so that option uses ScreenCaptureKit.
-        if !includeCursor, let image = CGImage(
-            windowListFromArrayScreenBounds: .null,
-            windowArray: [NSNumber(value: window.windowID)] as CFArray,
-            imageOption: [.boundsIgnoreFraming, .bestResolution]
-        ), abs(image.width - width) <= 1, abs(image.height - height) <= 1 {
-            return CapturedScreenshot(image: image, scale: scale, contour: .nativeWindow)
-        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        // A window's centre may be in a gap between displays of different scales.
+        let nativeScale = CGFloat(filter.pointPixelScale)
+        let scale = nativeScale.isFinite && nativeScale > 0 ? nativeScale : screenScale(forQuartzFrame: window.frame)
+        let configuration = try windowConfiguration(size: window.frame.size, scale: scale, includeCursor: includeCursor)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return CapturedScreenshot(image: image, scale: scale, contour: windowContour(for: image))
+    }
 
+    static func windowConfiguration(size: CGSize, scale: CGFloat, includeCursor: Bool) throws -> SCStreamConfiguration {
+        guard scale > 0, size.width > 0, size.height > 0,
+              let width = Int(exactly: (size.width * scale).rounded()),
+              let height = Int(exactly: (size.height * scale).rounded())
+        else { throw CaptureError.windowNotFound }
         let configuration = SCStreamConfiguration()
-        configuration.width = width
-        configuration.height = height
+        configuration.width = max(1, width)
+        configuration.height = max(1, height)
         configuration.showsCursor = includeCursor
-        // A single window shot with its drop shadow looks like a sticker with a
-        // grey halo on a white document; the pin/annotation stages want pixels.
+        // Isolate the entire window, preserving its alpha even when it straddles a display edge.
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.backgroundColor = CGColor.clear
+        configuration.shouldBeOpaque = false
+        configuration.ignoreGlobalClipSingleWindow = true
         configuration.ignoreShadowsSingleWindow = true
         if #available(macOS 14.2, *) { configuration.includeChildWindows = false }
         configuration.captureResolution = .best
-
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter,
-            configuration: configuration
-        )
-        return CapturedScreenshot(image: image, scale: scale, contour: windowContour(for: image))
+        return configuration
     }
 
     /// Some ScreenCaptureKit results already have a solid matte at all four corners.
