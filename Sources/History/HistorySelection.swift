@@ -35,6 +35,13 @@ final class HistorySelection {
     private(set) var filteredItems: [ClipItem] = []
     private(set) var selectedIndex: Int = 0
 
+    /// Keep the positions and items from one snapshot while SwiftUI requests
+    /// rows on demand, even if a search or a new page has since changed the list.
+    var indexedRows: some RandomAccessCollection<(offset: Int, element: ClipItem)> {
+        let items = filteredItems
+        return items.indices.lazy.map { (offset: $0, element: items[$0]) }
+    }
+
     var selectedItem: ClipItem? {
         filteredItems.indices.contains(selectedIndex) ? filteredItems[selectedIndex] : nil
     }
