@@ -198,7 +198,7 @@ final class OCRResultWindowController: NSObject, NSWindowDelegate {
 
     private func position(_ panel: NSPanel) {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let screen = DisplayCoordinates.screen(at: mouse, in: NSScreen.screens, frame: \.frame) ?? NSScreen.main
         guard let visible = screen?.visibleFrame else {
             panel.center()
             return

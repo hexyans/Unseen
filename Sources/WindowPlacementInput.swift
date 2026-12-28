@@ -54,7 +54,7 @@ final class WindowPlacementInput: NSObject, NSWindowDelegate {
             panels.append(panel)
             panel.orderFrontRegardless()
         }
-        let keyPanel = panels.first { $0.frame.contains(pointer) } ?? panels.first
+        let keyPanel = DisplayCoordinates.screen(at: pointer, in: panels, frame: \.frame) ?? panels.first
         keyPanel?.makeKey()
 
         // Catch modified Tab/Return before AppKit tries the front application's menu.

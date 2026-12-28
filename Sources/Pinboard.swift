@@ -288,7 +288,7 @@ final class Pinboard {
 
     private func nextOrigin(for size: CGSize) -> CGPoint {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let screen = DisplayCoordinates.screen(at: mouse, in: NSScreen.screens, frame: \.frame) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         // Cascade so repeated pins do not land exactly on top of each other.
         let offset = CGFloat(pins.count % 8) * 26
