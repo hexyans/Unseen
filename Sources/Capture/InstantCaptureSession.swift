@@ -11,10 +11,9 @@ struct InstantCaptureSession {
     }
 
     let preferences: CapturePreferences
+    let point: CGPoint
 
-    func capture(_ kind: InstantCaptureKind, pointer: CGPoint?, candidates: [WindowCandidate]?) async throws -> Frame {
-        let point = pointer ?? NSEvent.mouseLocation
-
+    func capture(_ kind: InstantCaptureKind, candidates: [WindowCandidate]?) async throws -> Frame {
         // If the history panel was just hidden by the caller, give the window
         // server one frame so it cannot be sampled into the shot. 60 ms is well
         // below perceptible latency and only happens on this path.
@@ -26,12 +25,7 @@ struct InstantCaptureSession {
 
         switch kind {
         case .window:
-            let stack: ScreenCapture.WindowStack = candidates.map {
-                ScreenCapture.WindowStack(
-                    candidates: $0,
-                    screenHeight: Self.screen(under: point)?.frame.height ?? 0
-                )
-            } ?? ScreenCapture.instantWindowStack()
+            let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates)
 
             let outcome = WindowPicker.pick(
                 at: point,
@@ -91,11 +85,10 @@ struct InstantCaptureSession {
         return Frame(shot: shot, windowNumber: windowNumber, windowFrame: windowFrame, point: point)
     }
 
-    /// The screen containing `point` (global AppKit points). Half-open like
-    /// `CGRect.contains`, so a point on a shared edge picks the first screen.
     static func screen(under point: CGPoint) -> NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(point) }
+        let screens = NSScreen.screens
+        return DisplayCoordinates.screen(at: point, in: screens, frame: \.frame)
             ?? NSScreen.main
-            ?? NSScreen.screens.first
+            ?? screens.first
     }
 }
