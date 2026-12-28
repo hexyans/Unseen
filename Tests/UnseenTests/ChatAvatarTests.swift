@@ -86,6 +86,43 @@ struct ChatAvatarTests {
         #expect(regions.first?.contains(avatar) == true)
     }
 
+    @Test(arguments: [true, false])
+    func singleRowIsNotAWindowFrame(incoming: Bool) throws {
+        // The center scan line crosses the message. Its top and bottom
+        // edges are equally far from the crop, but do not span the window.
+        func check(width: Int, bubble: Int, inset: Int = 4, scale: Int = 1,
+                   vertical: Bool = true, horizontal: Bool = false) throws {
+            let height = 44 + 2 * inset
+            let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+            c.concatenate(pixels)
+            let avatar = CGRect(x: incoming ? 16 : width - 60, y: inset, width: 44, height: 44)
+            let message = CGRect(x: incoming ? 74 : width - 74 - bubble, y: inset, width: bubble, height: 44)
+            for y in 0..<height {
+                let fade = vertical ? min(y, height - 1 - y) : 0
+                c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            }
+            if horizontal {
+                let colors = [0.0, 0.08, 0.0].map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([avatar, message])
+            let image = try #require(c.makeImage())
+            let regions = PrivacyScan.chatRegions(image, lines: [])
+            #expect(regions.count == 1, "width=\(width) bubble=\(bubble)")
+            #expect(regions.first?.contains(avatar.applying(pixels)) == true)
+            #expect(!regions.contains { $0.intersects(message.applying(pixels)) })
+        }
+        for width in [120, 180, 230] { try check(width: 320, bubble: width) }
+        try check(width: 800, bubble: 670, horizontal: true)
+        try check(width: 1200, bubble: 1070, inset: 8, scale: 2, vertical: false)
+    }
+
     @Test func faintOutlineOnDarkChatBackground() throws {
         let c = try #require(CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

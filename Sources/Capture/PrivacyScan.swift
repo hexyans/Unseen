@@ -287,10 +287,14 @@ enum PrivacyScan {
             let start = (across / 2) * stride, end = start + (length - 1) * step
             let first = margin(from: start, toward: step, limit: limit)
             let last = margin(from: end, toward: -step, limit: limit)
-            // Two matching margins can extend beyond the shadow, or leave
-            // too few pixels to measure its fade after downsampling.
+            // Keep candidate rows even on a flat backing. A separate scan
+            // across the image below must still confirm both boundaries.
+            // Paired columns need a fade unless too thin to measure one.
             let pair = Margins(leading: first.width, trailing: last.width)
-            if pair.paired && ((first.fades && last.fades) || max(first.width, last.width) <= 2) { return pair }
+            let horizontal = step != 1
+            if pair.paired && (horizontal || (first.fades && last.fades) || max(first.width, last.width) <= 2) {
+                return pair
+            }
             // A short gradient beside a lone pane is not a wide margin.
             func width(_ span: Int, from origin: Int, toward direction: Int) -> Int {
                 if span > length / 4 && matching > 0 && abs(span - matching) <= 1 { return span }
@@ -302,12 +306,15 @@ enum PrivacyScan {
                            trailing: width(last.width, from: end, toward: -step))
         }
         // A weak fade alone can be part of a rounded avatar on a dark pane.
-        // Look across the middle half of the visible area, away from corners.
-        // Allow a small obstruction, but not the gaps between portraits.
+        // Scan the central half of a column, clear of rounded corners.
+        // A long bubble may span the middle of a horizontal strip. Look
+        // farther along rows so the gap next to its portrait is visible.
         func frameEdges(length: Int, step: Int, across: Int, stride: Int,
-                        padding: Margins, ends: Margins) -> [Edge] {
+                        padding: Margins, ends: Margins, allowFrame: Bool = true) -> [Edge] {
             let span = across - ends.leading - ends.trailing
-            let middle = (ends.leading + span / 4)...(ends.leading + span * 3 / 4)
+            let horizontal = step != 1
+            let inset = horizontal ? min(span / 8, length / 4) : span / 4
+            let middle = (ends.leading + inset)...(ends.leading + span - 1 - inset)
             guard length >= 10 else { return Array(repeating: .interior, count: length) }
             let leading = max(length / 10, padding.leading + 1)
             let trailing = max(length / 10, padding.trailing + 1)
@@ -319,7 +326,7 @@ enum PrivacyScan {
                 guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
                 let fromStart = offset <= length / 2
                 let boundary = fromStart ? padding.leading : length - padding.trailing
-                var allowedGaps = middle.count / 20
+                var allowedGaps = horizontal ? min(span / 40, length / 10) : span / 40
                 for position in middle {
                     let sample = offset * step + position * stride
                     if different(4 * sample, 4 * (sample - step)) { continue }
@@ -333,6 +340,7 @@ enum PrivacyScan {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
+                guard allowFrame else { return .divider }
                 if paired && abs(offset - boundary) <= 1 { return .frame }
                 // A divider can disappear under a title bar. Check the outer
                 // side of the frame for a shadow fading around a corner.
@@ -371,8 +379,14 @@ enum PrivacyScan {
             xMargins = margins(length: w, step: 1, across: h, stride: w,
                                matching: yMargins.paired ? yMargins.leading : 0)
         }
-        let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins)
         let frameRows = frameEdges(length: h, step: w, across: w, stride: 1, padding: yMargins, ends: xMargins)
+        // A centered message also has equal top and bottom margins. Check
+        // continuity before shortening the pane or treating the sides of
+        // the message as the vertical edges of a window.
+        let framed = yMargins.paired && frameRows[yMargins.leading] == .frame
+            && frameRows[h - yMargins.trailing] == .frame
+        let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins,
+                                      allowFrame: !yMargins.paired || framed)
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, edge: Edge) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A shadow fades toward the nearest edge of the screenshot.
@@ -414,7 +428,7 @@ enum PrivacyScan {
         // A tinted background is visible even outside a framed window.
         // Keep a pane-sized outline from swallowing all of its portraits.
         let visibleHeight = lastVisible < firstVisible ? h : lastVisible - firstVisible + 1
-        let contentHeight = yMargins.paired ? min(visibleHeight, h - yMargins.leading - yMargins.trailing) : visibleHeight
+        let contentHeight = framed ? min(visibleHeight, h - yMargins.leading - yMargins.trailing) : visibleHeight
         let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
         // Detach a clipped avatar from the window frame, preserving interior dividers
         // connected to highlighted rows. In a short crop the avatar itself can span a
