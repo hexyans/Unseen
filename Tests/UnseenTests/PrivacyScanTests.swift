@@ -131,7 +131,8 @@ struct PrivacyScanTests {
     @Test(arguments: [false, true], [16.0, 24.0])
     func bracketsDoNotClipTheFirstOrLastGlyph(dark: Bool, size: Double) throws {
         func verify(_ code: String, font: String, before: String = "[", after: String = "] is your OTP.",
-                    recognized: String? = nil, contrast: CGFloat = 1) throws {
+                    recognized: String? = nil, opacity: (left: CGFloat, right: CGFloat) = (1, 1),
+                    bracketScale: CGFloat = 1) throws {
             let c = try context()
             c.setFillColor(gray: dark ? 0.12 : 1, alpha: 1)
             c.fill(CGRect(x: 0, y: 0, width: c.width, height: c.height))
@@ -141,11 +142,16 @@ struct PrivacyScanTests {
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: dark ? 1 : 0, alpha: 1)
             ])
             let first = before.utf16.count, last = first + code.utf16.count
-            if contrast < 1 {
-                let gray = CGColor(gray: dark ? 1 : 0, alpha: contrast)
-                for index in [first - 1, last] {
+            for (index, alpha) in [(first - 1, opacity.left), (last, opacity.right)] {
+                let range = NSRange(location: index, length: 1)
+                if bracketScale != 1 {
+                    let mark = CTFontCreateWithName(font as CFString, size * bracketScale, nil)
+                    message.addAttribute(NSAttributedString.Key(kCTFontAttributeName as String), value: mark, range: range)
+                }
+                if alpha < 1 {
+                    let color = CGColor(gray: dark ? 1 : 0, alpha: alpha)
                     message.addAttribute(NSAttributedString.Key(kCTForegroundColorAttributeName as String),
-                                         value: gray, range: NSRange(location: index, length: 1))
+                                         value: color, range: range)
                 }
             }
             let line = CTLineCreateWithAttributedString(message)
@@ -166,9 +172,9 @@ struct PrivacyScanTests {
                 // bracket in OCR has no visible tip to trim against.
                 let box = boxes[0]
                 #expect(box.minX <= ceil(start) && box.maxX >= floor(end), "\(font) \(code) \(box)")
-                if contrast > 0 {
+                if bracketScale == 1 && opacity.left > 0 && opacity.right > 0 {
                     #expect(box.minX > (open + start) / 2 && box.maxX <= (end + close) / 2, "\(font) \(code) \(box)")
-                } else if word == wrapped {
+                } else if opacity == (0, 0) && word == wrapped {
                     #expect(box.minX >= floor(open) && box.maxX <= ceil(close), "\(font) \(code) \(box)")
                 }
             }
@@ -177,11 +183,16 @@ struct PrivacyScanTests {
         for code in ["IIII", "WWWW", "QWER"] { try verify(code, font: "Menlo") }
         try verify("SPECTRUM", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: ISPECTRUM].")
         try verify("QWERZXCV", font: "Helvetica", before: "OTP: [", after: "].", recognized: "OTP: [QWERZXCVI.")
-        for contrast in [0.2, 0.0] {
-            try verify("0000", font: "Helvetica", contrast: contrast)
-            try verify("OOOO", font: "Helvetica", before: "OTP: [", after: "]", contrast: contrast)
-            try verify("0000", font: "Menlo", before: "OTP: [", after: "] is your code.", contrast: contrast)
+        for alpha: CGFloat in [0.2, 0] {
+            try verify("0000", font: "Helvetica", opacity: (alpha, alpha))
+            try verify("OOOO", font: "Helvetica", before: "OTP: [", after: "]", opacity: (alpha, alpha))
+            try verify("0000", font: "Menlo", before: "OTP: [", after: "] is your code.", opacity: (alpha, alpha))
         }
+        // One visible bracket offers no evidence about the other edge.
+        try verify("0000", font: "Helvetica", opacity: (1, 0))
+        try verify("OOOO", font: "Helvetica", before: "OTP: [", after: "]", opacity: (0, 1))
+        try verify("OOOQ", font: "Menlo", opacity: (1, 0))
+        try verify("0000", font: "Helvetica", bracketScale: 0.75)
         try verify("WWWW", font: "Menlo", before: "验证码： ［", after: "］，请勿泄漏")
         try verify("QWER", font: "PingFangSC-Regular", before: "验证码： ［", after: "］，请勿泄漏")
     }
