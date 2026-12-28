@@ -37,9 +37,9 @@ struct GroupHeader: View {
 
     var body: some View {
         Text(title)
-            .font(HomeFont.label.weight(.semibold))
-            .foregroundStyle(HomeInk.secondary)
-            .padding(.leading, 4)
+            .font(HomeFont.body.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+            .padding(.leading, Space.unit)
             .padding(.bottom, 6)
     }
 }
@@ -50,7 +50,7 @@ struct GroupSlab<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             VStack(spacing: 0) {
                 content
             }
@@ -63,12 +63,14 @@ struct GroupSlab<Content: View>: View {
 
             if let footer {
                 Text(footer)
-                    .font(HomeFont.metadata)
+                    .font(HomeFont.label)
+                    .lineSpacing(HomeLayout.noteLineSpacing)
                     // The footer explains what the slab does; at `.tertiary`
                     // it read as a smudge on the dark wash.
                     .foregroundStyle(HomeInk.supporting)
-                    .padding(.horizontal, 4)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: HomeLayout.noteWidth, alignment: .leading)
+                    .padding(.horizontal, Space.unit)
             }
         }
     }
@@ -189,15 +191,16 @@ struct GroupRow<Trailing: View>: View {
                     .opacity(isEnabled ? 1 : 0.4)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: adaptive ? Space.unit : 1) {
                 Text(title)
                     .font(HomeFont.body)
                     .foregroundStyle(.primary)
                 if let subtitle {
                     Text(subtitle)
-                        .font(HomeFont.metadata)
+                        .font(adaptive ? HomeFont.label : HomeFont.metadata)
                         .foregroundStyle(HomeInk.secondary)
-                        .lineLimit(adaptive ? 2 : 1)
+                        .lineSpacing(HomeLayout.noteLineSpacing)
+                        .lineLimit(adaptive ? nil : 1)
                 }
             }
 
@@ -210,7 +213,7 @@ struct GroupRow<Trailing: View>: View {
 
             if let value {
                 Text(value)
-                    .font(HomeFont.label)
+                    .font(HomeFont.label.monospacedDigit())
                     .foregroundStyle(HomeInk.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)

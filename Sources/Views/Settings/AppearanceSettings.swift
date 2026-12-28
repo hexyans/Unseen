@@ -81,7 +81,8 @@ extension SettingsView {
                 )
                 if isSolidBackground {
                     Text(Self.appearanceSolidOpacityNote)
-                        .font(.system(size: 11))
+                        .font(HomeFont.label)
+                        .lineSpacing(HomeLayout.noteLineSpacing)
                         .foregroundStyle(HomeInk.supporting)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -98,7 +99,7 @@ extension SettingsView {
         settings.backgroundStyleValue == .solid
     }
 
-    /// One labelled opacity row: name, one-line scope, percentage, slider.
+    /// Keep the name and readout intact when the description needs another line.
     private func opacitySlider(
         label: String,
         detail: String,
@@ -106,16 +107,19 @@ extension SettingsView {
         isEnabled: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(label)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(HomeFont.body)
+                    .fixedSize()
                 Text(detail)
-                    .font(.system(size: 11))
+                    .font(HomeFont.label)
                     .foregroundStyle(HomeInk.secondary)
-                    .lineLimit(1)
+                    .lineSpacing(HomeLayout.noteLineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(Self.percentLabel(value.wrappedValue))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(HomeFont.label.monospacedDigit())
+                    .fixedSize()
                     .foregroundStyle(HomeInk.supporting)
             }
             AppearanceOpacitySlider(value: value, label: label, isEnabled: isEnabled)

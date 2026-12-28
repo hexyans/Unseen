@@ -47,9 +47,9 @@ struct ClipItem: Identifiable, Hashable, Sendable {
     /// One-or-two-line summary shown in the history list.
     var preview: String {
         if !fileURLs.isEmpty {
-            let names = fileURLs.map { URL(fileURLWithPath: $0).lastPathComponent }
-            if names.count == 1 { return names[0] }
-            return names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " 等 \(names.count) 项" : "")
+            let names = fileURLs.prefix(3).map { URL(fileURLWithPath: $0).lastPathComponent }
+            let summary = names.joined(separator: ", ")
+            return fileURLs.count > names.count ? summary + " 等 \(fileURLs.count) 项" : summary
         }
         if let text, !text.isEmpty {
             let collapsed = text
