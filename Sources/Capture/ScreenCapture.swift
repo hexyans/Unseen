@@ -424,20 +424,24 @@ enum ScreenCapture {
     /// with `NSEvent.mouseLocation`.
     @MainActor
     static func instantWindowStack(
+        at point: CGPoint = NSEvent.mouseLocation,
+        candidates: [WindowCandidate]? = nil,
+        screens: [CGRect] = NSScreen.screens.map(\.frame),
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
     ) -> WindowStack {
+        // A delayed capture must classify helper windows on the display where
+        // the gesture began, even if the pointer has since crossed to another.
+        let screen = DisplayCoordinates.screen(at: point, in: screens, frame: \.self) ?? NSScreen.main?.frame
+        if let candidates {
+            return WindowStack(candidates: candidates, screenHeight: screen?.height ?? screens.first?.height ?? 0)
+        }
         guard let raw = WindowList.read() else {
             DebugLog.log("window-stack: CGWindowListCopyWindowInfo returned nothing")
             return .empty
         }
-        let candidates = WindowList.candidates(
-            from: raw, primaryMaxY: NSScreen.screens.first?.frame.maxY ?? 0, ownPID: ownPID
-        )
-        let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
         return WindowStack(
-            candidates: candidates,
-            screenHeight: screen?.frame.height ?? 0
+            candidates: WindowList.candidates(from: raw, primaryMaxY: screens.first?.maxY ?? 0, ownPID: ownPID),
+            screenHeight: screen?.height ?? 0
         )
     }
 

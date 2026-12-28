@@ -60,11 +60,8 @@ private final class DesktopPlacementSurface: WindowPlacementSurface {
 
     func sample() -> WindowPlacementPointer? {
         let location = NSEvent.mouseLocation
-        let screens = NSScreen.screens
-        // CGRect excludes its maximum edges. Keep the outermost top/right pixel
-        // selectable without changing which display owns a shared boundary.
-        guard let screen = screens.first(where: { $0.frame.contains(location) }) ??
-                screens.first(where: { WindowPlacementLayout.zone(at: location, in: $0.frame) != nil }) else { return nil }
+        guard let screen = DisplayCoordinates.screen(at: location, in: NSScreen.screens, frame: \.frame)
+        else { return nil }
         return WindowPlacementPointer(location: location, screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
     }
 
