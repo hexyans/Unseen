@@ -15161,25 +15161,31 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .translucent
 
         print("[glass] --- factory per background tier ---")
-        let live = GlassSurfaceFactory.makeBackdrop(
-            cornerRadius: 12,
-            style: .regular,
-            offscreen: false,
-            usesImageMaterial: true,
-            glassAllowed: true
-        )
-        if #available(macOS 26.0, *) {
-            // f00e22f's approved in-window recipe is a flat 20 % tint, not a
-            // second NSGlassEffectView (the fog was measured and removed).
-            check(
-                "glass: in-window liquid glass is the flat tint container",
-                live.layer?.masksToBounds == true && !(live is NSGlassEffectView)
-                    && !containsVisualEffect(in: live)
-                    && abs((live.layer?.backgroundColor?.alpha ?? 0) - 0.20) < 0.001,
-                "class=\(String(describing: type(of: live))) "
-                    + "alpha=\(live.layer?.backgroundColor?.alpha ?? -1)"
+        // Only .withinWindow samples an image. With the default blending mode
+        // the plate is a flat tint on every OS, regardless of the glass setting.
+        for glassAllowed in [true, false] {
+            let plate = GlassSurfaceFactory.makeBackdrop(
+                cornerRadius: 12,
+                style: .regular,
+                offscreen: false,
+                usesImageMaterial: true,
+                glassAllowed: glassAllowed
             )
-
+            let hasGlass: Bool
+            if #available(macOS 26.0, *) {
+                hasGlass = findSubview(NSGlassEffectView.self, in: plate) != nil
+            } else {
+                hasGlass = false
+            }
+            let hasBlur = containsVisualEffect(in: plate)
+            let alpha = plate.layer?.backgroundColor?.alpha ?? 0
+            check(
+                "glass: default image plate stays a flat tint (glassAllowed=\(glassAllowed))",
+                plate.layer?.masksToBounds == true && !hasGlass && !hasBlur && abs(alpha - 0.20) < 0.001,
+                "glass=\(hasGlass) blur=\(hasBlur) alpha=\(alpha)"
+            )
+        }
+        if #available(macOS 26.0, *) {
             // The in-window surfaces must be `.clear`, not `.regular`. On
             // macOS 27 a second `.regular` material stacked on the window's own
             // glass renders as an opaque-looking dark slab: measured over a
@@ -15196,12 +15202,6 @@ enum OverlaySelfTest {
                     && GlassStyleKind.regular.appKitStyle == .regular,
                 "surface=\(String(describing: GlassStyleKind.surface.appKitStyle)) "
                     + "regular=\(String(describing: GlassStyleKind.regular.appKitStyle))"
-            )
-        } else {
-            check(
-                "glass: below macOS 26 液态玻璃 falls back to NSVisualEffectView",
-                live is NSVisualEffectView,
-                "class=\(String(describing: type(of: live)))"
             )
         }
 
@@ -15246,24 +15246,6 @@ enum OverlaySelfTest {
             translucent.layer?.masksToBounds == true && wrapsBlur,
             "class=\(String(describing: type(of: translucent))) "
                 + "wrapsBlur=\(wrapsBlur)"
-        )
-        let legacy = GlassSurfaceFactory.makeBackdrop(
-            cornerRadius: 12,
-            style: .regular,
-            offscreen: false,
-            usesImageMaterial: true,
-            glassAllowed: false
-        )
-        // The approved in-window recipe is a flat tint, so 经典 (glassAllowed
-        // = false) keeps that tint instead of swapping in a blur.
-        let legacyHasBlur = containsVisualEffect(in: legacy)
-        check(
-            "glass: 经典 / pre-26 keeps the flat in-window tint",
-            legacy.layer?.masksToBounds == true && !legacyHasBlur
-                && abs((legacy.layer?.backgroundColor?.alpha ?? 0) - 0.20) < 0.001,
-            "class=\(String(describing: type(of: legacy))) "
-                + "blur=\(legacyHasBlur) "
-                + "alpha=\(legacy.layer?.backgroundColor?.alpha ?? -1)"
         )
 
         print("[glass] --- offscreen hosting + PNG ---")
