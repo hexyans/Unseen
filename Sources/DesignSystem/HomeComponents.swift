@@ -8,7 +8,7 @@ struct HomeColumnHeader<Trailing: View>: View {
         HStack(spacing: Space.xs) {
             Text(title).font(HomeFont.heading).lineLimit(1)
             Spacer(minLength: Space.unit)
-            trailing().font(HomeFont.caption).foregroundStyle(HomeInk.hint)
+            trailing().font(HomeFont.metadata.monospacedDigit()).foregroundStyle(HomeInk.supporting)
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs)
@@ -39,11 +39,14 @@ struct HomeNavigationRow<Trailing: View>: View {
         Button {
             withAnimation(HomeLayout.transition, action)
         } label: {
-            HStack(spacing: HomeLayout.rowGap) {
+            // Reserve the gap once. Two extra stack gaps around the spacer
+            // would push a five-digit history count out of the sidebar.
+            HStack(spacing: 0) {
                 Image(systemName: symbol)
                     .font(HomeFont.icon)
                     .foregroundStyle(selected ? Color.primary : (tint ?? HomeInk.icon))
                     .frame(width: HomeLayout.glyph)
+                    .padding(.trailing, compact ? Space.unit : HomeLayout.rowGap)
                 Text(title)
                     .font(HomeFont.row(selected: selected))
                     .lineLimit(1)

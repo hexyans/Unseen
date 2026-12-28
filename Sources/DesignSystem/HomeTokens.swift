@@ -47,6 +47,10 @@ enum HomeLayout {
     static let rowGap = Space.xs
     static let historyTextStart = plateInset + Space.xs + thumbnail + rowGap
     static let fileTextStart = Space.md + fileIcon + rowGap
+    // Keep a line of prose near forty full-width characters as the window grows.
+    static let readingWidth = HomeFont.readingSize * 40
+    static let noteWidth = HomeFont.labelSize * 40
+    static let noteLineSpacing = Space.unit / 2
     static let line: CGFloat = 1
     static let transition = Animation.snappy(duration: 0.2)
 }
@@ -115,18 +119,21 @@ enum HomeInk {
 }
 
 enum HomeFont {
-    static let heading = Font.system(size: 15, weight: .semibold)
+    static let readingSize: CGFloat = 15
+    static let labelSize: CGFloat = 12
+    static let reading = Font.system(size: readingSize)
+    static let heading = reading.weight(.semibold)
     static let body = Font.system(size: 13)
-    static let label = Font.system(size: 12)
+    static let label = Font.system(size: labelSize)
     static let icon = Font.system(size: 12, weight: .medium)
     static let metadata = Font.system(size: 11)
     static let caption = Font.system(size: 10)
     static let smallIcon = Font.system(size: 9)
     static let emptyState = Font.system(size: 26)
-    static let pinTitle = Font.system(size: 12.5)
-    static let pinDetail = Font.system(size: 10.5)
-    static let compactCount = smallIcon.weight(.medium)
-    static let badge = caption.weight(.medium)
+    static let pinTitle = body.monospacedDigit()
+    static let pinDetail = metadata.monospacedDigit()
+    static let compactCount = smallIcon.weight(.medium).monospacedDigit()
+    static let badge = caption.weight(.medium).monospacedDigit()
 
     static func row(selected: Bool) -> Font {
         label.weight(selected ? .semibold : .regular)

@@ -50,7 +50,7 @@ struct UsagePage: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("每日用量")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(HomeFont.body.weight(.semibold))
                 Spacer()
                 legend
             }
@@ -75,15 +75,16 @@ struct UsagePage: View {
     @ViewBuilder
     private var summary: some View {
         if total > 0 {
-            HStack(spacing: 6) {
-                Text("累计收录 **\(total)** 条")
-                    .font(.system(size: 12))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("累计收录 **\(total)**\u{00A0}条")
+                    .fixedSize()
                 if let busiestDay {
-                    Text("· 单日最高 \(busiestDay.1) 条（\(busiestDay.0.formatted(.dateTime.month().day()))）")
-                        .font(.system(size: 12))
+                    Text("· 单日最高 \(busiestDay.1)\u{00A0}条（\(busiestDay.0.formatted(.dateTime.month().day()))）")
                         .foregroundStyle(HomeInk.secondary)
                 }
             }
+            .font(HomeFont.label.monospacedDigit())
+            .lineSpacing(HomeLayout.noteLineSpacing)
         }
     }
 
