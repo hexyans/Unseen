@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Unseen
 
@@ -83,7 +84,22 @@ extension AlbumTests {
         #expect(WatchedFolder(directory: album, recursive: true, album: album).paths().isEmpty)
     }
 
-    @Test func repeatedManualSavePreservesMixedHistoryRow() async throws {
+    private func waitForPhotoSave(_ item: ClipItem, in album: AlbumModel) async throws {
+        // Observe on the main actor before suspending so a fast save cannot be missed.
+        let (changes, signal) = AsyncStream<Void>.makeStream()
+        let saved = withObservationTracking {
+            album.isSavedToPhotos(item)
+        } onChange: {
+            signal.finish()
+        }
+        guard !saved else { return }
+        var iterator = changes.makeAsyncIterator()
+        _ = await iterator.next()
+        try #require(album.isSavedToPhotos(item))
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func repeatedManualSavePreservesMixedHistoryRow() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "UnseenTests-\(UUID())"
@@ -99,10 +115,7 @@ extension AlbumTests {
         let item = try #require(model.history.items.first)
         model.album.saveToPhotos(item)
         model.album.saveToPhotos(item)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !model.album.isSavedToPhotos(item), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitForPhotoSave(item, in: model.album)
         #expect(await photos.saves == 1)
         #expect(model.album.records.map(\.itemID) == [id])
         #expect(model.album.isSavedToPhotos(item))
@@ -110,7 +123,8 @@ extension AlbumTests {
         #expect(model.history.items.first?.sourceApp == "Preview")
     }
 
-    @Test func acceptedPhotoIsNotRetriedWhenAlbumIndexCannotBeWritten() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func acceptedPhotoIsNotRetriedWhenAlbumIndexCannotBeWritten() async throws {
         let root = try makeTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "UnseenTests.album.\(UUID())"
@@ -123,10 +137,7 @@ extension AlbumTests {
         let id = try #require(model.history.store(payload))
         let item = try #require(model.history.items.first)
         model.album.saveToPhotos(item)
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !model.album.isSavedToPhotos(item), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitForPhotoSave(item, in: model.album)
         model.album.reload()
         #expect(model.album.records.isEmpty)
         #expect(model.album.isSavedToPhotos(item))
