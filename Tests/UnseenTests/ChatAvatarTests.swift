@@ -234,6 +234,15 @@ struct ChatAvatarTests {
                              interruptedFrame: true, lowerShadow: (487.5, CGColor(gray: 1, alpha: 0.63)))
     }
 
+    @Test func shadowStripeDoesNotJoinTheBottomCornerToTheLastContact() throws {
+        // A change in the shadow just below the window and a two-pixel
+        // detail in the rounded clip together connected the entire frame.
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             lowerShadow: (661, CGColor(gray: 1, alpha: 0.55)),
+                             cornerDetail: CGRect(x: 0, y: 637, width: 2, height: 1))
+    }
+
     @Test(arguments: [0.0, 1.0], [0.25, 1.0])
     func faintColorBehindShadowKeepsTheLastRowSeparate(gray: CGFloat, opacity: CGFloat) throws {
         for (dark, scale) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
@@ -251,10 +260,35 @@ struct ChatAvatarTests {
                              backing: (gray, 1.0 / 255, 520))
     }
 
-    @Test func wideMarginWithUniformBackingStillShowsTheWindowCorner() throws {
+    @Test(arguments: [1, 2])
+    func wideMarginWithUniformBackingStillShowsTheWindowCorner(scale: Int) throws {
+        // These backgrounds straddle the contrast threshold of a blended
+        // edge between a translucent sidebar and the shadow.
+        for (dark, alpha) in [(true, 16), (true, 27), (true, 32), (false, 54)] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 backing: (1, CGFloat(alpha) / 255, -56))
+        }
+    }
+
+    @Test func darkShadowCanDimTheColorBehindIt() throws {
+        // The same dark shadow may also start partway down the window.
+        let alpha: CGFloat = 216.0 / 255
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: alpha), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56))
         try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
                              shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
-                             backing: (1, 32.0 / 255, -56))
+                             backing: (1, 32.0 / 255, -56),
+                             lowerShadow: (279, CGColor(gray: 0, alpha: alpha)))
+    }
+
+    @Test func pairedMarginsRemainAfterBothCornersAreCropped() throws {
+        for (inset, scale) in [(2, 1), (96, 2)] {
+            try checkCroppedList(dark: true, scale: scale, inset: inset, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 backing: (1, 16.0 / 255, -CGFloat(inset)))
+        }
     }
 
     @Test(arguments: [true, false], [1, 4, 56])
@@ -277,7 +311,8 @@ struct ChatAvatarTests {
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
                                   opacity: CGFloat = 1, interruptedFrame: Bool = false,
                                   backing: (gray: CGFloat, alpha: CGFloat, y: CGFloat)? = nil,
-                                  lowerShadow: (y: CGFloat, color: CGColor)? = nil) throws {
+                                  lowerShadow: (y: CGFloat, color: CGColor)? = nil,
+                                  cornerDetail: CGRect? = nil) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -290,6 +325,16 @@ struct ChatAvatarTests {
         let corner: CGFloat = rounded ? 22 : 0
         let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
         let canvas = window.insetBy(dx: -CGFloat(inset), dy: -CGFloat(inset))
+        // Other tests draw translucent shapes concurrently. Isolate each
+        // translucent fill so its color stays constant throughout the raster.
+        func inLayer(_ draw: () -> Void) {
+            c.saveGState()
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            c.setBlendMode(.copy)
+            draw()
+            c.endTransparencyLayer()
+            c.restoreGState()
+        }
         if let backing {
             // With the same 1/255 alpha a white backing adds just one level
             // of premultiplied RGB to an otherwise black shadow.
@@ -302,9 +347,11 @@ struct ChatAvatarTests {
             func cast(_ color: CGColor, in clip: CGRect? = nil) {
                 c.saveGState()
                 if let clip { c.clip(to: clip) }
-                c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur, color: color)
-                c.addPath(outline)
-                c.fillPath()
+                inLayer {
+                    c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur, color: color)
+                    c.addPath(outline)
+                    c.fillPath()
+                }
                 c.restoreGState()
             }
             let black = CGColor(gray: 0, alpha: shadow.alpha)
@@ -336,8 +383,14 @@ struct ChatAvatarTests {
             c.fill(sidebar)
             c.restoreGState()
         }
-        c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
-        c.fill(sidebar)
+        inLayer {
+            c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
+            c.fill(sidebar)
+            if let cornerDetail {
+                c.setFillColor(gray: 0, alpha: 216.0 / 255)
+                c.fill(cornerDetail)
+            }
+        }
         let icons = [45, 175, 305, 435, 565].map { CGRect(x: left, y: $0, width: 72, height: 72) }
         let names = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 6, width: 102, height: 24) }
         let previews = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 48, width: 175, height: 20) }
@@ -384,9 +437,9 @@ struct ChatAvatarTests {
         let lines = (recognized + previews + times + [word, time]).map { $0.applying(pixels) }
         let masks = PrivacyScan.chatRegions(image, lines: lines)
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
-        let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
+        let sample = "dark=\(dark) scale=\(scale) inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
             + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
-            + " backing=\(String(describing: backing))"
+            + " backing=\(String(describing: backing)) lowerShadow=\(String(describing: lowerShadow))"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
@@ -403,16 +456,38 @@ struct ChatAvatarTests {
         let rows = [corner, 154, 474].map {
             full.divided(atDistance: (CGFloat(inset) + $0) * factor, from: .minYEdge).remainder
         }
-        for crop in rows + [full.divided(atDistance: 260 * factor, from: .minXEdge).slice] {
+        // A vertical crop may also remove both rounded ends, leaving
+        // only the matching shadow margins to identify the window.
+        let middle = full.insetBy(dx: 0, dy: (CGFloat(inset) + corner) * factor)
+        let pane = full.divided(atDistance: 260 * factor, from: .minXEdge).slice
+        for crop in rows + [pane, middle] {
             let partial = try #require(image.cropping(to: crop))
-            let text = lines.filter { crop.contains($0) }.map { $0.offsetBy(dx: 0, dy: -crop.minY) }
+            var text = lines.filter { crop.contains($0) }.map { $0.offsetBy(dx: 0, dy: -crop.minY) }
+            if crop == pane && text.isEmpty {
+                // One row of glyphs per icon without any OCR can also be a
+                // grid of controls. Next, recognize the visible line fragments.
+                #expect(PrivacyScan.chatRegions(partial, lines: []).isEmpty)
+                text = lines.map { $0.intersection(crop) }.filter { !$0.isEmpty }
+                #expect(!text.isEmpty)
+            }
             let cropped = PrivacyScan.chatRegions(partial, lines: text).map { $0.offsetBy(dx: 0, dy: crop.minY) }
-            for box in [icons[4], names[4], outgoing] {
-                let visible = box.intersection(window).insetBy(dx: 2, dy: 2).applying(pixels)
-                guard crop.contains(visible) else { continue }
+            let identities: [CGRect]
+            if crop == middle {
+                identities = icons + names + senders + [outgoing]
+            } else if crop == pane {
+                identities = icons + names
+            } else {
+                identities = [icons[4], names[4], outgoing]
+            }
+            for box in identities {
+                let retained = box.intersection(window).applying(pixels).intersection(crop)
+                guard !retained.isEmpty else { continue }
+                let visible = retained.insetBy(dx: 2 * factor, dy: 2 * factor)
                 #expect(cropped.contains { $0.contains(visible) }, "\(crop) missed \(box.origin), \(sample)")
             }
-            #expect(!cropped.contains { $0.intersects(reply.applying(pixels)) })
+            for content in messages + previews + times + [time, reply] {
+                #expect(!cropped.contains { $0.intersects(content.applying(pixels)) }, "\(crop), \(sample)")
+            }
         }
     }
 
