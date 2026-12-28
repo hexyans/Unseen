@@ -78,7 +78,7 @@ struct MainView: View {
             }
 
             VStack(alignment: .leading, spacing: Space.unit) {
-                Label("\(model.history.totalCount) 条", systemImage: "internaldrive")
+                Label("\(model.history.retainedCount) 条", systemImage: "internaldrive")
                 if model.pinboard.count > 0 {
                     Label("\(model.pinboard.count) 张钉图", systemImage: "pin")
                 }
@@ -110,7 +110,7 @@ struct MainView: View {
 
     private func navBadge(_ item: NavItem) -> Int? {
         switch item {
-        case .history: model.history.totalCount
+        case .history: model.history.retainedCount
         case .pins: model.pinboard.count
         default: nil
         }
