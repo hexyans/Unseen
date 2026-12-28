@@ -248,6 +248,14 @@ final class CaptureOverlayController {
         }
     }
 
+    static func keyTarget<Panel>(
+        at point: CGPoint, in panels: [Panel], frame: (Panel) -> CGRect,
+        isPreferred: ((Panel) -> Bool)? = nil
+    ) -> Panel? {
+        if let isPreferred { return panels.first(where: isPreferred) }
+        return DisplayCoordinates.screen(at: point, in: panels, frame: frame)
+    }
+
     private func buildPanels(
         screens: [NSScreen],
         snapshots: [CGDirectDisplayID: CapturedScreenshot]
@@ -403,14 +411,12 @@ final class CaptureOverlayController {
             entries.append(Entry(panel: panel, view: view, screen: screen))
         }
 
-        // The panel under the pointer becomes key; other screens are still
-        // dimmed and clickable.
-        let keyEntry = entries.first { entry in
-            if let preferredScreen {
-                return entry.screen === preferredScreen
-            }
-            return entry.screen.frame.contains(mouseLocation)
-        } ?? entries[0]
+        // A preset takes priority initially. With no matching target, only
+        // the first presentation falls back to the first panel.
+        let preferred = preferredScreen.map { screen in { (entry: Entry) in entry.screen === screen } }
+        guard let keyEntry = Self.keyTarget(at: mouseLocation, in: entries, frame: \.screen.frame,
+                                            isPreferred: preferred) ?? entries.first
+        else { return }
         keyEntry.panel.makeKeyAndOrderFront(nil)
         keyEntry.panel.makeFirstResponder(keyEntry.view)
         DebugLog.log(
@@ -439,9 +445,10 @@ final class CaptureOverlayController {
                 + "keyWindow=\(String(describing: NSApp.keyWindow))"
             )
             OverlayActivation.activate()
+            let target = Self.keyTarget(at: NSEvent.mouseLocation, in: self.entries, frame: \.screen.frame)
             for entry in self.entries {
                 entry.panel.orderFrontRegardless()
-                if entry.screen.frame.contains(NSEvent.mouseLocation) {
+                if entry.panel === target?.panel {
                     entry.panel.makeKeyAndOrderFront(nil)
                 }
                 entry.panel.viewsNeedDisplay = true

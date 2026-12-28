@@ -109,7 +109,7 @@ final class PrivacyScreenController: NSObject {
         for old in panels.values { old.retire() }
         panels = next
         if context == nil, input?.suspended == false, !panels.values.contains(where: \.isKeyWindow) {
-            let screen = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? screens[0]
+            let screen = DisplayCoordinates.screen(at: NSEvent.mouseLocation, in: screens, frame: \.frame) ?? screens[0]
             panels[screen.displayID]?.makeKey()
         }
     }
