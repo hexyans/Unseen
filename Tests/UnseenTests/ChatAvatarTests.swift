@@ -209,16 +209,26 @@ struct ChatAvatarTests {
             try checkCroppedList(dark: dark, scale: scale, inset: inset)
         }
         try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true)
-        for opacity: CGFloat in [1, 0.25] {
-            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true, shadow: true, opacity: opacity)
+        // A tight window crop can leave too little shadow to sample its full fade.
+        for inset in [1, 4, 56] {
+            for opacity: CGFloat in [1, 0.25] {
+                try checkCroppedList(dark: dark, scale: scale, inset: inset, rounded: true,
+                                     shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: opacity)
+            }
         }
         for left in [-23, 12] {
             try checkCroppedList(dark: dark, scale: scale, inset: 56, left: left, badges: true)
         }
     }
 
+    @Test func softShadowKeepsLastContactAndReplySeparate() throws {
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25)
+    }
+
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
-                                  badges: Bool = false, rounded: Bool = false, shadow: Bool = false,
+                                  badges: Bool = false, rounded: Bool = false,
+                                  shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
                                   opacity: CGFloat = 1) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
@@ -231,9 +241,10 @@ struct ChatAvatarTests {
         c.scaleBy(x: factor, y: -factor)
         let corner: CGFloat = rounded ? 22 : 0
         let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        if shadow {
+        if let shadow {
             c.saveGState()
-            c.setShadow(offset: CGSize(width: 0, height: -4), blur: 64, color: CGColor(gray: 0, alpha: 0.26))
+            c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur,
+                        color: CGColor(gray: 0, alpha: shadow.alpha))
             c.addPath(outline)
             c.fillPath()
             c.restoreGState()
@@ -290,13 +301,16 @@ struct ChatAvatarTests {
         let lines = (recognized + previews + times + [word, time]).map { $0.applying(pixels) }
         let masks = PrivacyScan.chatRegions(image, lines: lines)
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
+        let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
+            + "shadow=\(String(describing: shadow)) opacity=\(opacity)"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
-                    "missed identity at \(box.origin)")
+                    "missed identity at \(box.origin), \(sample)")
         }
         for box in messages + previews + times + [reply, time, firstBubble] {
-            #expect(!masks.contains { $0.intersects(box.applying(pixels)) }, "unexpected mask at \(box.origin)")
+            #expect(!masks.contains { $0.intersects(box.applying(pixels)) },
+                    "unexpected mask at \(box.origin), \(sample)")
         }
     }
 

@@ -222,8 +222,11 @@ enum PrivacyScan {
             let alpha = Int(bytes[p+3])
             if alpha < 8 { return true }
             guard alpha < 128, bytes[p] == 0, bytes[p+1] == 0, bytes[p+2] == 0 else { return false }
+            // A crop may leave just one shadow pixel. A soft shadow can fade
+            // by only one alpha level, so check the direction of the fade.
+            if available == 0 { return true }
             let sample = i + step * min(16, available)
-            return alpha - Int(bytes[4*sample+3]) > 5
+            return alpha > Int(bytes[4*sample+3])
         }
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
