@@ -217,18 +217,32 @@ enum PrivacyScan {
         var verticalSupport = [Int](repeating: 0, count: w)
         // Translucent panes can have the same opacity as a window shadow.
         // Look for black pixels fading away from this edge, along its normal.
-        func fades(_ i: Int, toward step: Int, available: Int) -> Bool {
+        func fades(_ i: Int, toward step: Int, available: Int, nearFrame: Bool = false) -> Bool {
             let p = 4 * i
             let alpha = Int(bytes[p+3])
             if alpha < 8 { return true }
             guard alpha < 128, bytes[p] == 0, bytes[p+1] == 0, bytes[p+2] == 0 else { return false }
-            // A crop may leave just one shadow pixel. A soft shadow can fade
-            // by only one alpha level, so check the direction of the fade.
-            if available == 0 { return true }
+            // Near the frame, a crop can leave one shadow pixel or a one-level fade.
+            // Keep the stronger threshold inside the image and when measuring pane
+            // height, since a translucent pane can itself fade toward both ends.
+            if nearFrame && available == 0 { return true }
             let sample = i + step * min(16, available)
-            return alpha > Int(bytes[4*sample+3])
+            return alpha - Int(bytes[4*sample+3]) > (nearFrame ? 0 : 5)
         }
-        func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int) -> Bool {
+        // A weak fade alone can be part of a rounded avatar on a dark pane.
+        // Require a continuous edge across the middle half, away from window corners.
+        func frameEdges(length: Int, step: Int, across: Int, stride: Int) -> [Bool] {
+            (0..<length).map { offset in
+                guard offset > 0, min(offset, length - offset) <= length / 10 else { return false }
+                return (across / 4...across * 3 / 4).allSatisfy { position in
+                    let sample = offset * step + position * stride
+                    return different(4 * sample, 4 * (sample - step))
+                }
+            }
+        }
+        let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w)
+        let frameRows = frameEdges(length: h, step: w, across: w, stride: 1)
+        func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, nearFrame: Bool) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A shadow fades toward the nearest edge of the screenshot.
             // A rounded corner may cover two pixels after downscaling.
@@ -236,8 +250,9 @@ enum PrivacyScan {
             let outer = leading ? i - step : i
             let direction = leading ? -step : step
             let remaining = leading ? offset - 1 : length - 1 - offset
-            return fades(outer, toward: direction, available: remaining)
-                || (remaining > 0 && fades(outer + direction, toward: direction, available: remaining - 1))
+            return fades(outer, toward: direction, available: remaining, nearFrame: nearFrame)
+                || (remaining > 0 && fades(outer + direction, toward: direction,
+                                          available: remaining - 1, nearFrame: nearFrame))
         }
         var firstVisible = h, lastVisible = -1
         for y in 0..<h {
@@ -252,8 +267,8 @@ enum PrivacyScan {
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
                 // Keep the opacity edge as pane evidence, but don't join
                 // cropped portraits to the window's rounded corners or shadow.
-                let alphaEdge = vertical && shadowEdge(i, step: 1, offset: x, length: w)
-                let alphaRow = horizontal && shadowEdge(i, step: w, offset: y, length: h)
+                let alphaEdge = vertical && shadowEdge(i, step: 1, offset: x, length: w, nearFrame: frameColumns[x])
+                let alphaRow = horizontal && shadowEdge(i, step: w, offset: y, length: h, nearFrame: frameRows[y])
                 active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
                 runs[x] = (vertical && !horizontal) || alphaEdge ? runs[x] + 1 : 0
                 verticalSupport[x] = max(verticalSupport[x], runs[x])

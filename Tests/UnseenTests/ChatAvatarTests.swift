@@ -462,30 +462,62 @@ struct ChatAvatarTests {
 
     @Test(arguments: [false, true], [0.12, 0.25, 0.4, 0.6, 0.8, 0.95])
     func translucentPaneRetainsOpaqueAvatars(single: Bool, alpha: Double) throws {
-        try checkTranslucentPane(single: single, alpha: alpha, gradient: false)
-        try checkTranslucentPane(single: single, alpha: alpha, gradient: true)
+        let avatars = (single ? [60] : [60, 160]).map { CGRect(x: 16, y: $0, width: 44, height: 44) }
+        // On a translucent background, premultiplied RGB can match exactly.
+        for gradient in [false, true] {
+            try checkTranslucentPane(avatars: avatars, avatarGray: alpha < 0.5 ? 0.8 * alpha : 0.83) { c in
+                let gray: CGFloat = alpha < 0.5 ? 0.8 : 0.2
+                let colors = [CGColor(gray: gray, alpha: alpha),
+                              CGColor(gray: gray, alpha: gradient ? min(1, alpha + 0.14) : alpha)]
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1]))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: 320), options: [])
+            }
+        }
     }
 
-    private func checkTranslucentPane(single: Bool, alpha: CGFloat, gradient: Bool) throws {
+    @Test func slowBlackPanelGradientKeepsContactAtMidHeight() throws {
+        let avatars = [60, 160].map { CGRect(x: 16, y: $0, width: 44, height: 44) }
+        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32) { c in
+            // The pane fades toward both ends, across the second avatar's top and bottom edges.
+            for y in 0..<320 {
+                let opacity = 64 + (min(y, 319 - y) + 3) / 4
+                c.setFillColor(gray: 0, alpha: CGFloat(opacity) / 255)
+                c.fill(CGRect(x: 0, y: y, width: 800, height: 1))
+            }
+        }
+    }
+
+    @Test func roundedContactsNearCornersAreNotWindowShadows() throws {
+        let avatars = [1, 274].map { CGRect(x: 1, y: $0, width: 44, height: 44) }
+        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32, rounded: true) { c in
+            let colors = [0.23, 0.28, 0.23].map { CGColor(gray: 0, alpha: $0) }
+            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+            c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: 320), options: [])
+        }
+    }
+
+    private func checkTranslucentPane(avatars: [CGRect], avatarGray: CGFloat, rounded: Bool = false,
+                                      drawBackground: (CGContext) throws -> Void) throws {
         let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         c.translateBy(x: 0, y: 320)
         c.scaleBy(x: 1, y: -1)
-        let gray: CGFloat = alpha < 0.5 ? 0.8 : 0.2
-        let colors = [CGColor(gray: gray, alpha: alpha),
-                      CGColor(gray: gray, alpha: gradient ? min(1, alpha + 0.14) : alpha)]
-        let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, 1]))
-        c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: 320), options: [])
-        if !single {
+        try drawBackground(c)
+        if avatars.count > 1 {
             c.setFillColor(gray: 0.93, alpha: 1)
             c.fill(CGRect(x: 300, y: 0, width: 500, height: 320))
         }
-        let avatars = (single ? [60] : [60, 160]).map { CGRect(x: 16, y: $0, width: 44, height: 44) }
-        let names = avatars.map { CGRect(x: 74, y: $0.minY + 3, width: 84, height: 14) }
-        let previews = avatars.map { CGRect(x: 74, y: $0.minY + 30, width: 110, height: 12) }
-        // On a translucent background, premultiplied RGB can match exactly.
-        c.setFillColor(gray: alpha < 0.5 ? 0.8 * alpha : 0.83, alpha: 1)
-        c.fill(avatars)
+        let names = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 30, width: 110, height: 12) }
+        c.setFillColor(gray: avatarGray, alpha: 1)
+        if rounded {
+            for avatar in avatars {
+                c.addPath(CGPath(roundedRect: avatar, cornerWidth: 9, cornerHeight: 9, transform: nil))
+                c.fillPath()
+            }
+        } else {
+            c.fill(avatars)
+        }
         let regions = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: names + previews)
         #expect(regions.count == avatars.count * 2)
         #expect((avatars + names).allSatisfy { box in regions.contains { $0.contains(box) } })
