@@ -11,6 +11,8 @@ final class ClipboardStore {
     var isAvailable: Bool { database != nil }
     var items: [ClipItem] { selection.items }
     private(set) var totalCount: Int = 0
+    /// History available to browse before search, excluding expired rows still on disk.
+    private(set) var retainedCount: Int = 0
     @ObservationIgnored private var database: Database?
 
     /// Decoded thumbnails, keyed by row id. A `LazyVStack` rebuilds rows while
@@ -97,11 +99,12 @@ final class ClipboardStore {
             let days = settings.retentionDays
             let fetched = try database.fetch(limit: HistorySelection.pageSize, retentionDays: days, now: now)
             let count = try database.count()
-            let older = count > fetched.count
+            let older = fetched.count == HistorySelection.pageSize && count > fetched.count
                 ? try database.historyIndex(after: fetched.count, retentionDays: days, now: now)
                 : HistoryIndex()
             selection.replaceItems(fetched, older: older, database: database)
             totalCount = count
+            retainedCount = fetched.count + older[.all].count
             DebugLog.log("reload: fetched=\(items.count) total=\(totalCount) filtered=\(selection.filteredItems.count)")
         } catch {
             reportError(error.localizedDescription)
