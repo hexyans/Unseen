@@ -90,7 +90,7 @@ struct ChatAvatarTests {
     func singleRowIsNotAWindowFrame(incoming: Bool) throws {
         // The center scan line crosses the message. Its top and bottom
         // edges are equally far from the crop, but do not span the window.
-        func check(width: Int, bubble: Int, inset: Int = 4, scale: Int = 1,
+        func check(width: Int, bubble: Int, gap: Int = 14, inset: Int = 4, scale: Int = 1,
                    vertical: Bool = true, horizontal: Bool = false) throws {
             let height = 44 + 2 * inset
             let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
@@ -99,7 +99,8 @@ struct ChatAvatarTests {
             let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
             c.concatenate(pixels)
             let avatar = CGRect(x: incoming ? 16 : width - 60, y: inset, width: 44, height: 44)
-            let message = CGRect(x: incoming ? 74 : width - 74 - bubble, y: inset, width: bubble, height: 44)
+            let start = incoming ? 60 + gap : width - 60 - gap - bubble
+            let message = CGRect(x: start, y: inset, width: bubble, height: 44)
             for y in 0..<height {
                 let fade = vertical ? min(y, height - 1 - y) : 0
                 c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
@@ -119,8 +120,60 @@ struct ChatAvatarTests {
             #expect(!regions.contains { $0.intersects(message.applying(pixels)) })
         }
         for width in [120, 180, 230] { try check(width: 320, bubble: width) }
+        for gap in [2, 4, 6, 8] {
+            for vertical in [false, true] {
+                try check(width: 320, bubble: 244 - gap, gap: gap, inset: 10, vertical: vertical)
+            }
+        }
         try check(width: 800, bubble: 670, horizontal: true)
         try check(width: 1200, bubble: 1070, inset: 8, scale: 2, vertical: false)
+    }
+
+    @Test(arguments: [true, false])
+    func narrowGapBesideAnOffsetBubble(incoming: Bool) throws {
+        // The edge of a tall bubble can resemble a window border. A small
+        // timestamp opposite the avatar can even suggest symmetric margins.
+        func check(height: Int, top: Int, radius: CGFloat, bubble: CGRect, stamp: Bool = false) throws {
+            let c = try #require(CGContext(data: nil, width: 1760, height: height * 2, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(height * 2))
+            c.scaleBy(x: 2, y: -2)
+            func gradient(_ alphas: [CGFloat], to end: CGPoint) throws {
+                let colors = alphas.map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: end, options: [.drawsAfterEndLocation])
+            }
+            try gradient([0.09, 0.22, 0.09], to: CGPoint(x: 0, y: height))
+            if stamp { try gradient([0, 0.06, 0], to: CGPoint(x: 880, y: 0)) }
+            let avatar = CGRect(x: incoming ? 16 : 820, y: top, width: 44, height: 44)
+            let message = incoming ? bubble : bubble.offsetBy(dx: 880 - bubble.maxX - bubble.minX, dy: 0)
+            for (box, corner, gray) in [(avatar, radius, 0.8), (message, 11, 0.58)] {
+                c.setFillColor(gray: gray, alpha: 1)
+                c.addPath(CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                c.fillPath()
+            }
+            let time = CGRect(x: incoming ? 852 : 16, y: height / 2 - 6, width: 12, height: 12)
+            if stamp {
+                c.setFillColor(gray: 0.55, alpha: 1)
+                c.fill(time)
+            }
+            let image = try #require(c.makeImage())
+            let pixels = CGAffineTransform(scaleX: 2, y: 2)
+            let word = CGRect(x: message.minX + 14, y: message.midY - 9, width: 90, height: 18)
+            for ocr in [false, true] {
+                let times = stamp && ocr ? [time.applying(pixels)] : []
+                let lines = ocr ? [word.applying(pixels)] + times : []
+                let regions = PrivacyScan.chatRegions(image, lines: lines, times: times)
+                #expect(regions.contains { $0.contains(avatar.applying(pixels).insetBy(dx: 1, dy: 1)) },
+                        "height=\(height) ocr=\(ocr)")
+                #expect(!regions.contains { $0.intersects(message.applying(pixels)) })
+                if stamp { #expect(!regions.contains { $0.intersects(time.applying(pixels)) }) }
+            }
+        }
+        try check(height: 90, top: 26, radius: 12, bubble: CGRect(x: 70, y: 20, width: 420, height: 60))
+        try check(height: 108, top: 6, radius: 12, bubble: CGRect(x: 70, y: 6, width: 420, height: 86))
+        try check(height: 68, top: 8, radius: 9, bubble: CGRect(x: 72, y: 8, width: 280, height: 52), stamp: true)
     }
 
     @Test func faintOutlineOnDarkChatBackground() throws {
@@ -306,6 +359,16 @@ struct ChatAvatarTests {
                                  shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
                                  backing: (1, CGFloat(alpha) / 255, -56))
         }
+    }
+
+    @Test(arguments: [217, 235])
+    func brightShadowCanStartOutsideTheWindowBorder(alpha: Int) throws {
+        // On a strong gradient both sides can reach the contrast threshold
+        // several pixels before the actual vertical borders.
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56),
+                             lowerShadow: (12, CGColor(gray: 1, alpha: CGFloat(alpha) / 255)))
     }
 
     @Test func darkShadowCanDimTheColorBehindIt() throws {

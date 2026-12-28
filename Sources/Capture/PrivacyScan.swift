@@ -223,13 +223,13 @@ enum PrivacyScan {
             let p = 4 * i
             let alpha = Int(bytes[p+3])
             if alpha < 8 { return true }
-            guard alpha < 128 else { return false }
+            guard alpha < 128 || edge == .frame else { return false }
             let black = bytes[p] == 0 && bytes[p+1] == 0 && bytes[p+2] == 0
             if !black && edge != .frame && edge != .corner { return false }
             let nearFrame = edge == .frame || edge == .divider
             // A single retained shadow pixel cannot show a fade. Color
             // requires frame evidence from the corners or paired margins.
-            if available == 0 { return edge == .frame || (black && edge == .divider) }
+            if available == 0 { return alpha < 128 && (edge == .frame || (black && edge == .divider)) }
             var distance = min(16, available)
             if edge == .frame {
                 // A stripe farther out in the shadow can reverse the fade.
@@ -241,7 +241,10 @@ enum PrivacyScan {
             }
             let sample = 4 * (i + step * distance)
             let fade = alpha - Int(bytes[sample+3])
-            guard fade > (nearFrame ? 0 : 5) else { return false }
+            // At a verified border, a tinted backing can raise total alpha
+            // above half. The shadow alone may add at most half the remaining
+            // opacity: (alpha - outer) / (255 - outer) <= 1/2.
+            guard fade > (nearFrame ? 0 : 5), fade <= 255 - alpha else { return false }
             if black { return true }
             // Could another layer of shadow produce the inner pixel over
             // the outer one? Its opacity is fade / (255 - outerAlpha).
@@ -310,7 +313,7 @@ enum PrivacyScan {
         // A long bubble may span the middle of a horizontal strip. Look
         // farther along rows so the gap next to its portrait is visible.
         func frameEdges(length: Int, step: Int, across: Int, stride: Int,
-                        padding: Margins, ends: Margins, allowFrame: Bool = true) -> [Edge] {
+                        padding: Margins, ends: Margins, checkCorners: Bool = true) -> [Edge] {
             let span = across - ends.leading - ends.trailing
             let horizontal = step != 1
             let inset = horizontal ? min(span / 8, length / 4) : span / 4
@@ -326,7 +329,9 @@ enum PrivacyScan {
                 guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
                 let fromStart = offset <= length / 2
                 let boundary = fromStart ? padding.leading : length - padding.trailing
-                var allowedGaps = horizontal ? min(span / 40, length / 10) : span / 40
+                // Badges can interrupt a border. On a wide crop even one
+                // clear pixel may separate a long message from its portrait.
+                var allowedGaps = horizontal && length < across ? 0 : span / 40
                 for position in middle {
                     let sample = offset * step + position * stride
                     if different(4 * sample, 4 * (sample - step)) { continue }
@@ -340,8 +345,10 @@ enum PrivacyScan {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
-                guard allowFrame else { return .divider }
                 if paired && abs(offset - boundary) <= 1 { return .frame }
+                // Only trust a vertical edge away from matching margins
+                // when a horizontal frame supports the corner as well.
+                guard checkCorners else { return .divider }
                 // A divider can disappear under a title bar. Check the outer
                 // side of the frame for a shadow fading around a corner.
                 let first = offset * step
@@ -352,6 +359,14 @@ enum PrivacyScan {
                     return margin(from: outer, toward: inward, limit: across / 4).fades
                 }
                 return hasMargin(first, inward: stride) || hasMargin(last, inward: -stride) ? .frame : .divider
+            }
+            // A steep shadow can reach the edge threshold before the frame.
+            // After cropping both ends, require a second continuous edge
+            // at the same distance from the opposite side.
+            if paired && !horizontal && !checkCorners {
+                for i in 1..<length where result[i] == .divider && result[length - i] != .interior {
+                    result[i] = .frame
+                }
             }
             // A rounded frame can still meet the avatar just inside the
             // straight edge. Require a stronger fade on this narrow strip.
@@ -386,7 +401,7 @@ enum PrivacyScan {
         let framed = yMargins.paired && frameRows[yMargins.leading] == .frame
             && frameRows[h - yMargins.trailing] == .frame
         let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins,
-                                      allowFrame: !yMargins.paired || framed)
+                                      checkCorners: frameRows.contains(.frame))
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, edge: Edge) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A shadow fades toward the nearest edge of the screenshot.
