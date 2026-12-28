@@ -228,12 +228,18 @@ struct ChatAvatarTests {
                              interruptedFrame: interruptedFrame)
     }
 
+    @Test func broadShadowBandDoesNotBecomeAContact() throws {
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             interruptedFrame: true, lowerShadow: (487.5, CGColor(gray: 1, alpha: 0.63)))
+    }
+
     @Test(arguments: [0.0, 1.0], [0.25, 1.0])
     func faintColorBehindShadowKeepsTheLastRowSeparate(gray: CGFloat, opacity: CGFloat) throws {
         for (dark, scale) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
             try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true,
                                  shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: opacity,
-                                 underlayGray: gray)
+                                 backing: (gray, 1.0 / 255, 520))
         }
     }
 
@@ -242,7 +248,13 @@ struct ChatAvatarTests {
         // After downscaling there is no second pixel to sample outside this frame.
         try checkCroppedList(dark: true, scale: 2, inset: 1, rounded: true,
                              shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
-                             underlayGray: gray)
+                             backing: (gray, 1.0 / 255, 520))
+    }
+
+    @Test func wideMarginWithUniformBackingStillShowsTheWindowCorner() throws {
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56))
     }
 
     @Test(arguments: [true, false], [1, 4, 56])
@@ -264,7 +276,7 @@ struct ChatAvatarTests {
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
                                   opacity: CGFloat = 1, interruptedFrame: Bool = false,
-                                  underlayGray: CGFloat? = nil,
+                                  backing: (gray: CGFloat, alpha: CGFloat, y: CGFloat)? = nil,
                                   lowerShadow: (y: CGFloat, color: CGColor)? = nil) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
@@ -278,12 +290,12 @@ struct ChatAvatarTests {
         let corner: CGFloat = rounded ? 22 : 0
         let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
         let canvas = window.insetBy(dx: -CGFloat(inset), dy: -CGFloat(inset))
-        if let underlayGray {
-            // Identical alpha in both cases. The lighter backing adds just one
-            // level of premultiplied RGB to the shadow beside the last row.
+        if let backing {
+            // With the same 1/255 alpha a white backing adds just one level
+            // of premultiplied RGB to an otherwise black shadow.
             c.saveGState()
-            c.setFillColor(gray: underlayGray, alpha: 1.0 / 255)
-            c.fill(CGRect(x: canvas.minX, y: 520, width: canvas.width, height: canvas.maxY - 520))
+            c.setFillColor(gray: backing.gray, alpha: backing.alpha)
+            c.fill(CGRect(x: canvas.minX, y: backing.y, width: canvas.width, height: canvas.maxY - backing.y))
             c.restoreGState()
         }
         if let shadow {
@@ -374,7 +386,7 @@ struct ChatAvatarTests {
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
         let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
             + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
-            + " underlayGray=\(String(describing: underlayGray))"
+            + " backing=\(String(describing: backing))"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
@@ -384,7 +396,7 @@ struct ChatAvatarTests {
             #expect(!masks.contains { $0.intersects(box.applying(pixels)) },
                     "unexpected mask at \(box.origin), \(sample)")
         }
-        guard underlayGray != nil else { return }
+        guard backing != nil else { return }
         // Cropping to the last row or the contacts pane can leave shadow
         // padding wider than a tenth of the remaining image.
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -577,20 +589,40 @@ struct ChatAvatarTests {
         }
     }
 
-    @Test(arguments: [5, 44], [false, true])
-    func dividerKeepsTheFirstAvatarColumn(width: Int, titleBar: Bool) throws {
+    @Test(arguments: [5, 44], [0.0, 0.16, 1.0])
+    func dividerKeepsTheFirstAvatarColumn(width: Int, titleBar: CGFloat) throws {
         // The last few pixels of a cropped avatar can be flush with a pane.
-        let avatars = [60, 160].map { CGRect(x: 16, y: $0, width: width, height: 44) }
-        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32) { c in
-            let colors = [36, 50, 36].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
-            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
-            c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 120, y: 0), options: [.drawsAfterEndLocation])
-            c.setFillColor(gray: 0.1, alpha: 0.4)
-            c.fill(CGRect(x: 16, y: 0, width: 284, height: 320))
-            if titleBar {
-                c.setFillColor(gray: 0.8, alpha: 1)
-                c.fill(CGRect(x: 0, y: 0, width: 800, height: 20))
+        for x in [1, 2, 16] {
+            let avatars = [60, 160].map { CGRect(x: x, y: $0, width: width, height: 44) }
+            try checkTranslucentPane(avatars: avatars, avatarGray: 0.32) { c in
+                let colors = [36, 50, 36].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 120, y: 0), options: [.drawsAfterEndLocation])
+                c.setFillColor(gray: 0.1, alpha: 0.4)
+                c.fill(CGRect(x: x, y: 0, width: 300 - x, height: 320))
+                if titleBar > 0 {
+                    c.saveGState()
+                    c.setBlendMode(.copy)
+                    c.setFillColor(gray: 0.8, alpha: titleBar)
+                    c.fill(CGRect(x: 0, y: 0, width: 800, height: 20))
+                    c.restoreGState()
+                }
             }
+        }
+    }
+
+    @Test func shortGradientDoesNotExtendTheMarginOfANarrowPane() throws {
+        let avatars = [200, 350].map { CGRect(x: 36, y: $0, width: 5, height: 41) }
+        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32, width: 320, height: 900) { c in
+            c.saveGState()
+            c.clip(to: CGRect(x: 0, y: 36, width: 320, height: 828))
+            let colors = [36, 52].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
+            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+            c.drawLinearGradient(fill, start: CGPoint(x: 20, y: 0), end: CGPoint(x: 36, y: 0),
+                                 options: [.drawsBeforeStartLocation])
+            c.setFillColor(gray: 0.1, alpha: 0.4)
+            c.fill(CGRect(x: 36, y: 0, width: 264, height: 900))
+            c.restoreGState()
         }
     }
 
@@ -604,15 +636,16 @@ struct ChatAvatarTests {
     }
 
     private func checkTranslucentPane(avatars: [CGRect], avatarGray: CGFloat, rounded: Bool = false,
+                                      width: Int = 800, height: Int = 320,
                                       drawBackground: (CGContext) throws -> Void) throws {
-        let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+        let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        c.translateBy(x: 0, y: 320)
+        c.translateBy(x: 0, y: CGFloat(height))
         c.scaleBy(x: 1, y: -1)
         try drawBackground(c)
         if avatars.count > 1 {
             c.setFillColor(gray: 0.93, alpha: 1)
-            c.fill(CGRect(x: 300, y: 0, width: 500, height: 320))
+            c.fill(CGRect(x: 300, y: 0, width: width - 300, height: height))
         }
         let names = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 3, width: 84, height: 14) }
         let previews = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 30, width: 110, height: 12) }

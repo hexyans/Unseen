@@ -242,22 +242,34 @@ enum PrivacyScan {
             }
             return true
         }
-        // Estimate the clear margin on the short axis of a crop. Search no
-        // further than the first edge, so a pane behind it stays separate.
+        // Follow a margin to its first edge. A shadow on a tinted backing
+        // gradually gains opacity. A flat, translucent title bar does not.
+        func margin(from start: Int, toward direction: Int, limit: Int) -> (fades: Bool, width: Int) {
+            let alpha = bytes[4*start+3]
+            guard alpha < 128 else { return (false, 0) }
+            var fades = alpha < 8
+            for distance in 1..<(limit + 1) {
+                let i = start + distance * direction
+                if different(4 * i, 4 * (i - direction)) {
+                    // A thin gradient beside a flat pane is not a wide window
+                    // margin. Require the fade to extend into its outer half.
+                    let halfway = start + (distance / 2) * direction
+                    let wide = alpha < 8 || bytes[4*halfway+3] > alpha
+                    return (fades, wide ? distance : 0)
+                }
+                if bytes[4*i+3] > alpha { fades = true }
+            }
+            return (fades, 0)
+        }
+        // On the short axis of a crop, shadow padding may exceed a tenth
+        // of the remaining image.
         typealias Margins = (leading: Int, trailing: Int)
         func margins(length: Int, step: Int, across: Int, stride: Int) -> Margins {
-            let usual = length / 10, limit = min(length / 4, across / 10)
-            guard limit > usual else { return (0, 0) }
+            let limit = min(length / 4, across / 10)
+            guard limit > length / 10 else { return (0, 0) }
             let center = (across / 2) * stride
-            func padding(from start: Int, toward direction: Int) -> Int {
-                guard bytes[4*start+3] < 8 else { return 0 }
-                for distance in 1...limit {
-                    let i = start + distance * direction
-                    if different(4 * i, 4 * (i - direction)) { return distance }
-                }
-                return 0
-            }
-            return (padding(from: center, toward: step), padding(from: center + (length - 1) * step, toward: -step))
+            return (margin(from: center, toward: step, limit: limit).width,
+                    margin(from: center + (length - 1) * step, toward: -step, limit: limit).width)
         }
         // A weak fade alone can be part of a rounded avatar on a dark pane.
         // Look across the middle half of the visible area, away from corners.
@@ -279,20 +291,27 @@ enum PrivacyScan {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
-                // A tinted shadow needs a margin. A pane divider may run to the
-                // crop boundary or disappear under an opaque title bar.
+                // A divider can disappear under a title bar. Check the outer
+                // side of the frame for a shadow fading around a corner.
                 let first = offset * step
                 let last = first + (across - 1) * stride
-                func hasMargin(_ i: Int) -> Bool {
-                    bytes[4*i+3] < 128 && !different(4 * i, 4 * (i - step))
+                func hasMargin(_ i: Int, inward: Int) -> Bool {
+                    guard !different(4 * i, 4 * (i - step)) else { return false }
+                    let outer = offset <= length / 2 ? i - step : i
+                    return margin(from: outer, toward: inward, limit: across / 4).fades
                 }
-                return hasMargin(first) || hasMargin(last) ? .frame : .divider
+                return hasMargin(first, inward: stride) || hasMargin(last, inward: -stride) ? .frame : .divider
             }
             // A rounded frame can still meet the avatar just inside the
             // straight edge. Require a stronger fade on this narrow strip.
             for index in result.indices where result[index] == .frame {
+                let inward = index <= length / 2 ? 1 : -1
+                // Downsampling also blends one pixel outside the frame. A
+                // change in shadow color can join it into a false portrait.
+                let outside = index - inward
+                if result.indices.contains(outside), result[outside] == .interior { result[outside] = .corner }
                 for k in 1...4 {
-                    let inside = index + (index <= length / 2 ? k : -k)
+                    let inside = index + k * inward
                     guard result.indices.contains(inside), result[inside] == .interior else { break }
                     result[inside] = .corner
                 }
