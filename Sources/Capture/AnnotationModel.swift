@@ -282,19 +282,8 @@ struct Annotation: Equatable {
 
 // MARK: - Undo / redo
 
-/// The annotation array plus its undo/redo history.
-///
-/// Undo pops the newest annotation into the redo stack; adding a new annotation
-/// clears redo (the usual non-linear-history rule). No annotation mutation
-/// exists in P1a, so snapshotting whole arrays would only duplicate storage.
-///
-/// **Counter high-water mark.** The next badge number is
-/// `max(highest live counter, highest counter ever added) + 1`. The second
-/// term is the important one: after undoing the "2" badge the live maximum is
-/// 1, but the next badge must be 3, not 2 — otherwise a user who undoes a
-/// misplaced badge ends up with two "2"s in one screenshot. Redo restores the
-/// popped annotation without lowering the mark, so the numbering never
-/// reuses a value within a session.
+/// Undo and redo move annotations between stacks. Only add introduces new
+/// badges, so its high-water mark covers both stacks and any discarded redo.
 @MainActor
 final class AnnotationStore {
     private(set) var annotations: [Annotation] = []
@@ -312,10 +301,7 @@ final class AnnotationStore {
     var canRedo: Bool { !redoStack.isEmpty }
 
     /// Number the next counter badge will carry.
-    var nextCounterValue: Int {
-        let live = annotations.compactMap(\.counterValue).max() ?? 0
-        return max(counterHighWater, live) + 1
-    }
+    var nextCounterValue: Int { counterHighWater + 1 }
 
     @discardableResult
     func add(_ annotation: Annotation) -> Bool {
