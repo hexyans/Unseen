@@ -5746,13 +5746,12 @@ enum OverlaySelfTest {
         // what was already captured must add nothing — it is either content
         // that is already in the stitch or content above its first row, and an
         // append-only stitch can never represent either.
-        guard let longPage = makeScrollPage(width: width, height: 2400),
-              let down0 = makeScrollFrame(width: width, height: frameHeight, offset: 0),
+        guard let down0 = makeScrollFrame(width: width, height: frameHeight, offset: 0),
               let down1 = makeScrollFrame(width: width, height: frameHeight, offset: 400),
               let down2 = makeScrollFrame(width: width, height: frameHeight, offset: 800),
               let down3 = makeScrollFrame(width: width, height: frameHeight, offset: 1200)
         else {
-            check("scroll: build the long page for the direction checks", false)
+            check("scroll: build frames for the direction checks", false)
             return
         }
         var direction = ScrollAutoStitcher()
@@ -13110,20 +13109,20 @@ enum OverlaySelfTest {
         }
         func stressContrast(_ image: CGImage) -> Double? {
             guard let buffer = pixelBuffer(image) else { return nil }
-            var samples: [(Double, Double)] = []
+            var samples: [Double] = []
             let sx = CGFloat(buffer.width) / stressSize.width
             let sy = CGFloat(buffer.height) / stressSize.height
             let rect = CGRect(x: 88, y: 13, width: 84, height: 20)
             for y in Int(rect.minY * sy)..<min(buffer.height, Int(rect.maxY * sy)) {
                 for x in Int(rect.minX * sx)..<min(buffer.width, Int(rect.maxX * sx)) {
                     let rgb = buffer.rgb(x: x, y: y)
-                    samples.append((luminance(rgb), 0))
+                    samples.append(luminance(rgb))
                 }
             }
             guard !samples.isEmpty else { return nil }
-            samples.sort { $0.0 < $1.0 }
-            let ground = samples[samples.count / 2].0
-            let ink = samples[samples.count - 1].0
+            samples.sort()
+            let ground = samples[samples.count / 2]
+            let ink = samples[samples.count - 1]
             return (ink + 0.05) / (ground + 0.05)
         }
 
@@ -13133,10 +13132,8 @@ enum OverlaySelfTest {
            let hover = renderStress(ground: scrimmedGround, hovering: true),
            let restContrast = stressContrast(rest),
            let hoverContrast = stressContrast(hover),
-           let rawRest = renderStress(ground: rawGlassGround, hovering: false)
-                       .flatMap { stressContrast($0) },
-           let rawHover = renderStress(ground: rawGlassGround, hovering: true)
-                       .flatMap { stressContrast($0) } {
+           let rawRest = renderStress(ground: rawGlassGround, hovering: false).flatMap(stressContrast),
+           let rawHover = renderStress(ground: rawGlassGround, hovering: true).flatMap(stressContrast) {
             check(
                 "capsule: the bright page keeps the count above 3:1",
                 restContrast >= 3.0,
@@ -14859,7 +14856,7 @@ enum OverlaySelfTest {
             solidSliders.count == 2 && solidSliders.allSatisfy { !$0.isEnabled },
             "enabled=\(solidSliders.map(\.isEnabled))"
         )
-        renderAppearance()
+        settings.backgroundStyle = "translucent"
         // The new key has to behave like every other appearance preference, not
         // just render: persist, export, and come back to its default on reset.
         let persisted = AppSettings(defaults: defaults)
@@ -15164,25 +15161,31 @@ enum OverlaySelfTest {
         AppearanceRuntime.backgroundStyle = .translucent
 
         print("[glass] --- factory per background tier ---")
-        let live = GlassSurfaceFactory.makeBackdrop(
-            cornerRadius: 12,
-            style: .regular,
-            offscreen: false,
-            usesImageMaterial: true,
-            glassAllowed: true
-        )
-        if #available(macOS 26.0, *) {
-            // f00e22f's approved in-window recipe is a flat 20 % tint, not a
-            // second NSGlassEffectView (the fog was measured and removed).
-            check(
-                "glass: in-window liquid glass is the flat tint container",
-                live is NSView && !(live is NSGlassEffectView)
-                    && !(live is NSVisualEffectView)
-                    && abs((live.layer?.backgroundColor?.alpha ?? 0) - 0.20) < 0.001,
-                "class=\(String(describing: type(of: live))) "
-                    + "alpha=\(live.layer?.backgroundColor?.alpha ?? -1)"
+        // Only .withinWindow samples an image. With the default blending mode
+        // the plate is a flat tint on every OS, regardless of the glass setting.
+        for glassAllowed in [true, false] {
+            let plate = GlassSurfaceFactory.makeBackdrop(
+                cornerRadius: 12,
+                style: .regular,
+                offscreen: false,
+                usesImageMaterial: true,
+                glassAllowed: glassAllowed
             )
-
+            let hasGlass: Bool
+            if #available(macOS 26.0, *) {
+                hasGlass = findSubview(NSGlassEffectView.self, in: plate) != nil
+            } else {
+                hasGlass = false
+            }
+            let hasBlur = containsVisualEffect(in: plate)
+            let alpha = plate.layer?.backgroundColor?.alpha ?? 0
+            check(
+                "glass: default image plate stays a flat tint (glassAllowed=\(glassAllowed))",
+                plate.layer?.masksToBounds == true && !hasGlass && !hasBlur && abs(alpha - 0.20) < 0.001,
+                "glass=\(hasGlass) blur=\(hasBlur) alpha=\(alpha)"
+            )
+        }
+        if #available(macOS 26.0, *) {
             // The in-window surfaces must be `.clear`, not `.regular`. On
             // macOS 27 a second `.regular` material stacked on the window's own
             // glass renders as an opaque-looking dark slab: measured over a
@@ -15199,12 +15202,6 @@ enum OverlaySelfTest {
                     && GlassStyleKind.regular.appKitStyle == .regular,
                 "surface=\(String(describing: GlassStyleKind.surface.appKitStyle)) "
                     + "regular=\(String(describing: GlassStyleKind.regular.appKitStyle))"
-            )
-        } else {
-            check(
-                "glass: below macOS 26 液态玻璃 falls back to NSVisualEffectView",
-                live is NSVisualEffectView,
-                "class=\(String(describing: type(of: live)))"
             )
         }
 
@@ -15243,28 +15240,12 @@ enum OverlaySelfTest {
             backgroundStyle: .translucent,
             glassAllowed: true
         )
+        let wrapsBlur = translucent.subviews.contains { containsVisualEffect(in: $0) }
         check(
             "glass: 半透明 wraps an NSVisualEffectView in the clipping container",
-            translucent is NSView && containsVisualEffect(in: translucent),
+            translucent.layer?.masksToBounds == true && wrapsBlur,
             "class=\(String(describing: type(of: translucent))) "
-                + "blur=\(containsVisualEffect(in: translucent))"
-        )
-        let legacy = GlassSurfaceFactory.makeBackdrop(
-            cornerRadius: 12,
-            style: .regular,
-            offscreen: false,
-            usesImageMaterial: true,
-            glassAllowed: false
-        )
-        // The approved in-window recipe is a flat tint, so 经典 (glassAllowed
-        // = false) keeps that tint instead of swapping in a blur.
-        check(
-            "glass: 经典 / pre-26 keeps the flat in-window tint",
-            legacy is NSView && !containsVisualEffect(in: legacy)
-                && abs((legacy.layer?.backgroundColor?.alpha ?? 0) - 0.20) < 0.001,
-            "class=\(String(describing: type(of: legacy))) "
-                + "blur=\(containsVisualEffect(in: legacy)) "
-                + "alpha=\(legacy.layer?.backgroundColor?.alpha ?? -1)"
+                + "wrapsBlur=\(wrapsBlur)"
         )
 
         print("[glass] --- offscreen hosting + PNG ---")
