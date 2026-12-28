@@ -241,10 +241,11 @@ struct MainView: View {
 
     @ViewBuilder
     private var historyList: some View {
-        if model.selection.filteredItems.isEmpty && model.selection.isSearching {
+        let rows = model.selection.indexedRows
+        if rows.isEmpty && model.selection.isSearching {
             ProgressView("正在搜索历史…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.selection.filteredItems.isEmpty {
+        } else if rows.isEmpty {
             columnPlaceholder(
                 symbol: model.selection.searchText.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
                 title: model.selection.searchText.isEmpty ? "还没有记录" : "没有匹配的记录"
@@ -256,7 +257,7 @@ struct MainView: View {
             // pointer.
             SettingsScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
+                    ForEach(rows, id: \.element.id) { index, item in
                         ClipRowView(
                             model: model,
                             item: item,
@@ -265,7 +266,7 @@ struct MainView: View {
                             onDoubleTap: { model.activate(item) }
                         )
                         .id(item.id)
-                        if index < model.selection.filteredItems.count - 1 {
+                        if index < rows.count - 1 {
                             Rectangle()
                                 .fill(SelectionStyle.stroke)
                                 .frame(height: HomeLayout.line)

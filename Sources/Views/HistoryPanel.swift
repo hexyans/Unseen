@@ -191,16 +191,17 @@ struct HistoryPanel: View {
 
     @ViewBuilder
     private var content: some View {
-        if model.selection.filteredItems.isEmpty && model.selection.isSearching {
+        let rows = model.selection.indexedRows
+        if rows.isEmpty && model.selection.isSearching {
             ProgressView("正在搜索历史…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.selection.filteredItems.isEmpty {
+        } else if rows.isEmpty {
             emptyState
         } else {
             ScrollViewReader { proxy in
                 SettingsScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(model.selection.filteredItems.enumerated()), id: \.element.id) { index, item in
+                        ForEach(rows, id: \.element.id) { index, item in
                             ClipRowView(
                                 model: model,
                                 item: item,
@@ -212,7 +213,7 @@ struct HistoryPanel: View {
                                 }
                             )
                             .id(item.id)
-                            if index < model.selection.filteredItems.count - 1 {
+                            if index < rows.count - 1 {
                                 Divider().padding(.leading, HomeLayout.historyTextStart)
                             }
                         }
