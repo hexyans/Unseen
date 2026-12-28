@@ -94,6 +94,24 @@ struct HistoryTests {
         #expect(try db.fetch().first?.text == payload.text)
     }
 
+    @Test func filePreviewShowsThreeNamesButSearchIncludesEveryPath() throws {
+        let db = try Database(path: ":memory:")
+        let paths = (1...5_000).map { "/test/样本 \($0).png" }
+        let id = try db.upsert(payload: ClipPayload(kind: .files, fileURLs: paths))
+        var item = try #require(try db.item(id: id))
+        #expect(item.preview == "样本 1.png, 样本 2.png, 样本 3.png 等 5000 项")
+        #expect(HistorySearch.matches(item, needle: "样本 5000.png"))
+        item.fileURLs = Array(paths.prefix(4))
+        #expect(item.preview == "样本 1.png, 样本 2.png, 样本 3.png 等 4 项")
+        #expect(HistorySearch.matches(item, needle: "样本 4.png"))
+        item.fileURLs.removeLast()
+        #expect(item.preview == "样本 1.png, 样本 2.png, 样本 3.png")
+        item.fileURLs.removeLast()
+        #expect(item.preview == "样本 1.png, 样本 2.png")
+        item.fileURLs.removeLast()
+        #expect(item.preview == "样本 1.png")
+    }
+
     @Test func fileBoundariesPreservePinnedLegacyItemsAndSeparateNewCopies() throws {
         let db = try Database(path: ":memory:")
         // Both payloads used to hash the same bytes, "files/tmp/a/tmp/b".
