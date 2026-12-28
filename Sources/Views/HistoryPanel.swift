@@ -29,7 +29,7 @@ struct HistoryPanel: View {
     private static let actionBarSpace = "clipboard-panel-action-bar"
 
     @Bindable var model: AppModel
-    /// Supplied by the panel controller so Space can open the quick-look overlay.
+    /// Show the selection after the context menu has selected its row.
     var onPreview: (() -> Void)?
     /// Supplied by the panel controller so it can place its drag strip in the
     /// measured blank middle of the action row.
