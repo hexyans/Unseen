@@ -161,21 +161,71 @@ enum SensitiveTextBounds {
                       box.minX > line.minX + 1 || box.maxX < line.maxX - 1 else { return nil }
                 return box
             }
+            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            let opening = before == "[" || before == "［"
+            let closing = after == "]" || after == "］"
+            let step = line.width / CGFloat(text.utf16.count)
+
+            // Use fixed advances only when multiple spaces actually align
+            // with clear gaps. Repeated wide letters can skew font metrics.
+            func matchesFixedPitch() -> Bool {
+                guard let columns else { return false }
+                var gaps = 0
+                for (i, byte) in text.utf8.enumerated() {
+                    guard byte < 128 else { return false }
+                    if byte == 32 {
+                        let x = line.minX + step * (CGFloat(i) + 0.5)
+                        guard columns.isClear(from: x - step / 4, to: x + step / 4) else { return false }
+                        gaps += 1
+                    }
+                }
+                return gaps >= 2
+            }
+
             func edge(_ index: String.Index, _ measured: CGFloat?, left: Bool) -> CGFloat {
                 let estimate = offset(index)
-                let x: CGFloat
                 // A word box can include one adjacent character at either
                 // end. Be stricter when it expands into the surrounding text.
-                let expands = measured.map { left ? $0 < estimate : $0 > estimate } ?? false
-                if let measured, abs(estimate - measured) < line.height * (expands ? 0.95 : 1.25) {
-                    x = measured
-                } else {
-                    x = estimate
+                let wordEdge = measured.flatMap { value -> CGFloat? in
+                    let expands = left ? value < estimate : value > estimate
+                    return abs(estimate - value) < line.height * (expands ? 0.95 : 1.25) ? value : nil
                 }
+                let x = wordEdge ?? estimate
                 let expanded = x + (left ? -1 : 1) * max(1, pad * 0.6)
-                // Never jump to the far side of the first/last letter when
-                // punctuation touches it and the only clear gap is inside the value.
-                return columns?.gap(at: x, left: left, limit: line.height * 0.19) ?? expanded
+                // Only consider a misread I or L if recognition excluded
+                // it from the value and found the opposite bracket.
+                let bracket = left ? opening || (closing && (before == "I" || before == "L"))
+                                   : closing || (opening && after == "I")
+                guard bracket else {
+                    return columns?.gap(at: x, left: left, limit: line.height * 0.19) ?? expanded
+                }
+
+                // OCR may include a whole fullwidth bracket. Keep its inner
+                // stroke in range without following the box into nearby text.
+                let uniform = line.minX + step * CGFloat(index.utf16Offset(in: text))
+                let wide = left ? before == "［" : after == "］"
+                let anchor = wide ? nil : wordEdge
+                let center = anchor ?? (estimate + uniform) / 2
+                let radius = anchor == nil ? abs(estimate - uniform) / 2 : 0
+                // Vision can include extra vertical space. Scale the font
+                // metrics to the observed line width before measuring strokes.
+                let height = line.height * min(1, line.width / width)
+                if let tip = columns?.bracketEdge(at: center, left: left, height: height, radius: radius) {
+                    return tip + (left ? -1 : 1) // include a shared antialiased pixel
+                }
+                // If the mark is missing, keep the complete word. A box
+                // covering the brackets may already have a blank margin.
+                let reliable = wordEdge ?? measured.flatMap { abs($0 - uniform) < line.height * 0.75 ? $0 : nil }
+                guard let reliable else {
+                    let outer = left ? min(estimate, uniform) : max(estimate, uniform)
+                    let fallback = matchesFixedPitch() ? uniform : outer
+                    return fallback + (left ? -1 : 1) * max(pad, line.height / 5)
+                }
+                let start = reliable - (left ? pad : 1)
+                let end = reliable + (left ? 1 : pad)
+                if columns?.isClear(from: start, to: end) == true { return reliable }
+                return reliable + (left ? -pad : pad)
             }
             let start = range.lowerBound == text.startIndex ? line.minX - pad : edge(range.lowerBound, word?.minX, left: true)
             let end = range.upperBound == text.endIndex ? line.maxX + pad : edge(range.upperBound, word?.maxX, left: false)
@@ -188,6 +238,7 @@ enum SensitiveTextBounds {
     /// Find the nearest whitespace in the original pixels, even in unspaced CJK
     /// text. Sample only lines with embedded fields, independent of screen scale.
     private struct Ink {
+        private let stripContext: CGContext
         let origin: Int
         let columns: [Int]
 
@@ -200,6 +251,7 @@ enum SensitiveTextBounds {
                   let data = ctx.data else { return nil }
             ctx.draw(strip, in: CGRect(origin: .zero, size: rect.size))
             let pixels = data.assumingMemoryBound(to: UInt8.self)
+            stripContext = ctx
             origin = Int(rect.minX)
             columns = (0..<strip.width).map { x in
                 var contrast = 0
@@ -211,6 +263,78 @@ enum SensitiveTextBounds {
                 }
                 return contrast
             }
+        }
+
+        // Use contrast relative to this column. A pale bracket beside
+        // dark text can be much fainter than a stroke inside the value.
+        private func band(_ column: Int, rows: Range<Int>, thickness: Int? = nil) -> ClosedRange<Int>? {
+            guard columns.indices.contains(column), columns[column] > 3, let data = stripContext.data else { return nil }
+            let stride = stripContext.bytesPerRow
+            let pixels = data.assumingMemoryBound(to: UInt8.self) + 4 * column
+            var rise = 0, fall = 0, first = 0, last = 0
+            for y in rows {
+                let p = pixels + y * stride
+                for channel in 0..<4 {
+                    let delta = Int(p[channel]) - Int(p[channel - stride])
+                    rise = max(rise, delta)
+                    fall = max(fall, -delta)
+                    if abs(delta) * 3 > columns[column] {
+                        if first == 0 { first = y }
+                        last = y
+                    }
+                }
+            }
+            guard first > 0 else { return nil }
+            if let thickness, last - first > thickness || min(rise, fall) * 4 < columns[column] { return nil }
+            return first...last
+        }
+
+        // A vertical slice through a bracket tip crosses two short horizontal
+        // strokes. A wide band can belong to a neighboring ideograph.
+        func bracketEdge(at x: CGFloat, left: Bool, height: CGFloat, radius: CGFloat) -> CGFloat? {
+            let mid = max(1, stripContext.height / 2)
+            let anchor = Int(x.rounded()) - origin
+            let thickness = max(3, Int(height / 3))
+            let outside = Int(height * 1.25)
+            let inside = min(outside, Int(max(radius, height * 0.65)))
+            var best = Int(ceil(height * 0.85))
+            var result: Int?
+
+            // The outer stem must reach both tips without crossing a gap.
+            func hasStem(outside column: Int, top: Int, bottom: Int) -> Bool {
+                for shift in 1...max(2, Int(height / 3)) {
+                    let i = column + (left ? -shift : shift)
+                    guard columns.indices.contains(i), columns[i] > 3 else { break }
+                    guard let upper = band(i, rows: 1..<mid),
+                          let lower = band(i, rows: mid..<stripContext.height) else { continue }
+                    if upper.lowerBound >= top - 1, upper.upperBound <= top + 1,
+                       lower.lowerBound >= bottom - 1, lower.upperBound <= bottom + 1 { return true }
+                }
+                return false
+            }
+
+            for distance in -inside...outside {
+                let column = anchor + (left ? -distance - 1 : distance)
+                guard let top = band(column, rows: 1..<mid, thickness: thickness),
+                      let bottom = band(column, rows: mid..<stripContext.height, thickness: thickness) else { continue }
+                // Closed shapes such as 0, O and Q can have two horizontal
+                // strokes, but their opening is too short or has no flat stem.
+                let span = bottom.upperBound - top.lowerBound
+                guard span >= best, CGFloat(bottom.lowerBound - top.upperBound) >= height * 0.55,
+                      hasStem(outside: column, top: top.lowerBound, bottom: bottom.upperBound) else { continue }
+                // Prefer the inner tip of one bracket, but the outer mark over
+                // a separate capital or serif of the same height.
+                if let result, span == best, abs(result - column) <= Int(height * 0.25) { continue }
+                best = span
+                result = column
+            }
+            return result.map { CGFloat(origin + $0 + (left ? 1 : 0)) }
+        }
+
+        func isClear(from start: CGFloat, to end: CGFloat) -> Bool {
+            let i = max(0, Int(floor(start)) - origin)
+            let j = min(columns.endIndex, Int(ceil(end)) - origin)
+            return i < j && columns[i..<j].allSatisfy { $0 <= 3 }
         }
 
         func gap(at x: CGFloat, left: Bool, limit: CGFloat) -> CGFloat? {
