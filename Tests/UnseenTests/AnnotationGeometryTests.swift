@@ -52,6 +52,26 @@ struct AnnotationGeometryTests {
         #expect(accepts(.mosaic, CGPoint(x: 0.1875, y: 0.5)))
     }
 
+    @Test func mosaicAcceptsNarrowRectanglesAndIndependentMaskRegions() {
+        let size = CGSize(width: 100, height: 100)
+        func accepts(_ points: [CGPoint]) -> Bool {
+            Annotation(tool: .mosaic, points: points, color: .black, lineWidth: 1)
+                .hasMinimumGeometry(in: size)
+        }
+        let invalid = CGPoint(x: CGFloat.nan, y: CGFloat.infinity)
+        #expect(!accepts([]))
+        #expect(!accepts([invalid]))
+        #expect(!accepts([.zero, invalid]))
+        #expect(accepts([.zero, CGPoint(x: 0.001, y: 0.3)]))
+
+        // The first and last corners belong to different rectangles in a mask.
+        let mask = Annotation.privacyMask([
+            CGRect(x: 0.5, y: 0, width: 0.25, height: 0.25),
+            CGRect(x: 0, y: 0.5, width: 0.5, height: 0.25),
+        ])
+        #expect(mask.hasMinimumGeometry(in: size))
+    }
+
     @Test(arguments: [AnnotationTool.pencil, .highlighter])
     func freehandAccumulatesDistanceAcrossFiniteSamples(tool: AnnotationTool) {
         let size = CGSize(width: 8, height: 4)
