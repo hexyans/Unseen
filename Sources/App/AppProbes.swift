@@ -328,19 +328,13 @@ extension AppDelegate {
     /// support probes. Returns the outcome so a caller can act on the pick.
     @discardableResult
     private func printWindowPickLedger(at point: CGPoint, label: String) -> WindowPickOutcome {
-        let stack = ScreenCapture.instantWindowStack()
+        let stack = ScreenCapture.instantWindowStack(at: point)
+        let capturable = OwnWindowCapture.capturableWindowNumbers
         print("\(label): point=\(NSStringFromPoint(point)) "
             + "screenHeight=\(Int(stack.screenHeight)) "
             + "candidates=\(stack.candidates.count) "
-            + "ownCapturable=\(OwnWindowCapture.capturableWindowNumbers.sorted())")
-        let outcome = WindowPicker.pick(
-            at: point,
-            candidates: stack.candidates,
-            ownPID: ProcessInfo.processInfo.processIdentifier,
-            ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
-            screenHeight: stack.screenHeight,
-            probe: { ScreenCapture.windowContentProbe(for: $0) }
-        )
+            + "ownCapturable=\(capturable.sorted())")
+        let outcome = stack.pick(ownCapturableWindowNumbers: capturable)
         for row in outcome.rows {
             print("\(label):   #\(row.windowNumber) "
                 + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "

@@ -26,15 +26,7 @@ struct InstantCaptureSession {
         switch kind {
         case .window:
             let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates)
-
-            let outcome = WindowPicker.pick(
-                at: point,
-                candidates: stack.candidates,
-                ownPID: ProcessInfo.processInfo.processIdentifier,
-                ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
-                screenHeight: stack.screenHeight,
-                probe: { ScreenCapture.windowContentProbe(for: $0) }
-            )
+            let outcome = stack.pick()
 
             DebugLog.log(
                 "instant: \(stack.candidates.count) on-screen windows, "
