@@ -23,23 +23,30 @@ struct GeometryTests {
     }
 
     @MainActor
-    @Test func instantWindowStackUsesTheOriginalPointerDisplay() {
+    @Test func instantWindowStackUsesTheOriginalPointerDisplay() async throws {
         let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        let point = CGPoint(x: -20, y: 512)
+        let suite = "UnseenTests.instant.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var pointer = CGPoint(x: -20, y: 512)
+        let session = InstantCaptureSession(preferences: CapturePreferences(defaults: defaults), point: pointer)
         let candidates = ["HazeOver", "Workspace"].enumerated().map { index, owner in
             WindowCandidate(windowNumber: index + 1, bounds: left, layer: 0, ownerPID: 23,
                             ownerName: owner, isOwnedBySelf: false)
         }
-        let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates, screens: [primary, left])
+        let pending = Task { @MainActor in
+            ScreenCapture.instantWindowStack(at: session.point, candidates: candidates, screens: [primary, left])
+        }
+        pointer = CGPoint(x: 20, y: 512)
+        let stack = await pending.value
         #expect(stack.screenHeight == left.height)
-        let outcome = WindowPicker.pick(at: point, candidates: stack.candidates, ownPID: 7,
+        let outcome = WindowPicker.pick(at: session.point, candidates: stack.candidates, ownPID: 7,
                                         screenHeight: stack.screenHeight)
         #expect(outcome.pick?.candidate.windowNumber == 2)
         #expect(outcome.rows.first?.reject == .helperOverlay)
 
-        let moved = ScreenCapture.instantWindowStack(at: CGPoint(x: 20, y: 512), candidates: candidates,
-                                                     screens: [primary, left])
+        let moved = ScreenCapture.instantWindowStack(at: pointer, candidates: candidates, screens: [primary, left])
         #expect(moved.screenHeight == primary.height)
     }
 

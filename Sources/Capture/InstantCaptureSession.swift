@@ -11,10 +11,9 @@ struct InstantCaptureSession {
     }
 
     let preferences: CapturePreferences
+    let point: CGPoint
 
-    func capture(_ kind: InstantCaptureKind, pointer: CGPoint?, candidates: [WindowCandidate]?) async throws -> Frame {
-        let point = pointer ?? NSEvent.mouseLocation
-
+    func capture(_ kind: InstantCaptureKind, candidates: [WindowCandidate]?) async throws -> Frame {
         // If the history panel was just hidden by the caller, give the window
         // server one frame so it cannot be sampled into the shot. 60 ms is well
         // below perceptible latency and only happens on this path.
