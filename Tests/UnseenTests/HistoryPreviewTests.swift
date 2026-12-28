@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import Testing
 @testable import Unseen
 
@@ -29,6 +29,43 @@ struct HistoryPreviewTests {
         menuRows[1].preview()
         #expect(requests == [first, second])
         #expect(selection.selectedItem?.id == second)
+    }
+
+    @Test func hostedPreviewUpdatesWithoutReopeningThePanel() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.hostedPreview.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(settings: AppSettings(defaults: defaults), storageDirectory: root)
+        let renderer = ImageRenderer(content: Color.blue.frame(width: 32, height: 32))
+        let image = try #require(renderer.cgImage)
+        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        _ = try #require(model.history.store(ClipPayload(kind: .image, imagePNG: png, fileURLs: [])))
+        _ = try #require(model.history.store(ClipPayload(kind: .text, text: "text row", fileURLs: [])))
+
+        var dismissals = 0
+        let host = NSHostingView(rootView: QuickLookContent(model: model) { dismissals += 1 })
+        host.frame = CGRect(x: 0, y: 0, width: 480, height: 540)
+        // A text preview scrolls, while the image fits the available space.
+        func hasScrollView(_ view: NSView) -> Bool {
+            view is NSScrollView || view.subviews.contains { hasScrollView($0) }
+        }
+        func showsText() async -> Bool {
+            await Task.yield()
+            host.layoutSubtreeIfNeeded()
+            return hasScrollView(host)
+        }
+        #expect(await showsText())
+        model.selection.moveSelection(by: 1)
+        #expect(model.selection.selectedItem?.hasImage == true)
+        #expect(await showsText() == false)
+        model.selection.searchText = "text row"
+        #expect(await showsText())
+        #expect(dismissals == 0)
+        model.selection.searchText = "missing"
+        #expect(await showsText() == false)
+        #expect(dismissals == 1)
     }
 
     @Test func previewFollowsSelectionDuringSearchAndRemoval() async throws {

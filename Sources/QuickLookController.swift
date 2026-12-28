@@ -22,7 +22,7 @@ enum HistoryPreview: Equatable {
     }
 }
 
-private struct QuickLookContent: View {
+struct QuickLookContent: View {
     let model: AppModel
     let dismiss: () -> Void
 
