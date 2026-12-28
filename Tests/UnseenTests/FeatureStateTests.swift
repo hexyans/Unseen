@@ -30,6 +30,33 @@ struct FeatureStateTests {
         #expect(state.selectedItem == nil && state.selectedIndex == 0)
     }
 
+    @Test func historyRowsKeepTheirPositionsAndIdentityAcrossRefreshes() throws {
+        let selection = HistorySelection()
+        #expect(selection.indexedRows.isEmpty)
+        let db = try Database(path: ":memory:")
+        for i in 0..<12 {
+            let group = i.isMultiple(of: 2) ? "even" : "odd"
+            try db.upsert(payload: ClipPayload(kind: .text, text: "\(group) \(i)", fileURLs: []))
+        }
+        let items = try db.fetch()
+        selection.replaceItems(items)
+        let original = selection.indexedRows
+        selection.moveSelection(by: 8)
+        #expect(original.prefix(9).last?.element == selection.selectedItem)
+        #expect(original.prefix(9).map(\.offset) == Array(0..<9))
+
+        selection.searchText = "even"
+        let filtered = selection.indexedRows
+        selection.reset()
+        selection.replaceItems(Array(items.reversed()))
+        #expect(selection.indexedRows.map(\.element.id) == items.reversed().map(\.id))
+        selection.replaceItems([])
+        // SwiftUI can still request rows from an earlier version of the list.
+        #expect(original.map(\.element) == items)
+        #expect(filtered.map(\.offset) == Array(0..<6))
+        #expect(filtered.map(\.element) == items.filter { $0.text?.hasPrefix("even") == true })
+    }
+
     @Test(arguments: [0, 500, 501])
     func unpinningExpiredHistoryUpdatesTheListCount(recent: Int) async throws {
         let root = try makeTestDirectory()
@@ -88,10 +115,14 @@ struct FeatureStateTests {
         #expect(selection.items.first?.id == pinned)
         #expect(try history.newestImage()?.id == oldImage)
         #expect(selection.filteredItems.count == 500 && selection.hasMore)
+        let firstPage = selection.indexedRows
         selection.moveSelection(by: 499)
         selection.moveSelection(by: 1)
         #expect(selection.selectedItem?.text == "row 1")
         #expect(selection.filteredItems.count == 502 && !selection.hasMore)
+        #expect(firstPage.last?.offset == 499)
+        #expect(selection.indexedRows.last?.offset == 501)
+        #expect(selection.indexedRows.last?.element.id == oldImage)
         #expect(Set(selection.filteredItems.map(\.id)).count == 502)
         selection.filter = .image
         #expect(selection.selectedItem?.id == oldImage)
