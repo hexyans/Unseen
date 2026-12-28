@@ -395,14 +395,24 @@ enum ScreenCapture {
 
     // MARK: - Instant window picker
 
-    /// The on-screen window stack and the height of the pointer's display.
+    /// Front-to-back windows and hit-test geometry for one instant capture.
     struct WindowStack: Sendable {
-        var candidates: [WindowCandidate]
+        let candidates: [WindowCandidate]
+        let hitPoint: CGPoint
+        let ownPID: pid_t
         /// Height of the screen the pointer is on — the binary uses it for the
         /// LyricsX / HazeOver full-screen-helper tests.
-        var screenHeight: CGFloat
+        let screenHeight: CGFloat
 
-        static let empty = WindowStack(candidates: [], screenHeight: 0)
+        @MainActor
+        func pick(
+            ownCapturableWindowNumbers: Set<Int> = OwnWindowCapture.capturableWindowNumbers,
+            probe: (WindowCandidate) -> WindowContentProbe = { ScreenCapture.windowContentProbe(for: $0) }
+        ) -> WindowPickOutcome {
+            WindowPicker.pick(at: hitPoint, candidates: candidates, ownPID: ownPID,
+                              ownCapturableWindowNumbers: ownCapturableWindowNumbers,
+                              screenHeight: screenHeight, probe: probe)
+        }
     }
 
     /// The on-screen window stack for `WindowPicker`, front-most first.
@@ -431,17 +441,25 @@ enum ScreenCapture {
     ) -> WindowStack {
         // A delayed capture must classify helper windows on the display where
         // the gesture began, even if the pointer has since crossed to another.
-        let screen = DisplayCoordinates.screen(at: point, in: screens, frame: \.self) ?? NSScreen.main?.frame
+        let screen = DisplayCoordinates.screen(at: point, in: screens, frame: \.self)
+        // Window bounds are half-open. Only sample inward on an outer edge
+        // after shared boundaries have been assigned to the adjacent display.
+        var hitPoint = point
+        if let screen {
+            if point.x == screen.maxX { hitPoint.x = point.x.nextDown }
+            if point.y == screen.maxY { hitPoint.y = point.y.nextDown }
+        }
         if let candidates {
-            return WindowStack(candidates: candidates, screenHeight: screen?.height ?? screens.first?.height ?? 0)
+            return WindowStack(candidates: candidates, hitPoint: hitPoint, ownPID: ownPID,
+                               screenHeight: screen?.height ?? screens.first?.height ?? 0)
         }
         guard let raw = WindowList.read() else {
             DebugLog.log("window-stack: CGWindowListCopyWindowInfo returned nothing")
-            return .empty
+            return WindowStack(candidates: [], hitPoint: hitPoint, ownPID: ownPID, screenHeight: 0)
         }
         return WindowStack(
             candidates: WindowList.candidates(from: raw, primaryMaxY: screens.first?.maxY ?? 0, ownPID: ownPID),
-            screenHeight: screen?.height ?? 0
+            hitPoint: hitPoint, ownPID: ownPID, screenHeight: screen?.height ?? NSScreen.main?.frame.height ?? 0
         )
     }
 
