@@ -352,7 +352,8 @@ enum ScreenCapture {
         let scale = nativeScale.isFinite && nativeScale > 0 ? nativeScale : screenScale(forQuartzFrame: window.frame)
         let configuration = try windowConfiguration(size: window.frame.size, scale: scale, includeCursor: includeCursor)
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        return CapturedScreenshot(image: image, scale: scale, contour: windowContour(for: image))
+        return CapturedScreenshot(image: image, scale: scale,
+                                  contour: windowContour(for: image, configuration: configuration))
     }
 
     static func windowConfiguration(size: CGSize, scale: CGFloat, includeCursor: Bool) throws -> SCStreamConfiguration {
@@ -375,8 +376,15 @@ enum ScreenCapture {
         return configuration
     }
 
-    /// Some ScreenCaptureKit results already have a solid matte at all four corners.
-    static func windowContour(for image: CGImage) -> CapturedScreenshot.Contour {
+    static func windowContour(for image: CGImage, configuration: SCStreamConfiguration? = nil)
+        -> CapturedScreenshot.Contour {
+        // A native, cursorless window can be square. Retain its corners when the
+        // isolated capture matches the requested frame to within one pixel.
+        if let configuration, !configuration.showsCursor,
+           abs(image.width - configuration.width) <= 1, abs(image.height - configuration.height) <= 1 {
+            return .nativeWindow
+        }
+        // Composited or resized captures can have a solid matte at all four corners.
         guard let sample = CGContext(data: nil, width: 4, height: 1, bitsPerComponent: 8,
                                      bytesPerRow: 16, space: CGColorSpaceCreateDeviceRGB(),
                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),

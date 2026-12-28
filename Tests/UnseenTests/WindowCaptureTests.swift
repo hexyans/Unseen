@@ -34,6 +34,28 @@ struct WindowCaptureTests {
         }
     }
 
+    @Test func exactCursorlessWindowKeepsSquareCorners() throws {
+        let context = try #require(CGContext(data: nil, width: 48, height: 32, bitsPerComponent: 8,
+                                            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(gray: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 48, height: 32))
+        let image = try #require(context.makeImage())
+        let config = try ScreenCapture.windowConfiguration(size: CGSize(width: 24, height: 16),
+                                                          scale: 2, includeCursor: false)
+        #expect(config.width == image.width && config.height == image.height)
+        let contour = ScreenCapture.windowContour(for: image, configuration: config)
+        let style = ScreenshotDecorator.exportStyle(ScreenshotDecoration(cornerRadius: 8), for: contour)
+        #expect(style.cornerRadius == 0)
+        config.width += 1
+        #expect(ScreenCapture.windowContour(for: image, configuration: config) == .nativeWindow)
+        config.height += 2
+        #expect(ScreenCapture.windowContour(for: image, configuration: config) == .windowFromDisplay)
+        config.height -= 2
+        config.showsCursor = true
+        #expect(ScreenCapture.windowContour(for: image, configuration: config) == .windowFromDisplay)
+    }
+
     @Test func transparentCornerAndFrozenWindowEdges() throws {
         let context = try #require(CGContext(data: nil, width: 48, height: 32, bitsPerComponent: 8,
                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
