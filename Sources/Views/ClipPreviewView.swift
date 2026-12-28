@@ -68,7 +68,7 @@ struct ClipPreviewView: View {
         } else if !item.fileURLs.isEmpty {
             fileList
         } else if let text = item.text, !text.isEmpty {
-            textContent(text)
+            ScrollView { PreviewText(text: text) }
         } else {
             Text("（空）")
                 .foregroundStyle(HomeInk.secondary)
@@ -105,16 +105,6 @@ struct ClipPreviewView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func textContent(_ text: String) -> some View {
-        ScrollView {
-            Text(text)
-                .font(HomeFont.body)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Space.md)
-        }
     }
 
     private var fileList: some View {
@@ -154,6 +144,20 @@ struct ClipPreviewView: View {
     }
 }
 
+struct PreviewText: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(HomeFont.reading)
+            .lineSpacing(Space.unit)
+            .textSelection(.enabled)
+            .frame(maxWidth: HomeLayout.readingWidth, alignment: .leading)
+            .padding(Space.md)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 struct PreviewMetadata: View {
     let item: ClipItem
 
@@ -171,7 +175,7 @@ struct PreviewMetadata: View {
                     .truncationMode(.middle)
                     .help(item.sourceApp ?? "未知来源")
                 Text(RelativeTime.string(for: item.updatedAt))
-                    .font(HomeFont.metadata)
+                    .font(HomeFont.metadata.monospacedDigit())
                     .foregroundStyle(HomeInk.secondary)
                     .fixedSize()
             }
@@ -183,7 +187,7 @@ struct PreviewMetadata: View {
 
             HStack(spacing: Space.xs) {
                 Text(item.byteCountText)
-                    .font(HomeFont.metadata.monospaced())
+                    .font(HomeFont.metadata.monospacedDigit())
                 if item.pinned {
                     Image(systemName: "pin.fill")
                         .font(HomeFont.caption)

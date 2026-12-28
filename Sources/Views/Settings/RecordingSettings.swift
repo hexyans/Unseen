@@ -204,7 +204,7 @@ extension SettingsView {
                 symbol: "mic.fill",
                 color: .purple,
                 title: "录制麦克风",
-                subtitle: "需 macOS 15 或更高版本及麦克风权限"
+                subtitle: "需 macOS\u{00A0}15 或更高版本及麦克风权限"
             ) {
                 toggle(binding(\.recording.microphone))
             }
