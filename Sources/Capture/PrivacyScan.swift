@@ -362,7 +362,10 @@ enum PrivacyScan {
             let trailing = max(length / 10, padding.trailing + 1)
             // Cropping both ends removes the corners. Two matching outer
             // margins still distinguish the frame from a lone pane divider.
+            // When both axes have padding but the horizontal edges stop
+            // at a gap, the sides may be a portrait and a message as well.
             let paired = padding.paired && plausibleFrame
+                && (horizontal || checkCorners || ends.leading == 0 || ends.trailing == 0)
 
             var result: [Edge] = (0..<length).map { offset in
                 guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
@@ -380,22 +383,27 @@ enum PrivacyScan {
                 let fading = distance > 2 && (aligned || (paired && abs(offset - boundary) <= 1))
                     && fallsInward(bytes[4 * (anchor + outward) + 3],
                                    bytes[4 * (anchor + outward * min(distance - 1, 16)) + 3])
+                // Do not let a faint stretch of background between the
+                // portrait and its message join two separate horizontal edges.
+                lazy var betweenEdges: Range<Int> = {
+                    let inside = fromStart ? first + step : first - 2 * step
+                    func vertical(_ x: Int) -> Bool {
+                        let i = inside + x * stride
+                        return x > 0 && different(4 * i, 4 * (i - stride))
+                    }
+                    guard let start = middle.first(where: vertical), let end = middle.last(where: vertical) else {
+                        return 0..<0
+                    }
+                    // A single blended column is still one vertical edge.
+                    return min(start + 1, end)..<end
+                }()
                 func hasEdge(_ position: Int) -> Bool {
                     let sample = first + position * stride
                     if different(4 * sample, 4 * (sample - step)) { return true }
-                    guard (paired && offset == boundary) || fading else { return false }
+                    guard (paired && offset == boundary) || fading,
+                          !horizontal || (aligned && !betweenEdges.contains(position)) else { return false }
                     let outside = fromStart ? sample - step : sample
                     let inside = outside - 2 * outward
-                    // A smooth ramp across the gap beside a bubble can look
-                    // like a seam over several pixels. A weak horizontal
-                    // edge must settle to a consistent pane color inside.
-                    if horizontal {
-                        let near = 4 * (outside - 3 * outward)
-                        let far = 4 * (outside - 5 * outward)
-                        for channel in 0..<4 where abs(Int(bytes[near + channel]) - Int(bytes[far + channel])) > 1 {
-                            return false
-                        }
-                    }
                     guard fading else { return different(4 * outside, 4 * inside) }
                     return (0..<4).contains { channel in
                         let value = Int(bytes[4 * inside + channel])
