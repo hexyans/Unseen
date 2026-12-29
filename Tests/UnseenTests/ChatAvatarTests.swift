@@ -230,6 +230,14 @@ struct ChatAvatarTests {
                 try check(replyWidth: 218, marks: [mark, mark.offsetBy(dx: 0, dy: 100 - mark.height)])
             }
         }
+        // Both quarter points can hit ink at the same height without
+        // an actual horizontal line connecting the two words.
+        let fragments = [
+            CGRect(x: incoming ? 62 : 234, y: 0, width: 24, height: 10),
+            CGRect(x: incoming ? 235 : 69, y: 0, width: 16, height: 10)
+        ]
+        try check(replyWidth: 218, marks: fragments)
+        try check(replyWidth: 218, marks: fragments + fragments.map { $0.offsetBy(dx: 0, dy: 90) })
         for height in [6, 10] {
             let time = CGRect(x: incoming ? 266 : 38, y: 50 - height / 2, width: 16, height: height)
             try check(replyWidth: 180, marks: [time])
@@ -306,18 +314,26 @@ struct ChatAvatarTests {
             let start = 16 + tile + 4
             let reply = CGRect(x: start, y: inset, width: width - start - 16, height: side)
             for slope in [1, 3] {
-                c.clear(CGRect(x: 0, y: 0, width: width, height: height))
-                for x in 0..<width {
-                    let fade = slope * min(16, x, width - 1 - x)
-                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
-                    c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                func check(_ marks: [CGRect]) throws {
+                    c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    for x in 0..<width {
+                        let fade = slope * min(16, x, width - 1 - x)
+                        c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                        c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                    }
+                    c.setFillColor(gray: 0.8, alpha: 1)
+                    let mirrored = marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - $0.height) }
+                    c.fill([avatar, reply] + marks + mirrored)
+                    try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
                 }
-                c.setFillColor(gray: 0.8, alpha: 1)
-                c.fill([avatar, reply])
-                try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
-                let mark = CGRect(x: 100, y: 0, width: 10, height: 3)
-                c.fill([mark, mark.offsetBy(dx: 0, dy: CGFloat(height - 3))])
-                try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
+                try check([])
+                try check([CGRect(x: 100, y: 0, width: 10, height: 3)])
+                // A second word can line up with the avatar, its gap
+                // or the reply, while the first covers the middle column.
+                let middle = CGRect(x: width / 2 - 5, y: 0, width: 10, height: 12)
+                for edge in [avatar.maxX - 10, avatar.maxX, reply.minX] {
+                    try check([middle, CGRect(x: edge, y: 0, width: 10, height: 12)])
+                }
             }
         }
     }

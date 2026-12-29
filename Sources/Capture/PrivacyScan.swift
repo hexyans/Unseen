@@ -353,27 +353,34 @@ enum PrivacyScan {
                 let i = 4 * (x + w * y)
                 return different(i, i - 4)
             }
-            let top = max(h / 8, yMargins.leading)
-            let bottom = h - max(h / 8, yMargins.trailing)
+            // An offset bubble can leave more than a quarter of the
+            // crop empty. Measure the long edges through the middle of
+            // the row. Several short strokes at the same height do not
+            // establish a continuous edge.
+            func crosses(_ column: Int, _ y: Int) -> Bool {
+                let i = 4 * (column + w * y)
+                return different(i, i - 4 * w)
+            }
+            let middle = (w / 4)...(w - w / 4)
+            let limit = (h - 1) / 2
+            func boundary(from start: Int, toward step: Int) -> Int {
+                for offset in 1...limit {
+                    let y = start + step * offset
+                    if middle.allSatisfy({ crosses($0, y) }) { return y }
+                }
+                return start
+            }
+            let top = boundary(from: 0, toward: 1)
+            let bottom = boundary(from: h, toward: -1)
             func openColumn(_ x: Int) -> Bool {
-                func crosses(_ column: Int, _ y: Int) -> Bool {
-                    let i = 4 * (column + w * y)
-                    return different(i, i - 4 * w)
-                }
-                for y in 1..<h where crosses(x, y) {
-                    // A remnant at the edge of a crop is local. A window
-                    // border continues across the rest of the image.
-                    if (top...bottom).contains(y)
-                        || (crosses(w / 4, y) && crosses(w - w / 4, y)) { return false }
-                }
-                return true
+                !(max(1, top)...min(h - 1, bottom)).contains { crosses(x, $0) }
             }
             // Contacts in a list can also leave open columns, but their
             // edges repeat. Ignore short strokes when counting runs.
             func repeated(_ x: Int) -> Bool {
                 let threshold = max(8, h / 16)
                 var length = 0, last = -1
-                for y in yMargins.leading..<(h - yMargins.trailing) {
+                for y in top..<bottom {
                     length = vertical(x, y) ? length + 1 : 0
                     guard length >= threshold else { continue }
                     if last >= 0 && y - last > threshold * 2 { return true }
