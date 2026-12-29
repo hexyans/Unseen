@@ -559,6 +559,31 @@ enum PrivacyScan {
         let frameRows = frameEdges(length: h, step: w, across: w, stride: 1, padding: yMargins, ends: xMargins)
         let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins,
                                       checkCorners: frameRows.contains(.frame))
+        // A sharp transition into the pane can also make the next column
+        // look like a weak frame edge. If that strip is flat, sampling past
+        // it would erase the first visible column of a cropped portrait.
+        func insidePane(_ outer: Int, outward: Int, remaining: Int) -> Bool {
+            let column = abs(outward) == 1
+            let margins = column ? xMargins : yMargins
+            guard remaining > 0, remaining == (outward < 0 ? margins.leading : margins.trailing),
+                  different(4 * outer, 4 * (outer + outward)) else { return false }
+
+            let count = column ? h : w
+            let stride = column ? w : 1
+            let position = column ? outer / w : outer % w
+            // A selected row may have a different tint. Require a straight
+            // stretch around this pixel before accepting a different color.
+            let straight = position >= 2 && position + 2 < count
+                && !different(4 * outer, 4 * (outer - 2 * stride))
+                && !different(4 * outer, 4 * (outer + 2 * stride))
+            func flat(at index: Int) -> Bool {
+                let p = outer + (index - position) * stride
+                return different(4 * p, 4 * (p + outward))
+                    && !different(4 * p, 4 * (p - outward))
+                    && (straight || !different(4 * outer, 4 * p))
+            }
+            return flat(at: count / 2) || flat(at: count / 4) || flat(at: count * 3 / 4)
+        }
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, edge: Edge) -> Bool {
             guard offset > 0, bytes[4*i+3] < 255 || bytes[4*(i-step)+3] < 255 else { return false }
             // A shadow fades toward the nearest edge of the screenshot.
@@ -567,6 +592,9 @@ enum PrivacyScan {
             let outer = leading ? i - step : i
             let direction = leading ? -step : step
             let remaining = leading ? offset - 1 : length - 1 - offset
+            if (edge == .frame || edge == .corner) && insidePane(outer, outward: direction, remaining: remaining) {
+                return false
+            }
             return fades(outer, toward: direction, available: remaining, edge: edge)
                 || (remaining > 0 && fades(outer + direction, toward: direction,
                                           available: remaining - 1, edge: edge))

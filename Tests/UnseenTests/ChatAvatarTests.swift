@@ -506,6 +506,59 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test func croppedPortraitOnTheFirstColumnInsideTheFrame() throws {
+        // The translucent pane has one flat column separating
+        // its sharp border from the last five pixels of the portrait.
+        let width = 800, height = 320
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        func draw(_ tiles: [CGRect], inset: Int = 16, highlight: CGRect? = nil) {
+            c.setFillColor(gray: 0.3, alpha: 82.0 / 255)
+            c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            if let highlight {
+                c.setFillColor(gray: 0.3, alpha: 140.0 / 255)
+                c.fill(highlight)
+            }
+            for d in 0..<inset {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(32 + 2 * d) / 255)
+                c.fill(CGRect(x: d, y: 0, width: 1, height: height))
+                c.fill(CGRect(x: width - 1 - d, y: 0, width: 1, height: height))
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(tiles)
+        }
+        for inset in [4, 16] {
+            let x = inset + 1
+            for incoming in [true, false] {
+                let face = CGRect(x: incoming ? x : width - x - 5, y: 20, width: 5, height: 44)
+                let reply = CGRect(x: incoming ? x + 19 : width - x - 145, y: 20, width: 126, height: 44)
+                // A selected row can differ in opacity from the pane's middle.
+                for stripe in [nil, CGRect(x: 0, y: 18, width: width, height: 48)] {
+                    draw([face, reply], inset: inset, highlight: stripe)
+                    try checkPortraits(in: c, avatars: [face], reply: reply)
+                }
+            }
+        }
+        let first = CGRect(x: 17, y: 20, width: 5, height: 44)
+        let faces = [first, first.offsetBy(dx: 0, dy: 225)]
+        let names = faces.map { CGRect(x: 36, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = faces.map { CGRect(x: 36, y: $0.minY + 30, width: 110, height: 12) }
+        draw(faces)
+        let image = try #require(c.makeImage())
+        let masks = PrivacyScan.chatRegions(image, lines: names + previews)
+        #expect(masks.count == 4)
+        for box in faces + names {
+            #expect(masks.contains { $0.contains(box) })
+        }
+        for box in previews {
+            #expect(!masks.contains { $0.intersects(box) })
+        }
+    }
+
     @Test func faintOutlineOnDarkChatBackground() throws {
         let c = try #require(CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
