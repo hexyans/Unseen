@@ -363,8 +363,10 @@ enum PrivacyScan {
             }
             let middle = (w / 4)...(w - w / 4)
             let limit = (h - 1) / 2
+            // Use the boundary closest to the middle row. A shorter
+            // bubble above or below it may leave a second, partial edge.
             func boundary(from start: Int, toward step: Int) -> Int {
-                for offset in 1...limit {
+                for offset in (1...limit).reversed() {
                     let y = start + step * offset
                     if middle.allSatisfy({ crosses($0, y) }) { return y }
                 }
@@ -397,7 +399,7 @@ enum PrivacyScan {
                 for x in 1..<w where vertical(x, y) {
                     defer { previous = x }
                     guard previous > inset, x < w - inset, x - previous > 1,
-                          openColumn((previous + x) / 2) else { continue }
+                          (previous + 1..<x).contains(where: openColumn) else { continue }
                     if repeated(previous) || repeated(x) { return false }
                     found = true
                 }

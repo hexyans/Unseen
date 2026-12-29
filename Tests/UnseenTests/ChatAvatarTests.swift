@@ -314,7 +314,8 @@ struct ChatAvatarTests {
             let start = 16 + tile + 4
             let reply = CGRect(x: start, y: inset, width: width - start - 16, height: side)
             for slope in [1, 3] {
-                func check(_ marks: [CGRect]) throws {
+                func check(_ marks: [CGRect], beside bubble: CGRect? = nil) throws {
+                    let message = bubble ?? reply
                     c.clear(CGRect(x: 0, y: 0, width: width, height: height))
                     for x in 0..<width {
                         let fade = slope * min(16, x, width - 1 - x)
@@ -322,11 +323,19 @@ struct ChatAvatarTests {
                         c.fill(CGRect(x: x, y: 0, width: 1, height: height))
                     }
                     c.setFillColor(gray: 0.8, alpha: 1)
-                    let mirrored = marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - $0.height) }
-                    c.fill([avatar, reply] + marks + mirrored)
-                    try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
+                    let mirrored = marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - 2 * $0.midY) }
+                    c.fill([avatar, message] + marks + mirrored)
+                    try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: message.applying(pixels))
                 }
                 try check([])
+                // A badge can cross the middle of a gap without joining
+                // the two tiles. A shorter reply on a neighbouring row
+                // can also leave a second segment of the portrait edge.
+                let widerGap = CGRect(x: reply.minX + 10, y: reply.minY,
+                                      width: reply.width - 10, height: reply.height)
+                try check([CGRect(x: avatar.maxX + 4, y: avatar.minY + 1, width: 6, height: 5)], beside: widerGap)
+                try check([CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 13),
+                           CGRect(x: widerGap.minX, y: 0, width: widerGap.width, height: 4)], beside: widerGap)
                 try check([CGRect(x: 100, y: 0, width: 10, height: 3)])
                 // A second word can line up with the avatar, its gap
                 // or the reply, while the first covers the middle column.
