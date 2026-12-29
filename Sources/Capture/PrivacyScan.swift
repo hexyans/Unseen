@@ -790,32 +790,39 @@ enum PrivacyScan {
             }
         }
         let componentHeightLimit = visibleHeight * 9 / 10
-        // Suppressing a frame can trim the last column off a cropped
-        // portrait. Recover a side only when it has a distinct vertical
-        // run next to this component, including diagonal endpoints.
-        func portraitSide(_ x: Int, from top: inout Int, to bottom: inout Int) -> Bool {
-            guard x > 0, x < w, frameColumns[x] == .frame else { return false }
-            func vertical(_ y: Int, at column: Int = x) -> Bool {
+        // A cropped portrait can lose its straight side and the pixels
+        // along a rounded end when both look like the window frame.
+        // Follow the contour through the strip suppressed at the corner.
+        func restoreSide(_ side: inout Int, from top: inout Int, to bottom: inout Int) {
+            let outward = side < w / 2 ? -1 : 1
+            func vertical(_ x: Int, _ y: Int) -> Bool {
                 guard (0..<h).contains(y) else { return false }
-                let i = 4 * (y * w + column)
+                let i = 4 * (y * w + x)
                 return different(i, i - 4)
             }
-            // A border that continues above or below the component is
-            // not its side. Follow the same narrow band as the corners.
-            guard vertical(top), vertical(bottom - 1) else { return false }
-            var first = top, end = bottom
-            while top - first < cornerWidth && vertical(first - 1) { first -= 1 }
-            while end - bottom < cornerWidth && vertical(end) { end += 1 }
-            guard !vertical(first - 1), !vertical(end) else { return false }
-            // The bottom edge occupies the row after the last vertical
-            // pixel, unless the image was cut through the portrait.
-            let last = min(end, h - 1)
-            let neighbor = x < w / 2 ? x + 1 : x - 1
-            guard last - first + 1 < componentHeightLimit,
-                  (top..<bottom).allSatisfy({ vertical($0) || vertical($0, at: neighbor) }) else { return false }
-            top = first
-            bottom = last
-            return true
+            for distance in 1...(cornerWidth + 1) {
+                let x = side + distance * outward
+                guard x > 0, x < w, frameColumns[x] == .corner || frameColumns[x] == .frame else { return }
+                guard frameColumns[x] == .frame else { continue }
+                // A divider continues beyond the component. Allow short
+                // diagonal ends and up to two pixels of blending.
+                var first = top, end = bottom
+                while top - first < cornerWidth && vertical(x, first - 1) { first -= 1 }
+                while end - bottom < cornerWidth && vertical(x, end) { end += 1 }
+                let last = min(end, h - 1)
+                // At least one row must have a distinct outer edge. A second
+                // continuous edge inside it can be the real window boundary.
+                let rows = top..<bottom
+                guard !vertical(x, first - 1), !vertical(x, end), last - first + 1 < componentHeightLimit,
+                      rows.contains(where: { vertical(x, $0) && !vertical(x - outward, $0) }),
+                      rows.allSatisfy({ y in
+                          vertical(x, y) || vertical(x - outward, y) || vertical(x - 2 * outward, y)
+                      }) else { continue }
+                side = x
+                top = first
+                bottom = last
+                return
+            }
         }
         // An unread count can join the portrait outline at its upper right.
         // Recover the two straight sides away from that corner, including
@@ -876,8 +883,8 @@ enum PrivacyScan {
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             if x1 - x0 < y1 - y0 {
-                if x1 < w / 2 && portraitSide(x0 - 1, from: &y0, to: &y1) { x0 -= 1 }
-                if x0 > w / 2 && portraitSide(x1 + 1, from: &y0, to: &y1) { x1 += 1 }
+                if x1 < w / 2 { restoreSide(&x0, from: &y0, to: &y1) }
+                if x0 > w / 2 { restoreSide(&x1, from: &y0, to: &y1) }
             }
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }

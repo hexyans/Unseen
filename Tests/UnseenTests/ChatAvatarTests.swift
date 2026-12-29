@@ -675,31 +675,51 @@ struct ChatAvatarTests {
         }
     }
 
-    @Test func headerDoesNotTouchCroppedPortrait() throws {
-        let width = 320, height = 54
-        let face = CGRect(x: 2, y: 10, width: 5, height: 44)
+    @Test(arguments: [2, 8])
+    func headerDoesNotTouchCroppedPortrait(inset: Int) throws {
+        let width = 320, height = 54, base = 32 + (inset + 1) * 4
+        let face = CGRect(x: inset, y: 10, width: 5, height: 44)
         for fullWidth in [false, true] {
             let c = try gradientPane(width: width, height: height) { x, _ in
-                [32, 36, 40, 44][min(3, x)]
+                32 + min(inset + 1, x) * 4
             }
-            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
-            c.fill(CGRect(x: width - 3, y: 0, width: 1, height: height))
+            c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+            c.fill(CGRect(x: width - inset - 1, y: 0, width: 1, height: height))
             // Two rows of background separate the header and portrait.
             // The portrait itself runs all the way to the bottom cut.
             if fullWidth {
                 for y in 0..<8 {
-                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + y) / 255)
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(base + 6 + y) / 255)
                     c.fill(CGRect(x: 0, y: y, width: width, height: 1))
                 }
             } else {
-                c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
-                c.fill(CGRect(x: 3, y: 0, width: width - 5, height: 8))
+                c.setFillColor(gray: 0.3, alpha: CGFloat(base + 14) / 255)
+                c.fill(CGRect(x: inset + 1, y: 0, width: width - inset * 2 - 1, height: 8))
             }
-            c.setFillColor(gray: 0.8, alpha: 1)
-            c.fill(face)
-            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
-            c.fill([CGRect(x: 21, y: 13, width: 84, height: 14), CGRect(x: 21, y: 40, width: 110, height: 12)])
-            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            for ink in [false, true] {
+                if ink {
+                    c.setFillColor(gray: 0.8, alpha: 1)
+                    c.fill([CGRect(x: inset + 19, y: 13, width: 84, height: 14),
+                            CGRect(x: inset + 19, y: 40, width: 110, height: 12)])
+                }
+                // A rounded end shifts the vertical edge one or two pixels inward.
+                c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+                c.fill(face)
+                c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+                c.fill(CGRect(x: inset, y: 10, width: 1, height: 44))
+                c.setFillColor(gray: 0.8, alpha: 1)
+                c.addPath(CGPath(roundedRect: face, cornerWidth: 2, cornerHeight: 4, transform: nil))
+                c.fillPath()
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                c.fill(face)
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                // Check the exact pixel changes independently of antialiasing.
+                for y in [10, 53] {
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+                    c.fill(CGRect(x: inset, y: y, width: 1, height: 1))
+                    checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                }
+            }
         }
     }
 
