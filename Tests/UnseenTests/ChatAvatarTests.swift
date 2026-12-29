@@ -91,7 +91,7 @@ struct ChatAvatarTests {
         // The center scan line crosses the message. Its top and bottom
         // edges are equally far from the crop, but do not span the window.
         func check(width: Int, bubble: Int, gap: Int = 14, inset: Int = 4, scale: Int = 1,
-                   vertical: Bool = true, horizontal: Bool = false) throws {
+                   slope: Int = 1, horizontal: Bool = false) throws {
             let height = 44 + 2 * inset
             let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -102,7 +102,7 @@ struct ChatAvatarTests {
             let start = incoming ? 60 + gap : width - 60 - gap - bubble
             let message = CGRect(x: start, y: inset, width: bubble, height: 44)
             for y in 0..<height {
-                let fade = vertical ? min(y, height - 1 - y) : 0
+                let fade = slope * min(y, height - 1 - y)
                 c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
                 c.fill(CGRect(x: 0, y: y, width: width, height: 1))
             }
@@ -121,12 +121,19 @@ struct ChatAvatarTests {
         }
         for width in [120, 180, 230] { try check(width: 320, bubble: width) }
         for gap in [2, 4, 6, 8] {
-            for vertical in [false, true] {
-                try check(width: 320, bubble: 244 - gap, gap: gap, inset: 10, vertical: vertical)
+            for slope in [0, 1] {
+                try check(width: 320, bubble: 244 - gap, gap: gap, inset: 10, slope: slope)
+            }
+        }
+        // A smooth ramp can change by more than the edge threshold
+        // over several pixels without a seam between the two shapes.
+        for scale in [1, 2] {
+            for inset in [4, 10, 16] {
+                try check(width: 320, bubble: 180, inset: inset, scale: scale, slope: 4)
             }
         }
         try check(width: 800, bubble: 670, horizontal: true)
-        try check(width: 1200, bubble: 1070, inset: 8, scale: 2, vertical: false)
+        try check(width: 1200, bubble: 1070, inset: 8, scale: 2, slope: 0)
     }
 
     @Test(arguments: [true, false])

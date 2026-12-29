@@ -386,6 +386,16 @@ enum PrivacyScan {
                     guard (paired && offset == boundary) || fading else { return false }
                     let outside = fromStart ? sample - step : sample
                     let inside = outside - 2 * outward
+                    // A smooth ramp across the gap beside a bubble can look
+                    // like a seam over several pixels. A weak horizontal
+                    // edge must settle to a consistent pane color inside.
+                    if horizontal {
+                        let near = 4 * (outside - 3 * outward)
+                        let far = 4 * (outside - 5 * outward)
+                        for channel in 0..<4 where abs(Int(bytes[near + channel]) - Int(bytes[far + channel])) > 1 {
+                            return false
+                        }
+                    }
                     guard fading else { return different(4 * outside, 4 * inside) }
                     return (0..<4).contains { channel in
                         let value = Int(bytes[4 * inside + channel])
