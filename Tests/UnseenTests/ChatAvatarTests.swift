@@ -566,18 +566,79 @@ struct ChatAvatarTests {
         c.translateBy(x: 0, y: CGFloat(height))
         c.scaleBy(x: 1, y: -1)
         c.setBlendMode(.copy)
-        for inset in 1...3 {
-            for step in [4, 5, 6] {
+        // Keep each individual step below the edge threshold, even
+        // when the rate changes next to the portrait.
+        let gradients = [(4, 4, 4), (5, 5, 5), (6, 6, 6), (4, 7, 3), (4, 3, 7)]
+        for inset in [1, 2, 3, 8] {
+            for (step, rise, last) in gradients {
                 for x in 0..<width {
-                    let level = x < width - inset ? min(x, inset + 1) : width - 1 - x
-                    c.setFillColor(gray: 0.3, alpha: CGFloat(32 + step * level) / 255)
+                    let depth = x < width - inset ? x : width - 1 - x
+                    let alpha = 32 + step * min(depth, inset - 1)
+                        + (depth >= inset ? rise : 0) + (depth > inset ? last : 0)
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
                     c.fill(CGRect(x: x, y: 0, width: 1, height: height))
                 }
                 let face = CGRect(x: inset, y: 140, width: 5, height: 44)
                 c.setFillColor(gray: 0.8, alpha: 1)
                 c.fill(face)
-                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                let image = try #require(c.makeImage())
+                // At eight pixels from the left only the short crop
+                // has enough evidence to treat the edge as a divider.
+                if inset < 8 { checkContactMasks(in: image, faces: [face]) }
+                let crop = try #require(image.cropping(to: CGRect(x: 0, y: 122, width: width, height: 80)))
+                checkContactMasks(in: crop, faces: [face.offsetBy(dx: 0, dy: -122)])
+                if inset == 2 && rise == 7 {
+                    // One additional alpha level makes an isolated
+                    // pixel pass the edge threshold above the portrait.
+                    c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+                    c.fill(CGRect(x: 2, y: 5, width: 1, height: 1))
+                    checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                    // A horizontal edge alone cannot establish the two sides.
+                    c.clear(CGRect(x: 2, y: 0, width: width - 4, height: 2))
+                    checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                    c.clear(CGRect(x: 2, y: height - 2, width: width - 4, height: 2))
+                    checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                }
             }
+        }
+    }
+
+    @Test func offsetContactsDoNotFormOneCorner() throws {
+        // Two straight segments a column apart have a clear gap between
+        // them. Their separate ends cannot establish a window corner.
+        let c = try gradientPane(width: 320, height: 144) { x, y in
+            y == 0 ? 0 : 32 + 4 * min(x, 2)
+        }
+        c.setFillColor(gray: 0.3, alpha: 40.0 / 255)
+        c.fill(CGRect(x: 318, y: 1, width: 1, height: 142))
+        let faces = [CGRect(x: 1, y: 36, width: 5, height: 44),
+                     CGRect(x: 2, y: 92, width: 5, height: 44)]
+        let names = faces.map { CGRect(x: 20, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = faces.map { CGRect(x: 20, y: $0.minY + 30, width: 110, height: 12) }
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(faces + names + previews)
+        let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: names + previews)
+        #expect(masks.count == 4)
+        #expect((faces + names).allSatisfy { box in masks.contains { $0.contains(box) } })
+        #expect(!previews.contains { line in masks.contains { $0.intersects(line) } })
+    }
+
+    @Test func shortContactBelowTransparentInset() throws {
+        // At the portrait's column the transparent cut and the portrait
+        // can add up to 90% of a short crop without forming a divider.
+        let width = 320
+        for (height, inset) in [(52, 2), (54, 8)] {
+            let c = try gradientPane(width: width, height: height, gray: 0) { x, _ in
+                32 + 4 * min(x, inset + 1)
+            }
+            // The opposite margin ends with one sharp step.
+            c.setFillColor(gray: 0, alpha: CGFloat(32 + 4 * (inset + 1)) / 255)
+            c.fill(CGRect(x: width - inset - 1, y: 0, width: 1, height: height))
+            c.clear(CGRect(x: inset, y: 0, width: width - inset * 2, height: inset))
+            let face = CGRect(x: inset, y: inset + 1, width: 5, height: 44)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
         }
     }
 

@@ -566,6 +566,42 @@ enum PrivacyScan {
                     result[i] = .frame
                 }
             }
+            if !horizontal {
+                for offset in result.indices where result[offset] == .frame {
+                    let fromStart = offset <= length / 2
+                    let outward = fromStart ? -1 : 1
+                    // A portrait can cover the entire middle of a short
+                    // crop. Follow the measured side past the portrait,
+                    // allowing for one column of blending.
+                    let depth = fromStart ? padding.leading : padding.trailing
+                    let boundary = fromStart ? depth : length - depth
+                    let column = depth > 0 && abs(offset - boundary) <= 1 ? boundary : offset
+                    var wasDirect: Bool?
+                    var gaps = 0, startsAtEdge = false
+                    for y in ends.leading..<(across - ends.trailing) {
+                        let i = column + y * stride + (fromStart ? 0 : -1)
+                        let direct = different(4 * i, 4 * (i + outward))
+                        guard direct || different(4 * i, 4 * (i - outward)) else {
+                            wasDirect = nil
+                            gaps += 1
+                            continue
+                        }
+                        if y == ends.leading { startsAtEdge = true }
+                        // At a corner the edge shifts by one column on
+                        // adjacent rows. Two separate tiles cannot prove a turn.
+                        if let wasDirect, wasDirect != direct {
+                            gaps = 0
+                            break
+                        }
+                        wasDirect = direct
+                    }
+                    // A straight edge surrounded by gaps on both ends
+                    // can be a single tile, even if it nearly fills the crop.
+                    if gaps > span / 16 || (gaps > 0 && !startsAtEdge && wasDirect == nil) {
+                        result[offset] = .interior
+                    }
+                }
+            }
             // A rounded frame can still meet the avatar just inside the
             // straight edge. Require a stronger fade on this narrow strip.
             for index in result.indices where result[index] == .frame {
@@ -642,12 +678,15 @@ enum PrivacyScan {
                                           available: remaining - 1, edge: kind))
         }
         // Count a vertical border through interruptions by the horizontal
-        // shadow. Keep the ordinary active-pixel test on interior content.
+        // shadow. Away from a confirmed edge, transparent padding inside
+        // a cut must not extend the portrait into a full-height divider.
         func supportsBorder(_ i: Int, x: Int, suppressed: Bool) -> Bool {
-            guard frameColumns[x] != .interior else { return false }
+            let leading = x <= w / 2
+            if frameColumns[x] == .interior {
+                return active[i] && bytes[4 * (leading ? i : i - 1) + 3] >= 8
+            }
             if !suppressed { return true }
             guard frameColumns[x] == .frame else { return false }
-            let leading = x <= w / 2
             let depth = leading ? left.depth : right.depth
             let gap = (leading ? x : w - x) - depth
             // Downsampling a tinted seam can leave two adjacent columns.
@@ -674,7 +713,7 @@ enum PrivacyScan {
                 let alphaRow = (horizontal || (vertical && frameRows[y] == .frame))
                     && shadowEdge(i, step: w, offset: y, length: h, edge: frameRows[y])
                 active[i] = (vertical || horizontal) && !alphaEdge && !alphaRow
-                if active[i] || (vertical && supportsBorder(i, x: x, suppressed: alphaEdge)) {
+                if vertical ? supportsBorder(i, x: x, suppressed: alphaEdge) : active[i] {
                     columnSupport[x] += 1
                 }
                 runs[x] = vertical && (!horizontal || alphaEdge) ? runs[x] + 1 : 0
