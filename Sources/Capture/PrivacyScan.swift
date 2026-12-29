@@ -424,6 +424,7 @@ enum PrivacyScan {
             (!separateTiles()
               && !containsContent(width: xMargins.leading, start: 0, step: 1)
               && !containsContent(width: xMargins.trailing, start: w - 1, step: -1))
+        let cornerWidth = 4
         // A weak fade alone can be part of a rounded avatar on a dark pane.
         // Scan the central half of a column, clear of rounded corners.
         // A long bubble may span the middle of a horizontal strip. Look
@@ -566,7 +567,6 @@ enum PrivacyScan {
                     result[i] = .frame
                 }
             }
-            let cornerWidth = 4
             if !horizontal {
                 for offset in result.indices where result[offset] == .frame {
                     let fromStart = offset <= length / 2
@@ -789,6 +789,34 @@ enum PrivacyScan {
                 for i in stride(from: x, to: active.count, by: w) { active[i] = false }
             }
         }
+        let componentHeightLimit = visibleHeight * 9 / 10
+        // Suppressing a frame can trim the last column off a cropped
+        // portrait. Recover a side only when it has a distinct vertical
+        // run next to this component, including diagonal endpoints.
+        func portraitSide(_ x: Int, from top: inout Int, to bottom: inout Int) -> Bool {
+            guard x > 0, x < w, frameColumns[x] == .frame else { return false }
+            func vertical(_ y: Int, at column: Int = x) -> Bool {
+                guard (0..<h).contains(y) else { return false }
+                let i = 4 * (y * w + column)
+                return different(i, i - 4)
+            }
+            // A border that continues above or below the component is
+            // not its side. Follow the same narrow band as the corners.
+            guard vertical(top), vertical(bottom - 1) else { return false }
+            var first = top, end = bottom
+            while top - first < cornerWidth && vertical(first - 1) { first -= 1 }
+            while end - bottom < cornerWidth && vertical(end) { end += 1 }
+            guard !vertical(first - 1), !vertical(end) else { return false }
+            // The bottom edge occupies the row after the last vertical
+            // pixel, unless the image was cut through the portrait.
+            let last = min(end, h - 1)
+            let neighbor = x < w / 2 ? x + 1 : x - 1
+            guard last - first + 1 < componentHeightLimit,
+                  (top..<bottom).allSatisfy({ vertical($0) || vertical($0, at: neighbor) }) else { return false }
+            top = first
+            bottom = last
+            return true
+        }
         // An unread count can join the portrait outline at its upper right.
         // Recover the two straight sides away from that corner, including
         // when the opposite side of the portrait is outside the crop.
@@ -847,8 +875,12 @@ enum PrivacyScan {
                 }
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
+            if x1 - x0 < y1 - y0 {
+                if x1 < w / 2 && portraitSide(x0 - 1, from: &y0, to: &y1) { x0 -= 1 }
+                if x0 > w / 2 && portraitSide(x1 + 1, from: &y0, to: &y1) { x1 += 1 }
+            }
             let dx = x1-x0+1, dy = y1-y0+1
-            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < visibleHeight * 9 / 10 else { continue }
+            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }

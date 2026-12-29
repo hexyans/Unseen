@@ -675,6 +675,56 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test func headerDoesNotTouchCroppedPortrait() throws {
+        let width = 320, height = 54
+        let face = CGRect(x: 2, y: 10, width: 5, height: 44)
+        for fullWidth in [false, true] {
+            let c = try gradientPane(width: width, height: height) { x, _ in
+                [32, 36, 40, 44][min(3, x)]
+            }
+            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+            c.fill(CGRect(x: width - 3, y: 0, width: 1, height: height))
+            // Two rows of background separate the header and portrait.
+            // The portrait itself runs all the way to the bottom cut.
+            if fullWidth {
+                for y in 0..<8 {
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + y) / 255)
+                    c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+                }
+            } else {
+                c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
+                c.fill(CGRect(x: 3, y: 0, width: width - 5, height: 8))
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            c.fill([CGRect(x: 21, y: 13, width: 84, height: 14), CGRect(x: 21, y: 40, width: 110, height: 12)])
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test func fadedBarsAndContactsRemainSeparate() throws {
+        for paired in [false, true] {
+            let height = paired ? 72 : 57
+            let c = try gradientPane(width: 320, height: height) { x, y in
+                [32, 36, 40, 44][min(3, x)] - (x < 16 ? max(0, 8 - y) : 0)
+            }
+            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+            c.fill(CGRect(x: 317, y: 0, width: 1, height: height))
+            c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
+            c.fill(CGRect(x: 3, y: paired ? 5 : 6, width: 315, height: 1))
+            c.fill(CGRect(x: 2, y: paired ? 6 : 7, width: 316, height: paired ? 4 : 3))
+            if paired {
+                c.fill(CGRect(x: 2, y: 62, width: 316, height: 2))
+                c.fill(CGRect(x: 3, y: 64, width: 315, height: 1))
+            }
+            let face = CGRect(x: 2, y: paired ? 14 : 13, width: 5, height: 44)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
     @Test func titleAndCroppedContactsDoNotFormAFrame() throws {
         let width = 320
         // A row reaching the cut and a header with a one-pixel turn.
