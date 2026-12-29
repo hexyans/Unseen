@@ -1077,6 +1077,19 @@ struct ChatAvatarTests {
                              lowerShadow: (520, tint))
     }
 
+    @Test func strongerShadowNearTheLastRow() throws {
+        // Both vertical edges are continuous except at the corners.
+        // Below the switch, even the shadow at the edge of the crop
+        // can be darker than the shadow halfway down the side.
+        let black = CGColor(gray: 0, alpha: 0.8)
+        let red = try #require(CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [1, 0, 0, 0.8]))
+        for (dark, y, color) in [(false, 513.5, black), (true, 527.5, black), (true, 560.5, red)] {
+            try checkCroppedList(dark: dark, scale: 2, inset: 1, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (CGFloat(y), color))
+        }
+    }
+
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,

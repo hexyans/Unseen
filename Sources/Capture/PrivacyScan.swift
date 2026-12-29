@@ -630,19 +630,24 @@ enum PrivacyScan {
                         return crosses(inside, to: fromTop ? first : last)
                             && crosses(center, to: fromTop ? 0 : across - 1)
                     }
+                    let topTurns = corner(top, fromTop: true)
+                    let bottomTurns = corner(bottom, fromTop: false)
+                    if !interrupted {
+                        // A continuous side can change tint partway down.
+                        // One confirmed turn suffices for the short gaps
+                        // at the corners, even when the other end darkens.
+                        if !topTurns && !bottomTurns { result[offset] = .interior }
+                        continue
+                    }
                     // A title bar can turn just like the window itself.
-                    // Check for the shadow fading *outside* the side,
-                    // sampling within the measured span on each end.
+                    // Across longer breaks, require the outer shadow to
+                    // fade at each open end of the measured side.
                     func outsideAlpha(_ y: Int) -> Int {
                         Int(bytes[4 * (border + outward + y * stride) + 3])
                     }
-                    let topTurns = corner(top, fromTop: true)
-                    let bottomTurns = corner(bottom, fromTop: false)
                     let fadesAbove = outsideAlpha(middle.lowerBound) - outsideAlpha(0) > colorTolerance
                     let fadesBelow = outsideAlpha(middle.upperBound) - outsideAlpha(across - 1) > colorTolerance
-                    let supportedTop = startsAtEdge || (fadesAbove && (topTurns || !interrupted))
-                    let supportedBottom = endsAtEdge || (fadesBelow && (bottomTurns || !interrupted))
-                    if !supportedTop || !supportedBottom || (!topTurns && !bottomTurns) {
+                    if (!startsAtEdge && !(fadesAbove && topTurns)) || (!endsAtEdge && !(fadesBelow && bottomTurns)) {
                         result[offset] = .interior
                     }
                 }
