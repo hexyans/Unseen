@@ -231,10 +231,13 @@ enum PrivacyScan {
             // requires frame evidence from the corners or paired margins.
             if available == 0 { return alpha < 128 && (edge == .frame || (black && edge == .divider)) }
             var distance = min(16, available)
-            if edge == .frame {
+            if edge == .frame || (edge == .corner && !black) {
                 // A stripe farther out in the shadow can reverse the fade.
                 // Sample the continuous part before the next sharp edge.
+                // In a corner, do not cross the panel's own border to
+                // infer a fade from a flat strip inside the window.
                 for k in 1...distance where different(4 * (i + k * step), 4 * (i + (k - 1) * step)) {
+                    if k == 1 && edge == .corner { return false }
                     if k > 1 { distance = k - 1 }
                     break
                 }
@@ -385,7 +388,14 @@ enum PrivacyScan {
                 for y in top..<bottom {
                     length = vertical(x, y) ? length + 1 : 0
                     guard length >= threshold else { continue }
-                    if last >= 0 && y - last > threshold * 2 { return true }
+                    if last >= 0 && y - last > threshold * 2 {
+                        // Two avatars can also appear on an otherwise open
+                        // background. A pane must continue between them.
+                        guard xMargins.paired else { return true }
+                        let span = (last - threshold + 1)...y
+                        return span.allSatisfy { vertical(xMargins.leading, $0) }
+                            || span.allSatisfy { vertical(w - xMargins.trailing, $0) }
+                    }
                     last = y
                 }
                 return false

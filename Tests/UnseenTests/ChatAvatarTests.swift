@@ -217,10 +217,10 @@ struct ChatAvatarTests {
         // A timestamp adds a second gap. Fragments from adjacent rows
         // can also reach the crop on either side of the relevant gap.
         let avatar = CGRect(x: incoming ? 38 : 258, y: 38, width: 24, height: 24)
-        func check(replyWidth: Int, marks: [CGRect]) throws {
+        func check(replyWidth: Int, marks: [CGRect], otherAvatar: CGRect? = nil) throws {
             let reply = CGRect(x: incoming ? 64 : 256 - replyWidth, y: 38, width: replyWidth, height: 24)
             try checkShadedRow(width: 320, height: 100, scale: scale, avatar: avatar, reply: reply,
-                               gray: 0.8, opacity: 1, shade: 0.09, margin: 38, marks: marks) { y in
+                               gray: 0.8, opacity: 1, shade: 0.09, margin: 38, marks: marks, otherAvatar: otherAvatar) { y in
                 (0.3, CGFloat(32 + 2 * min(y, 99 - y, 39)) / 255)
             }
         }
@@ -241,6 +241,8 @@ struct ChatAvatarTests {
         for height in [6, 10] {
             let time = CGRect(x: incoming ? 266 : 38, y: 50 - height / 2, width: 16, height: height)
             try check(replyWidth: 180, marks: [time])
+            let tail = CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 13)
+            try check(replyWidth: 150, marks: [time], otherAvatar: tail)
         }
     }
 
@@ -261,7 +263,7 @@ struct ChatAvatarTests {
 
     private func checkShadedRow(width: Int, height: Int, scale: Int, avatar: CGRect, reply: CGRect,
                                 gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int, radius: CGFloat = 0,
-                                text: CGRect? = nil, marks: [CGRect] = [],
+                                text: CGRect? = nil, marks: [CGRect] = [], otherAvatar: CGRect? = nil,
                                 background: (Int) -> (gray: CGFloat, alpha: CGFloat)) throws {
         let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -287,6 +289,7 @@ struct ChatAvatarTests {
             c.fill([avatar, reply])
         }
         if !marks.isEmpty { c.fill(marks) }
+        if let otherAvatar { c.fill(otherAvatar) }
         func imageRect(_ rect: CGRect) -> CGRect {
             rect.offsetBy(dx: 0, dy: CGFloat(height) - 2 * rect.midY).applying(pixels)
         }
@@ -296,7 +299,8 @@ struct ChatAvatarTests {
             c.fill(text)
             labels.append(imageRect(text))
         }
-        try checkSinglePortrait(in: c, avatar: imageRect(avatar), reply: imageRect(reply), lines: labels)
+        let portraits = [avatar, otherAvatar].compactMap { $0 }.map(imageRect)
+        try checkPortraits(in: c, avatars: portraits, reply: imageRect(reply), lines: labels)
     }
 
     @Test(arguments: [1, 2])
@@ -314,7 +318,7 @@ struct ChatAvatarTests {
             let start = 16 + tile + 4
             let reply = CGRect(x: start, y: inset, width: width - start - 16, height: side)
             for slope in [1, 3] {
-                func check(_ marks: [CGRect], beside bubble: CGRect? = nil) throws {
+                func check(_ marks: [CGRect], beside bubble: CGRect? = nil, mirror: Bool = true) throws {
                     let message = bubble ?? reply
                     c.clear(CGRect(x: 0, y: 0, width: width, height: height))
                     for x in 0..<width {
@@ -323,9 +327,9 @@ struct ChatAvatarTests {
                         c.fill(CGRect(x: x, y: 0, width: 1, height: height))
                     }
                     c.setFillColor(gray: 0.8, alpha: 1)
-                    let mirrored = marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - 2 * $0.midY) }
+                    let mirrored = mirror ? marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - 2 * $0.midY) } : []
                     c.fill([avatar, message] + marks + mirrored)
-                    try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: message.applying(pixels))
+                    try checkPortraits(in: c, avatars: [avatar.applying(pixels)], reply: message.applying(pixels))
                 }
                 try check([])
                 // A badge can cross the middle of a gap without joining
@@ -336,6 +340,20 @@ struct ChatAvatarTests {
                 try check([CGRect(x: avatar.maxX + 4, y: avatar.minY + 1, width: 6, height: 5)], beside: widerGap)
                 try check([CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 13),
                            CGRect(x: widerGap.minX, y: 0, width: widerGap.width, height: 4)], beside: widerGap)
+                if tile == 5 {
+                    // A timestamp restores the opposite margin even when
+                    // the reply does not cross the middle half of the row.
+                    let short = CGRect(x: 35, y: 23, width: 105, height: 44)
+                    let stamp = CGRect(x: 212, y: 40, width: 12, height: 10)
+                    let tail = CGRect(x: 16, y: 0, width: 5, height: 13)
+                    try check([tail, stamp], beside: short)
+                    // An isolated stroke can briefly align with the far
+                    // margin. It still does not form a continuous pane.
+                    for x in [167, 218] {
+                        let stroke = CGRect(x: x, y: 10, width: 6, height: 14)
+                        try check([tail, stamp, stroke], beside: short, mirror: false)
+                    }
+                }
                 try check([CGRect(x: 100, y: 0, width: 10, height: 3)])
                 // A second word can line up with the avatar, its gap
                 // or the reply, while the first covers the middle column.
@@ -347,11 +365,13 @@ struct ChatAvatarTests {
         }
     }
 
-    private func checkSinglePortrait(in c: CGContext, avatar: CGRect, reply: CGRect, lines: [CGRect] = []) throws {
+    private func checkPortraits(in c: CGContext, avatars: [CGRect], reply: CGRect, lines: [CGRect] = []) throws {
         let image = try #require(c.makeImage())
         let regions = PrivacyScan.chatRegions(image, lines: lines)
-        #expect(regions.count == 1)
-        #expect(regions.first?.contains(avatar) == true)
+        #expect(regions.count == avatars.count)
+        for avatar in avatars {
+            #expect(regions.contains { $0.contains(avatar) })
+        }
         #expect(!regions.contains { $0.intersects(reply) })
     }
 
@@ -405,7 +425,7 @@ struct ChatAvatarTests {
     @Test(arguments: [true, false])
     func croppedPortraitOutsideTheMiddleOfAShortRow(incoming: Bool) throws {
         func check(width: Int, height: Int, face: CGRect, message: CGRect,
-                   horizontal: Bool = false, vertical: Bool = false, panel: Bool = false,
+                   horizontal: Bool = false, vertical: Bool = false, panel: CGFloat? = nil,
                    shadow: Bool = false, opacity: CGFloat = 1) throws {
             let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -430,8 +450,8 @@ struct ChatAvatarTests {
                 let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
                 c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: height), options: [])
             }
-            if panel {
-                c.setFillColor(gray: 0.5, alpha: 0.8)
+            if let panel {
+                c.setFillColor(gray: 0.5, alpha: panel)
                 c.fill(CGRect(x: 0, y: (height - 48) / 2, width: width, height: 48))
             }
             func placed(_ box: CGRect) -> CGRect {
@@ -463,10 +483,14 @@ struct ChatAvatarTests {
         try check(width: 240, height: 96, face: CGRect(x: 0, y: 2, width: 8, height: 44),
                   message: CGRect(x: 12, y: 24, width: 212, height: 48), horizontal: true, vertical: true)
         // A real pane can be barely taller than its contents.
-        try check(width: 320, height: 64, face: CGRect(x: 16, y: 10, width: 44, height: 44),
-                  message: CGRect(x: 72, y: 10, width: 120, height: 44), panel: true)
+        // Keep the avatar even when the panel is translucent enough
+        // to resemble the shadow along a rounded corner.
+        for alpha: CGFloat in [0.25, 0.32, 0.36, 0.8] {
+            try check(width: 320, height: 64, face: CGRect(x: 16, y: 10, width: 44, height: 44),
+                      message: CGRect(x: 72, y: 10, width: 120, height: 44), panel: alpha)
+        }
         try check(width: 320, height: 60, face: CGRect(x: 16, y: 7, width: 46, height: 46),
-                  message: CGRect(x: 74, y: 7, width: 120, height: 46), panel: true, shadow: true)
+                  message: CGRect(x: 74, y: 7, width: 120, height: 46), panel: 0.8, shadow: true)
         // Neither the image edge nor the center ray has to cross the portrait.
         try check(width: 240, height: 80, face: CGRect(x: 1, y: 18, width: 12, height: 44),
                   message: CGRect(x: 17, y: 18, width: 205, height: 44))
