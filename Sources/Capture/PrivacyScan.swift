@@ -295,8 +295,26 @@ enum PrivacyScan {
             // extend the search to match the margins of the intact axis.
             let limit = min((length - 1) / 2, max(length / 4, matching + 1))
             let start = (across / 2) * stride, end = start + (length - 1) * step
-            let first = margin(from: start, toward: step, limit: limit)
-            let last = margin(from: end, toward: -step, limit: limit)
+            // A tint or opacity change partway through the middle row can
+            // look like the edge of the window. Ignore an isolated step in
+            // a fading shadow only if both adjacent rows find the same edge
+            // farther in. This keeps a narrow portrait on the seam intact.
+            func measure(from origin: Int, toward direction: Int) -> Margin {
+                let middle = margin(from: origin, toward: direction, limit: limit)
+                guard step == 1, across >= 3, middle.fades, middle.width > 0 else { return middle }
+                let seam = origin + middle.width * direction
+                for i in [seam - stride, seam + stride] where different(4 * i, 4 * (i - direction)) {
+                    return middle
+                }
+                let above = margin(from: origin - stride, toward: direction, limit: limit)
+                let below = margin(from: origin + stride, toward: direction, limit: limit)
+                guard above.fades, below.fades, above.width > middle.width, above.width == below.width else {
+                    return middle
+                }
+                return above
+            }
+            let first = measure(from: start, toward: step)
+            let last = measure(from: end, toward: -step)
             // Keep candidate rows even on a flat backing. A separate scan
             // across the image below must still confirm both boundaries.
             // Paired columns need a fade unless too thin to measure one.

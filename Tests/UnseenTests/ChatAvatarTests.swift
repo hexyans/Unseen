@@ -1157,6 +1157,17 @@ struct ChatAvatarTests {
                              lowerShadow: (520, tint))
     }
 
+    @Test(arguments: [false, true])
+    func shadowTransitionAcrossTheMiddleRow(dark: Bool) throws {
+        // A change partway through one scanline can look like an earlier
+        // window boundary. Include the transition on either side of the view.
+        for x in [CGFloat(-2.5), 1531.5] {
+            try checkCroppedList(dark: dark, scale: 2, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (325, CGColor(gray: 0, alpha: 0.8)), transitionX: x)
+        }
+    }
+
     @Test func strongerShadowNearTheLastRow() throws {
         // Both vertical edges are continuous except at the corners.
         // Below the switch, even the shadow at the edge of the crop
@@ -1176,7 +1187,7 @@ struct ChatAvatarTests {
                                   opacity: CGFloat = 1, interruptedFrame: Bool = false,
                                   backing: (gray: CGFloat, alpha: CGFloat, y: CGFloat)? = nil,
                                   lowerShadow: (y: CGFloat, color: CGColor)? = nil,
-                                  cornerDetail: CGRect? = nil) throws {
+                                  transitionX: CGFloat? = nil, cornerDetail: CGRect? = nil) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -1208,9 +1219,9 @@ struct ChatAvatarTests {
             c.restoreGState()
         }
         if let shadow {
-            func cast(_ color: CGColor, in clip: CGRect? = nil) {
+            func cast(_ color: CGColor, in clip: [CGRect] = []) {
                 c.saveGState()
-                if let clip { c.clip(to: clip) }
+                if !clip.isEmpty { c.clip(to: clip) }
                 inLayer {
                     c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur, color: color)
                     c.addPath(outline)
@@ -1221,8 +1232,15 @@ struct ChatAvatarTests {
             let black = CGColor(gray: 0, alpha: shadow.alpha)
             if let lowerShadow {
                 let split = canvas.divided(atDistance: lowerShadow.y - canvas.minY, from: .minYEdge)
-                cast(black, in: split.slice)
-                cast(lowerShadow.color, in: split.remainder)
+                if let transitionX {
+                    let row = split.remainder.divided(atDistance: 1 / factor, from: .minYEdge)
+                    let halves = row.slice.divided(atDistance: transitionX - canvas.minX, from: .minXEdge)
+                    cast(black, in: [split.slice, halves.slice])
+                    cast(lowerShadow.color, in: [halves.remainder, row.remainder])
+                } else {
+                    cast(black, in: [split.slice])
+                    cast(lowerShadow.color, in: [split.remainder])
+                }
             } else {
                 cast(black)
             }
@@ -1304,6 +1322,7 @@ struct ChatAvatarTests {
         let sample = "dark=\(dark) scale=\(scale) inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
             + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
             + " backing=\(String(describing: backing)) lowerShadow=\(String(describing: lowerShadow))"
+            + " transitionX=\(String(describing: transitionX))"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
