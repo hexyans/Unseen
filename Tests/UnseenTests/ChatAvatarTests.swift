@@ -179,16 +179,25 @@ struct ChatAvatarTests {
     @Test(arguments: [true, false])
     func croppedPortraitOutsideTheMiddleOfAShortRow(incoming: Bool) throws {
         func check(width: Int, height: Int, face: CGRect, message: CGRect,
-                   horizontal: Bool = false, vertical: Bool = false, panel: Bool = false) throws {
+                   horizontal: Bool = false, vertical: Bool = false, panel: Bool = false,
+                   shadow: Bool = false, opacity: CGFloat = 1) throws {
             let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                 bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             c.translateBy(x: 0, y: CGFloat(height))
             c.scaleBy(x: 1, y: -1)
-            for x in 0..<width {
-                let fade = horizontal ? min(x, width - 1 - x) / 4 : 0
-                c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
-                c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            if shadow {
+                for y in 0..<height {
+                    let fade = min(3, y, height - 1 - y)
+                    c.setFillColor(gray: 0, alpha: CGFloat(30 + fade) / 255)
+                    c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+                }
+            } else {
+                for x in 0..<width {
+                    let fade = horizontal ? min(x, width - 1 - x) / 4 : 0
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                    c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                }
             }
             if vertical {
                 let colors = [0, 0.08, 0].map { CGColor(gray: 0.3, alpha: $0) }
@@ -197,13 +206,13 @@ struct ChatAvatarTests {
             }
             if panel {
                 c.setFillColor(gray: 0.5, alpha: 0.8)
-                c.fill(CGRect(x: 0, y: 8, width: width, height: 48))
+                c.fill(CGRect(x: 0, y: (height - 48) / 2, width: width, height: 48))
             }
             func placed(_ box: CGRect) -> CGRect {
                 incoming ? box : box.offsetBy(dx: CGFloat(width) - box.maxX - box.minX, dy: 0)
             }
             let avatar = placed(face), bubble = placed(message)
-            c.setFillColor(gray: 0.8, alpha: 1)
+            c.setFillColor(gray: 0.8, alpha: opacity)
             c.fill([avatar, bubble])
             let image = try #require(c.makeImage())
             let word = placed(CGRect(x: message.minX + 11, y: message.midY - 7, width: 30, height: 14))
@@ -230,6 +239,21 @@ struct ChatAvatarTests {
         // A real pane can be barely taller than its contents.
         try check(width: 320, height: 64, face: CGRect(x: 16, y: 10, width: 44, height: 44),
                   message: CGRect(x: 72, y: 10, width: 120, height: 44), panel: true)
+        try check(width: 320, height: 60, face: CGRect(x: 16, y: 7, width: 46, height: 46),
+                  message: CGRect(x: 74, y: 7, width: 120, height: 46), panel: true, shadow: true)
+        // Neither the image edge nor the center ray has to cross the portrait.
+        try check(width: 240, height: 80, face: CGRect(x: 1, y: 18, width: 12, height: 44),
+                  message: CGRect(x: 17, y: 18, width: 205, height: 44))
+        try check(width: 240, height: 64, face: CGRect(x: 2, y: 10, width: 8, height: 44),
+                  message: CGRect(x: 14, y: 10, width: 212, height: 44))
+        try check(width: 480, height: 96, face: CGRect(x: 60, y: 2, width: 44, height: 44),
+                  message: CGRect(x: 110, y: 24, width: 350, height: 48), horizontal: true)
+        // With translucent content a drop in alpha still reveals the gap.
+        for y in [20, 24] {
+            try check(width: 240, height: 96, face: CGRect(x: 0, y: 0, width: 8, height: 44),
+                      message: CGRect(x: 12, y: y, width: 212, height: 48),
+                      horizontal: true, vertical: true, opacity: 0.2)
+        }
     }
 
     @Test func faintOutlineOnDarkChatBackground() throws {
@@ -378,6 +402,17 @@ struct ChatAvatarTests {
         try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
                              shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
                              interruptedFrame: true, lowerShadow: (487.5, CGColor(gray: 1, alpha: 0.63)))
+    }
+
+    @Test(arguments: [1, 2])
+    func brightShadowAboveTheFrameKeepsTheTopPortraitSeparate(scale: Int) throws {
+        // A bright pixel in a rounded corner and a faint seam at the
+        // sidebar divider can each interrupt the horizontal frame.
+        for alpha in [128, 161, 190] {
+            try checkCroppedList(dark: false, scale: scale, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (-17, CGColor(gray: 1, alpha: CGFloat(alpha) / 255)))
+        }
     }
 
     @Test func shadowStripeDoesNotJoinTheBottomCornerToTheLastContact() throws {

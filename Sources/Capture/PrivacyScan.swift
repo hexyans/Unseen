@@ -318,17 +318,28 @@ enum PrivacyScan {
             xMargins = margins(length: w, step: 1, across: h, stride: w,
                                matching: yMargins.paired ? yMargins.leading : 0)
         }
-        // In a short strip the middle scan can miss an offset portrait.
-        // Check the outer half of the proposed padding for substantial
-        // content, tolerating small badges that straddle a real frame.
+        // A shadow gains opacity toward the window. A distinct fall in
+        // opacity before the boundary can be the far side of an avatar.
+        // Allow two steps of antialiasing at the alpha edge threshold.
+        func fallsInward(_ outer: UInt8, _ inner: UInt8) -> Bool {
+            Int(outer) - Int(inner) > 16
+        }
+        // The middle scan can pass above or below an offset portrait.
+        // Check the sides of a wide crop for repeated edges, tolerating
+        // small badges and the antialiased edge of the frame itself.
         func containsContent(width: Int, start: Int, step: Int) -> Bool {
-            guard width > 1 else { return false }
-            var count = 0
+            let span = width > 0 ? width : margin(from: (h / 2) * w + start, toward: step, limit: w / 4).width
+            guard span > 1 else { return false }
+            var rows = 0
             for y in 0..<h {
                 let edge = y * w + start
-                if (0...(width / 2)).contains(where: { bytes[4 * (edge + $0 * step) + 3] >= 192 }) {
-                    count += 1
-                    if count > h / 12 { return true }
+                for x in 0..<(span - 1) {
+                    let p = 4 * (edge + x * step) + 3
+                    if fallsInward(bytes[p], bytes[p + 4 * step]) {
+                        rows += 1
+                        if rows > h / 12 { return true }
+                        break
+                    }
                 }
             }
             return false
@@ -357,30 +368,60 @@ enum PrivacyScan {
                 guard offset > 0, offset <= leading || length - offset <= trailing else { return .interior }
                 let fromStart = offset <= length / 2
                 let boundary = fromStart ? padding.leading : length - padding.trailing
-                // Badges can interrupt a border. On a wide crop even one
-                // clear pixel may separate a long message from its portrait.
-                var allowedGaps = horizontal && length < across ? 0 : span / 40
                 let first = offset * step
                 let last = first + (across - 1) * stride
-                // A crop can leave only a few pixels of a portrait. When
-                // content reaches that edge, check all the way to the cut.
-                func reachesEdge(_ i: Int, margin: Int) -> Bool {
-                    horizontal && margin == 0 && (bytes[4*i+3] >= 128 || bytes[4*(i-step)+3] >= 128)
-                }
-                let begin = reachesEdge(first, margin: ends.leading) ? 0 : middle.lowerBound
-                let end = reachesEdge(last, margin: ends.trailing) ? across - 1 : middle.upperBound
-                for position in begin...end {
-                    let sample = offset * step + position * stride
-                    if different(4 * sample, 4 * (sample - step)) { continue }
-                    // A blended edge can split its contrast across two
-                    // steps, neither of which meets the single-step threshold.
-                    if paired && offset == boundary {
-                        let outside = fromStart ? sample - step : sample
-                        let inward = fromStart ? step : -step
-                        if different(4 * outside, 4 * (outside + 2 * inward)) { continue }
+                // Near the measured frame, two pixels of antialiasing can
+                // hide the seam between a translucent pane and its shadow.
+                // Only use weaker contrast if the shadow fades outside it.
+                let distance = fromStart ? offset : length - offset
+                let aligned = plausibleFrame && ends.paired && abs(distance - ends.leading) <= 1
+                let outward = fromStart ? -step : step
+                let anchor = first + (across / 2) * stride + (fromStart ? -step : 0)
+                let fading = distance > 2 && (aligned || (paired && abs(offset - boundary) <= 1))
+                    && fallsInward(bytes[4 * (anchor + outward) + 3],
+                                   bytes[4 * (anchor + outward * min(distance - 1, 16)) + 3])
+                func hasEdge(_ position: Int) -> Bool {
+                    let sample = first + position * stride
+                    if different(4 * sample, 4 * (sample - step)) { return true }
+                    guard (paired && offset == boundary) || fading else { return false }
+                    let outside = fromStart ? sample - step : sample
+                    let inside = outside - 2 * outward
+                    guard fading else { return different(4 * outside, 4 * inside) }
+                    return (0..<4).contains { channel in
+                        let value = Int(bytes[4 * inside + channel])
+                        return abs(Int(bytes[4 * outside + channel]) - value) > colorTolerance / 2
+                            || abs(Int(bytes[4 * (outside + outward) + channel]) - value) > colorTolerance / 2
                     }
+                }
+                // Badges can interrupt a border. On a wide crop even one
+                // clear pixel may separate a long message from its portrait.
+                let wide = horizontal && length < across
+                var allowedGaps = wide ? 0 : span / 40
+                for position in middle where !hasEdge(position) {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
+                }
+                // Extend a continuous row to any content near the cut,
+                // including a small translucent sliver of a portrait.
+                if wide {
+                    func opacity(_ position: Int) -> UInt8 {
+                        let i = first + position * stride
+                        return max(bytes[4 * i + 3], bytes[4 * (i - step) + 3])
+                    }
+                    func hasContent(_ position: Int) -> Bool {
+                        let alpha = opacity(position)
+                        let inward = position < across / 2 ? 1 : -1
+                        if alpha >= 128 { return true }
+                        // Ignore isolated bright pixels in a rounded corner.
+                        let outside = position - 2 * inward
+                        guard (0..<across).contains(outside) else { return false }
+                        let tile = min(alpha, opacity(outside), opacity(position - inward))
+                        return fallsInward(tile, max(opacity(position + inward), opacity(position + 2 * inward)))
+                    }
+                    if let start = (0..<middle.lowerBound).first(where: hasContent),
+                       !(start..<middle.lowerBound).allSatisfy(hasEdge) { return .interior }
+                    if let end = ((middle.upperBound + 1)..<across).last(where: hasContent),
+                       !((middle.upperBound + 1)...end).allSatisfy(hasEdge) { return .interior }
                 }
                 if paired && abs(offset - boundary) <= 1 { return .frame }
                 // Only trust a vertical edge away from matching margins
@@ -425,11 +466,6 @@ enum PrivacyScan {
             return result
         }
         let frameRows = frameEdges(length: h, step: w, across: w, stride: 1, padding: yMargins, ends: xMargins)
-        // A centered message also has equal top and bottom margins. Check
-        // continuity before shortening the pane or treating the sides of
-        // the message as the vertical edges of a window.
-        let framed = yMargins.paired && frameRows[yMargins.leading] == .frame
-            && frameRows[h - yMargins.trailing] == .frame
         let frameColumns = frameEdges(length: w, step: 1, across: h, stride: w, padding: xMargins, ends: yMargins,
                                       checkCorners: frameRows.contains(.frame))
         func shadowEdge(_ i: Int, step: Int, offset: Int, length: Int, edge: Edge) -> Bool {
@@ -471,8 +507,13 @@ enum PrivacyScan {
         // The divider and a selected row can outline the whole contact
         // pane. Measure full height without the transparent window padding.
         let visibleHeight = lastVisible < firstVisible ? h : lastVisible - firstVisible + 1
-        let paneHeight = h - yMargins.leading - yMargins.trailing
-        let dividers = verticalSupport.indices.filter { verticalSupport[$0] > h / 3 }
+        // A translucent sidebar can match the shadow between portraits.
+        // A shorter run counts only at a confirmed, paired frame boundary.
+        let dividers = verticalSupport.indices.filter { x in
+            if verticalSupport[x] > h / 3 { return true }
+            return xMargins.paired && (x == xMargins.leading || x == w - xMargins.trailing)
+                && frameColumns[x] == .frame && verticalSupport[x] > h / 16
+        }
         // Detach a clipped avatar from the window frame, preserving interior dividers
         // connected to highlighted rows. In a short crop the avatar itself can span a
         // third of the image. Only split near-full-height opaque edges here.
@@ -542,10 +583,6 @@ enum PrivacyScan {
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < visibleHeight * 9 / 10 else { continue }
-            // A portrait can fill most of a compact pane. Only remove
-            // outlines running all the way from one border to the other.
-            if framed, dy >= paneHeight * 9 / 10,
-               y0 <= yMargins.leading + 1, y1 >= h - yMargins.trailing - 1 { continue }
             boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                                 width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
         }
