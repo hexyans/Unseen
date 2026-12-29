@@ -154,32 +154,73 @@ struct ChatAvatarTests {
         // vertical edges, including the space between them, are still visible.
         func check(inset: Int, slope: Int, opacity: CGFloat) throws {
             let height = 44 + 2 * inset
-            let c = try #require(CGContext(data: nil, width: 320 * scale, height: height * scale,
-                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
-            c.concatenate(pixels)
-            for y in 0..<height {
-                let fade = CGFloat(slope * min(y, height - 1 - y, inset + 1))
-                c.setFillColor(gray: 0.2 + min(0.5, fade / 140), alpha: (50 + fade) / 255)
-                c.fill(CGRect(x: 0, y: y, width: 320, height: 1))
-            }
-            let colors = [0.0, 0.14, 0.14, 0.0].map { CGColor(gray: 0.3, alpha: $0) }
-            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray,
-                                               locations: [0, 0.0625, 0.9375, 1]))
-            c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 320, y: 0), options: [])
             let avatar = CGRect(x: incoming ? inset : 276 - inset, y: inset, width: 44, height: 44)
             let reply = CGRect(x: incoming ? inset + 58 : inset, y: inset, width: 262 - 2 * inset, height: 44)
-            c.setFillColor(gray: 0.97, alpha: opacity)
-            c.fill([avatar, reply])
-            let image = try #require(c.makeImage())
-            let regions = PrivacyScan.chatRegions(image, lines: [])
-            #expect(regions.count == 1)
-            #expect(regions.first?.contains(avatar.applying(pixels)) == true)
-            #expect(!regions.contains { $0.intersects(reply.applying(pixels)) })
+            try checkShadedRow(width: 320, height: height, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.97, opacity: opacity, shade: 0.14, margin: 20) { y in
+                let fade = CGFloat(slope * min(y, height - 1 - y, inset + 1))
+                return (0.2 + min(0.5, fade / 140), (50 + fade) / 255)
+            }
         }
         try check(inset: 8, slope: 4, opacity: 0.1)
         if !incoming && scale == 2 { try check(inset: 14, slope: 5, opacity: 0.05) }
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func gapOutsideTheMiddleStrip(incoming: Bool, scale: Int) throws {
+        // The space next to the avatar can be wholly outside the center
+        // strip, or straddle the cutoff with just one edge inside it.
+        func check(width: Int, inset: Int, tileWidth: Int, tileHeight: Int, gap: Int,
+                   base: Int, slope: Int, shade: CGFloat, opacity: CGFloat) throws {
+            let height = tileHeight + 2 * inset
+            let offset = tileWidth + gap
+            let avatar = CGRect(x: incoming ? inset : width - inset - tileWidth,
+                                y: inset, width: tileWidth, height: tileHeight)
+            let reply = CGRect(x: incoming ? inset + offset : inset, y: inset,
+                               width: width - inset * 2 - offset, height: tileHeight)
+            let gray: CGFloat = opacity == 1 ? 0.8 : 0.97
+            try checkShadedRow(width: width, height: height, scale: scale, avatar: avatar, reply: reply,
+                               gray: gray, opacity: opacity, shade: shade, margin: inset) { y in
+                let fade = slope * min(y, height - 1 - y, inset + 1)
+                return (0.3, CGFloat(base + fade) / 255)
+            }
+        }
+
+        if incoming {
+            for opacity in [1.0, 0.06, 0.08] {
+                try check(width: 240, inset: 10, tileWidth: 8, tileHeight: 44, gap: 4,
+                          base: 50, slope: 4, shade: 0.1, opacity: opacity)
+            }
+        }
+        try check(width: 320, inset: 38, tileWidth: 24, tileHeight: 24, gap: 2,
+                  base: 32, slope: 2, shade: 0.09, opacity: 1)
+    }
+
+    private func checkShadedRow(width: Int, height: Int, scale: Int, avatar: CGRect, reply: CGRect,
+                                gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int,
+                                background: (Int) -> (gray: CGFloat, alpha: CGFloat)) throws {
+        let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+        c.concatenate(pixels)
+        for y in 0..<height {
+            let color = background(y)
+            c.setFillColor(gray: color.gray, alpha: color.alpha)
+            c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+        }
+        let colors = [0, shade, shade, 0].map { CGColor(gray: 0.3, alpha: $0) }
+        let stop = CGFloat(margin) / CGFloat(width)
+        let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray,
+                                           locations: [0, stop, 1 - stop, 1]))
+        c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+        c.setFillColor(gray: gray, alpha: opacity)
+        c.fill([avatar, reply])
+        let image = try #require(c.makeImage())
+        let regions = PrivacyScan.chatRegions(image, lines: [])
+        #expect(regions.count == 1)
+        #expect(regions.first?.contains(avatar.applying(pixels)) == true)
+        #expect(!regions.contains { $0.intersects(reply.applying(pixels)) })
     }
 
     @Test(arguments: [true, false])

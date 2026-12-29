@@ -389,9 +389,20 @@ enum PrivacyScan {
                     let inside = fromStart ? first + step : first - 2 * step
                     func vertical(_ x: Int) -> Bool {
                         let i = inside + x * stride
-                        return x > 0 && different(4 * i, 4 * (i - stride))
+                        guard different(4 * i, 4 * (i - stride)) else { return false }
+                        if middle.contains(x) { return true }
+                        // Exclude the curved part of the frame. A straight
+                        // edge continues past the antialiased corner.
+                        let deeper = i - 3 * outward
+                        return different(4 * deeper, 4 * (deeper - stride))
                     }
-                    guard let start = middle.first(where: vertical), let end = middle.last(where: vertical) else {
+                    // A clipped avatar and the gap beside it can both fall
+                    // outside the middle strip. Stay inside the side margins.
+                    // The first blended pixel on either side can itself
+                    // be part of a shadow, even along a straight frame.
+                    guard span > 3 else { return 0..<0 }
+                    let pane = (ends.leading + 2)..<(across - ends.trailing - 1)
+                    guard let start = pane.first(where: vertical), let end = pane.last(where: vertical) else {
                         return 0..<0
                     }
                     // A single blended column is still one vertical edge.
@@ -415,7 +426,10 @@ enum PrivacyScan {
                 // clear pixel may separate a long message from its portrait.
                 let wide = horizontal && length < across
                 var allowedGaps = wide ? 0 : span / 40
-                for position in middle where !hasEdge(position) {
+                let checked = wide && aligned && !betweenEdges.isEmpty
+                    ? min(middle.lowerBound, betweenEdges.lowerBound)...max(middle.upperBound, betweenEdges.upperBound - 1)
+                    : middle
+                for position in checked where !hasEdge(position) {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
@@ -436,10 +450,10 @@ enum PrivacyScan {
                         let tile = min(alpha, opacity(outside), opacity(position - inward))
                         return fallsInward(tile, max(opacity(position + inward), opacity(position + 2 * inward)))
                     }
-                    if let start = (0..<middle.lowerBound).first(where: hasContent),
-                       !(start..<middle.lowerBound).allSatisfy(hasEdge) { return .interior }
-                    if let end = ((middle.upperBound + 1)..<across).last(where: hasContent),
-                       !((middle.upperBound + 1)...end).allSatisfy(hasEdge) { return .interior }
+                    if let start = (0..<checked.lowerBound).first(where: hasContent),
+                       !(start..<checked.lowerBound).allSatisfy(hasEdge) { return .interior }
+                    if let end = ((checked.upperBound + 1)..<across).last(where: hasContent),
+                       !((checked.upperBound + 1)...end).allSatisfy(hasEdge) { return .interior }
                 }
                 if paired && abs(offset - boundary) <= 1 { return .frame }
                 // Only trust a vertical edge away from matching margins
