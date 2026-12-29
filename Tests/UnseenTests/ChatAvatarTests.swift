@@ -603,6 +603,44 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test func isolatedStepsDoNotEstablishAWindowCorner() throws {
+        let width = 800, height = 320
+        let face = CGRect(x: 2, y: 140, width: 5, height: 44)
+        for vertical in [false, true] {
+            let c = try gradientPane(width: width, height: height) { x, y in
+                let base = [32, 36, 43, 46][min(3, x)]
+                return base + (vertical ? 2 * min(y, 6) : 0)
+            }
+            func mark(_ x: Int, _ y: Int, _ alpha: Int) {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
+                c.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+            // A sharp edge at the far side lines up with the portrait.
+            for y in 0..<height {
+                mark(width - 3, y, 46 + (vertical ? 2 * min(y, height - 1 - y, 6) : 0))
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            if vertical {
+                // A local dip followed by a rise moves the detectable
+                // edge outward by one column without a horizontal frame.
+                mark(2, 6, 50)
+                mark(2, 7, 56)
+            } else {
+                // One pixel at the portrait can look like a turn.
+                mark(3, 139, 52)
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                mark(3, 139, 46)
+                // A pair of specks can make the same turn far away.
+                mark(2, 5, 44)
+                mark(3, 6, 52)
+            }
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            c.clear(CGRect(x: 2, y: 0, width: width - 4, height: 2))
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
     @Test func offsetContactsDoNotFormOneCorner() throws {
         // Two straight segments a column apart have a clear gap between
         // them. Their separate ends cannot establish a window corner.

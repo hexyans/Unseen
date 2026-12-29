@@ -566,6 +566,7 @@ enum PrivacyScan {
                     result[i] = .frame
                 }
             }
+            let cornerWidth = 4
             if !horizontal {
                 for offset in result.indices where result[offset] == .frame {
                     let fromStart = offset <= length / 2
@@ -576,28 +577,52 @@ enum PrivacyScan {
                     let depth = fromStart ? padding.leading : padding.trailing
                     let boundary = fromStart ? depth : length - depth
                     let column = depth > 0 && abs(offset - boundary) <= 1 ? boundary : offset
+                    let border = column + (fromStart ? 0 : -1)
+                    let inside = border - outward * cornerWidth
+                    let center = length / 2
+                    let first = ends.leading, last = across - ends.trailing - 1
                     var wasDirect: Bool?
                     var gaps = 0, startsAtEdge = false
-                    for y in ends.leading..<(across - ends.trailing) {
-                        let i = column + y * stride + (fromStart ? 0 : -1)
+                    var top: Int?, bottom: Int?
+                    for y in first...last {
+                        let i = border + y * stride
                         let direct = different(4 * i, 4 * (i + outward))
                         guard direct || different(4 * i, 4 * (i - outward)) else {
                             wasDirect = nil
                             gaps += 1
                             continue
                         }
-                        if y == ends.leading { startsAtEdge = true }
-                        // At a corner the edge shifts by one column on
-                        // adjacent rows. Two separate tiles cannot prove a turn.
-                        if let wasDirect, wasDirect != direct {
-                            gaps = 0
-                            break
-                        }
+                        if y == first { startsAtEdge = true }
+                        // At a rounded corner the edge moves inward near
+                        // the cut. Follow the shift on adjacent rows only.
+                        let shifted = wasDirect == !direct
                         wasDirect = direct
+                        guard shifted, direct ? y <= middle.lowerBound : y >= middle.upperBound else { continue }
+                        let row = direct ? y - 1 : y
+                        // The window continues across the row beyond the
+                        // corner strip. A speck or a short stroke does not.
+                        let turn = border + row * stride
+                        guard different(4 * turn, 4 * (inside + row * stride)),
+                              different(4 * turn, 4 * (center + row * stride)) else { continue }
+                        if direct { top = row } else if bottom == nil { bottom = row }
                     }
-                    // A straight edge surrounded by gaps on both ends
-                    // can be a single tile, even if it nearly fills the crop.
-                    if gaps > span / 16 || (gaps > 0 && !startsAtEdge && wasDirect == nil) {
+                    // An isolated tile can almost fill a short crop.
+                    guard gaps > span / 16 || (gaps > 0 && !startsAtEdge && wasDirect == nil) else { continue }
+                    // Confirm a horizontal edge near the side and at the
+                    // middle. Checking the innermost turn at each end keeps
+                    // the scan linear even on alternating columns.
+                    func corner(_ row: Int?, fromTop: Bool) -> Bool {
+                        guard let row else { return false }
+                        func crosses(_ x: Int, to stop: Int) -> Bool {
+                            (min(row, stop)..<max(row, stop)).contains { y in
+                                let j = x + y * stride
+                                return different(4 * j, 4 * (j + stride))
+                            }
+                        }
+                        return crosses(inside, to: fromTop ? first : last)
+                            && crosses(center, to: fromTop ? 0 : across - 1)
+                    }
+                    if !corner(top, fromTop: true) && !corner(bottom, fromTop: false) {
                         result[offset] = .interior
                     }
                 }
@@ -610,7 +635,7 @@ enum PrivacyScan {
                 // change in shadow color can join it into a false portrait.
                 let outside = index - inward
                 if result.indices.contains(outside), result[outside] == .interior { result[outside] = .corner }
-                for k in 1...4 {
+                for k in 1...cornerWidth {
                     let inside = index + k * inward
                     guard result.indices.contains(inside), result[inside] == .interior else { break }
                     result[inside] = .corner
