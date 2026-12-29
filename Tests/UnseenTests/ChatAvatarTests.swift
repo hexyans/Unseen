@@ -545,12 +545,135 @@ struct ChatAvatarTests {
         }
         let first = CGRect(x: 17, y: 20, width: 5, height: 44)
         let faces = [first, first.offsetBy(dx: 0, dy: 225)]
-        let names = faces.map { CGRect(x: 36, y: $0.minY + 3, width: 84, height: 14) }
-        let previews = faces.map { CGRect(x: 36, y: $0.minY + 30, width: 110, height: 12) }
         draw(faces)
-        let image = try #require(c.makeImage())
+        checkContactMasks(in: try #require(c.makeImage()), faces: faces)
+        // The name and preview remain visible when all three horizontal
+        // probes through the pane would hit a portrait.
+        let rows = [60, 140, 220].map { CGRect(x: 17, y: $0, width: 5, height: 44) }
+        draw(rows)
+        checkContactMasks(in: try #require(c.makeImage()), faces: rows)
+        let short = try #require(c.makeImage()?.cropping(to: CGRect(x: 0, y: 44, width: width, height: 76)))
+        checkContactMasks(in: short, faces: [rows[0].offsetBy(dx: 0, dy: -44)])
+    }
+
+    @Test func croppedContactOnAGradualFade() throws {
+        // Both margins appear equal at the portrait. A two-pixel gradient
+        // is enough to suggest a frame even without a sharp border.
+        let width = 800, height = 320
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        for inset in 1...3 {
+            for step in [4, 5, 6] {
+                for x in 0..<width {
+                    let level = x < width - inset ? min(x, inset + 1) : width - 1 - x
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(32 + step * level) / 255)
+                    c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                }
+                let face = CGRect(x: inset, y: 140, width: 5, height: 44)
+                c.setFillColor(gray: 0.8, alpha: 1)
+                c.fill(face)
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            }
+        }
+    }
+
+    private func gradientPane(width: Int, height: Int, gray: CGFloat = 0.3,
+                              alpha: (Int, Int) -> Int) throws -> CGContext {
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        // A uniform middle and up to 16 columns of tint on each side.
+        for y in 0..<height {
+            let v = min(y, height - 1 - y, 16)
+            c.setFillColor(gray: gray, alpha: CGFloat(alpha(16, v)) / 255)
+            c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            for x in 0..<16 {
+                c.setFillColor(gray: gray, alpha: CGFloat(alpha(x, v)) / 255)
+                c.fill([CGRect(x: x, y: y, width: 1, height: 1),
+                        CGRect(x: width - 1 - x, y: y, width: 1, height: 1)])
+            }
+        }
+        return c
+    }
+
+    @Test func contactsOnAVerticalFade() throws {
+        // The fade crosses the top of the first portrait. In the second
+        // image, trimming just the ends of the divider joins it to the face.
+        for narrow in [true, false] {
+            let c = try gradientPane(width: narrow ? 320 : 344, height: narrow ? 186 : 96) { x, y in
+                if narrow { return x < 12 ? 32 + 2 * x : 92 + 2 * y }
+                return (x < 16 ? 38 + 5 * x : 128) + 5 * y
+            }
+            let face = narrow ? CGRect(x: 15, y: 12, width: 5, height: 37)
+                              : CGRect(x: 17, y: 12, width: 44, height: 44)
+            let name = CGRect(x: face.maxX + 10, y: 15, width: 68, height: 13)
+            let preview = CGRect(x: name.minX, y: face.maxY - 14, width: 108, height: 11)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([face, name, preview])
+            let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: [name, preview])
+            #expect(masks.count == 2)
+            #expect(masks.contains { $0.contains(face) })
+            #expect(masks.contains { $0.contains(name) })
+            #expect(!masks.contains { $0.intersects(preview) })
+        }
+    }
+
+    @Test func twoLinesInOneBubbleAcrossAFade() throws {
+        // Splitting the bubble horizontally makes its first line look like a sender.
+        let c = try gradientPane(width: 260, height: 160) { x, y in x < 16 ? 32 + x : 64 + 5 * y }
+        let face = CGRect(x: 17, y: 1, width: 6, height: 44)
+        let bubble = CGRect(x: 33, y: 3, width: 126, height: 44)
+        let text = [CGRect(x: 41, y: 6, width: 76, height: 9), CGRect(x: 41, y: 23, width: 96, height: 9)]
+        c.setBlendMode(.normal)
+        c.setFillColor(gray: 0.8, alpha: 192.0 / 255)
+        c.fill([face, bubble])
+        c.setFillColor(gray: 0.15, alpha: 1)
+        c.fill(text)
+        for lines in [[], text] {
+            try checkPortraits(in: c, avatars: [face], reply: bubble, lines: lines)
+        }
+    }
+
+    @Test func curvedPortraitBesideTranslucentBorder() throws {
+        let c = try gradientPane(width: 480, height: 212, gray: 0.8) { x, _ in x < 4 ? 24 + 2 * x : 96 }
+        let face = CGRect(x: 431, y: 24, width: 44, height: 44)
+        let reply = CGRect(x: 291, y: 24, width: 126, height: 44)
+        c.setFillColor(gray: 0.78, alpha: 1)
+        c.addPath(CGPath(roundedRect: face, cornerWidth: 19, cornerHeight: 19, transform: nil))
+        c.fillPath()
+        c.fill(reply)
+        try checkPortraits(in: c, avatars: [face], reply: reply)
+    }
+
+    @Test func nicknameAboveBubbleMeetingSecondBorder() throws {
+        let c = try gradientPane(width: 240, height: 240) { x, _ in
+            x == 0 ? 32 : (x == 1 ? 78 : 86 + min(2, x - 2) * 4)
+        }
+        let face = CGRect(x: 5, y: 8, width: 44, height: 44)
+        let name = CGRect(x: 57, y: 10, width: 68, height: 12)
+        let bubble = CGRect(x: 57, y: 33, width: 182, height: 44)
+        let text = CGRect(x: 65, y: 48, width: 76, height: 14)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill([face, name])
+        c.addPath(CGPath(roundedRect: bubble, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        c.setFillColor(gray: 0.15, alpha: 1)
+        c.fill(text)
+        try checkPortraits(in: c, avatars: [face, name], reply: bubble, lines: [name, text])
+    }
+
+    private func checkContactMasks(in image: CGImage, faces: [CGRect]) {
+        let names = faces.map { CGRect(x: $0.maxX + 14, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = faces.map { CGRect(x: $0.maxX + 14, y: $0.minY + 30, width: 110, height: 12) }
         let masks = PrivacyScan.chatRegions(image, lines: names + previews)
-        #expect(masks.count == 4)
+        #expect(masks.count == faces.count * 2)
         for box in faces + names {
             #expect(masks.contains { $0.contains(box) })
         }
