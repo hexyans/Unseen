@@ -344,44 +344,56 @@ enum PrivacyScan {
             }
             return false
         }
-        // A portrait beside a long reply can mimic all four sides of a
-        // window. In a single row the gap between them runs through to
-        // the background, with no border crossing it even at the ends.
+        // The gap between a portrait and a reply separates their edges.
+        // Check several rows because the reply can be offset and the
+        // portrait may have rounded corners. Ignore stray text at the ends.
         func separateTiles() -> Bool {
             guard h > 4 else { return false }
             func vertical(_ x: Int, _ y: Int) -> Bool {
                 let i = 4 * (x + w * y)
                 return different(i, i - 4)
             }
-            func clearEnd(_ y: Int) -> Bool {
-                let inset = max(1, w / 10)
-                return !(inset...(w - inset)).contains { vertical($0, y) }
-            }
-            guard clearEnd(0) || clearEnd(h - 1) else { return false }
+            let top = max(h / 8, yMargins.leading)
+            let bottom = h - max(h / 8, yMargins.trailing)
             func openColumn(_ x: Int) -> Bool {
-                for y in 1..<h {
-                    let i = 4 * (x + w * y)
-                    if different(i, i - 4 * w) { return false }
+                func crosses(_ column: Int, _ y: Int) -> Bool {
+                    let i = 4 * (column + w * y)
+                    return different(i, i - 4 * w)
+                }
+                for y in 1..<h where crosses(x, y) {
+                    // A remnant at the edge of a crop is local. A window
+                    // border continues across the rest of the image.
+                    if (top...bottom).contains(y)
+                        || (crosses(w / 4, y) && crosses(w - w / 4, y)) { return false }
                 }
                 return true
             }
-            // Repeated contacts can leave an open column too. Require
-            // just one run of vertical contrast on each side of the gap.
-            func singleRun(_ x: Int) -> Bool {
-                var last = -1
-                for y in 0..<h where vertical(x, y) {
-                    if last >= 0 && y > last + 1 { return false }
+            // Contacts in a list can also leave open columns, but their
+            // edges repeat. Ignore short strokes when counting runs.
+            func repeated(_ x: Int) -> Bool {
+                let threshold = max(8, h / 16)
+                var length = 0, last = -1
+                for y in yMargins.leading..<(h - yMargins.trailing) {
+                    length = vertical(x, y) ? length + 1 : 0
+                    guard length >= threshold else { continue }
+                    if last >= 0 && y - last > threshold * 2 { return true }
                     last = y
                 }
-                return true
+                return false
             }
-            var previous = 0, found = false
-            for x in 1..<w where vertical(x, h / 2) {
-                defer { previous = x }
-                guard previous > xMargins.leading, x < w - xMargins.trailing, x - previous > 1,
-                      openColumn((previous + x) / 2) else { continue }
-                guard !found, singleRun(previous), singleRun(x) else { return false }
-                found = true
+            // An offset portrait can fall outside the middle scan.
+            // A longer margin may reach its reply on the opposite side.
+            let inset = min(xMargins.leading, xMargins.trailing)
+            var found = false
+            for y in [h / 2, h / 3, h - h / 3] {
+                var previous = 0
+                for x in 1..<w where vertical(x, y) {
+                    defer { previous = x }
+                    guard previous > inset, x < w - inset, x - previous > 1,
+                          openColumn((previous + x) / 2) else { continue }
+                    if repeated(previous) || repeated(x) { return false }
+                    found = true
+                }
             }
             return found
         }

@@ -200,6 +200,42 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test(arguments: [true, false], [1, 2])
+    func roundPortraitBesideAnOffsetReply(incoming: Bool, scale: Int) throws {
+        // The interior of a circle is not another gap. Its curved rim
+        // can cross the same column twice near the side of the crop.
+        let avatar = CGRect(x: incoming ? 4 : 292, y: 9, width: 24, height: 24)
+        let reply = CGRect(x: incoming ? 31 : 4, y: 10, width: 285, height: 24)
+        try checkShadedRow(width: 320, height: 40, scale: scale, avatar: avatar, reply: reply,
+                           gray: 0.97, opacity: 1, shade: 0.12, margin: 4, radius: 12) { _ in
+            (0.18, 50.0 / 255)
+        }
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func neighbouringTextBesideASingleReply(incoming: Bool, scale: Int) throws {
+        // A timestamp adds a second gap. Fragments from adjacent rows
+        // can also reach the crop on either side of the relevant gap.
+        let avatar = CGRect(x: incoming ? 38 : 258, y: 38, width: 24, height: 24)
+        func check(replyWidth: Int, marks: [CGRect]) throws {
+            let reply = CGRect(x: incoming ? 64 : 256 - replyWidth, y: 38, width: replyWidth, height: 24)
+            try checkShadedRow(width: 320, height: 100, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.8, opacity: 1, shade: 0.09, margin: 38, marks: marks) { y in
+                (0.3, CGFloat(32 + 2 * min(y, 99 - y, 39)) / 255)
+            }
+        }
+        for x in [100, incoming ? 62 : 256] {
+            for height in [3, 10, 16] {
+                let mark = CGRect(x: x, y: 0, width: 10, height: height)
+                try check(replyWidth: 218, marks: [mark, mark.offsetBy(dx: 0, dy: 100 - mark.height)])
+            }
+        }
+        for height in [6, 10] {
+            let time = CGRect(x: incoming ? 266 : 38, y: 50 - height / 2, width: 16, height: height)
+            try check(replyWidth: 180, marks: [time])
+        }
+    }
+
     @Test(arguments: [1, 2])
     func openColumnBetweenOffsetTiles(scale: Int) throws {
         // The reply is offset one point from the visible part of the portrait.
@@ -217,7 +253,7 @@ struct ChatAvatarTests {
 
     private func checkShadedRow(width: Int, height: Int, scale: Int, avatar: CGRect, reply: CGRect,
                                 gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int, radius: CGFloat = 0,
-                                text: CGRect? = nil,
+                                text: CGRect? = nil, marks: [CGRect] = [],
                                 background: (Int) -> (gray: CGFloat, alpha: CGFloat)) throws {
         let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -242,14 +278,17 @@ struct ChatAvatarTests {
         } else {
             c.fill([avatar, reply])
         }
+        if !marks.isEmpty { c.fill(marks) }
+        func imageRect(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: 0, dy: CGFloat(height) - 2 * rect.midY).applying(pixels)
+        }
         var labels = [CGRect]()
         if let text {
             c.setFillColor(gray: 0.05, alpha: 0.85)
             c.fill(text)
-            let line = text.offsetBy(dx: 0, dy: CGFloat(height) - 2 * text.midY)
-            labels.append(line.applying(pixels))
+            labels.append(imageRect(text))
         }
-        try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels), lines: labels)
+        try checkSinglePortrait(in: c, avatar: imageRect(avatar), reply: imageRect(reply), lines: labels)
     }
 
     @Test(arguments: [1, 2])
@@ -275,6 +314,9 @@ struct ChatAvatarTests {
                 }
                 c.setFillColor(gray: 0.8, alpha: 1)
                 c.fill([avatar, reply])
+                try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
+                let mark = CGRect(x: 100, y: 0, width: 10, height: 3)
+                c.fill([mark, mark.offsetBy(dx: 0, dy: CGFloat(height - 3))])
                 try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
             }
         }
