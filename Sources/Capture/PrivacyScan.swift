@@ -606,8 +606,16 @@ enum PrivacyScan {
                               different(4 * turn, 4 * (center + row * stride)) else { continue }
                         if direct { top = row } else if bottom == nil { bottom = row }
                     }
-                    // An isolated tile can almost fill a short crop.
-                    guard gaps > span / 16 || (gaps > 0 && !startsAtEdge && wasDirect == nil) else { continue }
+                    // A few missing rows are common near antialiased
+                    // corners. An interrupted side must still cover most
+                    // of the height, with a real turn at each open end.
+                    let endsAtEdge = wasDirect != nil
+                    let interrupted = gaps > span / 16
+                    guard interrupted || (!startsAtEdge && !endsAtEdge) else { continue }
+                    if gaps > span / 2 || (startsAtEdge && endsAtEdge) {
+                        result[offset] = .interior
+                        continue
+                    }
                     // Confirm a horizontal edge near the side and at the
                     // middle. Checking the innermost turn at each end keeps
                     // the scan linear even on alternating columns.
@@ -622,7 +630,19 @@ enum PrivacyScan {
                         return crosses(inside, to: fromTop ? first : last)
                             && crosses(center, to: fromTop ? 0 : across - 1)
                     }
-                    if !corner(top, fromTop: true) && !corner(bottom, fromTop: false) {
+                    // A title bar can turn just like the window itself.
+                    // Check for the shadow fading *outside* the side,
+                    // sampling within the measured span on each end.
+                    func outsideAlpha(_ y: Int) -> Int {
+                        Int(bytes[4 * (border + outward + y * stride) + 3])
+                    }
+                    let topTurns = corner(top, fromTop: true)
+                    let bottomTurns = corner(bottom, fromTop: false)
+                    let fadesAbove = outsideAlpha(middle.lowerBound) - outsideAlpha(0) > colorTolerance
+                    let fadesBelow = outsideAlpha(middle.upperBound) - outsideAlpha(across - 1) > colorTolerance
+                    let supportedTop = startsAtEdge || (fadesAbove && (topTurns || !interrupted))
+                    let supportedBottom = endsAtEdge || (fadesBelow && (bottomTurns || !interrupted))
+                    if !supportedTop || !supportedBottom || (!topTurns && !bottomTurns) {
                         result[offset] = .interior
                     }
                 }

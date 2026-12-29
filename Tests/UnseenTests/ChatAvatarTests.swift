@@ -641,6 +641,61 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test func horizontalMarksAtApparentTurn() throws {
+        let width = 800, height = 320
+        let face = CGRect(x: 2, y: 140, width: 5, height: 44)
+        for mode in 0...3 {
+            let c = try gradientPane(width: width, height: height) { x, y in
+                [32, 36, 43, 46][min(3, x)] + (mode == 0 && y < 4 ? 12 : 0)
+            }
+            func mark(_ x: Int, _ y: Int, _ alpha: Int, width: Int = 1) {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
+                c.fill(CGRect(x: x, y: y, width: width, height: 1))
+            }
+            for y in 0..<height { mark(width - 3, y, 46) }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            if mode == 3 {
+                // A translucent title bar can turn inward by a pixel
+                // without being connected to the portrait below.
+                mark(3, 5, 60, width: 794)
+                for y in 6..<18 { mark(2, y, 60, width: 795) }
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                continue
+            }
+            if mode == 1 { mark(5, 3, 60, width: 496) }
+            if mode == 2 {
+                mark(6, 3, 60)
+                mark(400, 1, 60)
+            }
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            mark(2, 5, 38)
+            mark(2, 6, 44)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test func titleAndCroppedContactsDoNotFormAFrame() throws {
+        let width = 320
+        // A row reaching the cut and a header with a one-pixel turn.
+        // Closely spaced rows can cover more than half of the column.
+        for count in [1, 4] {
+            let height = 18 + 54 * (count - 1) + 44
+            let c = try gradientPane(width: width, height: height) { x, _ in
+                [32, 36, 40, 44][min(3, x)]
+            }
+            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+            c.fill(CGRect(x: width - 3, y: 0, width: 1, height: height))
+            c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
+            c.fill(CGRect(x: 3, y: 4, width: width - 5, height: 5))
+            c.fill(CGRect(x: 2, y: 5, width: 1, height: 3))
+            let faces = (0..<count).map { CGRect(x: 2, y: 18 + $0 * 54, width: 5, height: 44) }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(faces)
+            checkContactMasks(in: try #require(c.makeImage()), faces: faces)
+        }
+    }
+
     @Test func offsetContactsDoNotFormOneCorner() throws {
         // Two straight segments a column apart have a clear gap between
         // them. Their separate ends cannot establish a window corner.
