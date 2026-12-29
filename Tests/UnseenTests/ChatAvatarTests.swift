@@ -713,12 +713,22 @@ struct ChatAvatarTests {
                 checkContactMasks(in: try #require(c.makeImage()), faces: [face])
                 c.fill(face)
                 checkContactMasks(in: try #require(c.makeImage()), faces: [face])
-                // Check the exact pixel changes independently of antialiasing.
-                for y in [10, 53] {
-                    c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
-                    c.fill(CGRect(x: inset, y: y, width: 1, height: 1))
+                // The crop can leave only the last pixel of the first row.
+                for dx in 0..<4 {
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(dx == 0 ? base - 4 : base) / 255)
+                    c.fill(CGRect(x: inset + dx, y: 10, width: 1, height: 1))
                     checkContactMasks(in: try #require(c.makeImage()), faces: [face])
                 }
+                c.setFillColor(gray: 0.8, alpha: 1)
+                c.fill(face)
+                c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+                c.fill([CGRect(x: inset, y: 10, width: 1, height: 1),
+                        CGRect(x: inset, y: 53, width: 1, height: 1)])
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                // A distinct stroke along the tile makes two parallel edges.
+                c.setFillColor(gray: 0.6, alpha: 1)
+                c.fill(CGRect(x: inset, y: 10, width: 1, height: 44))
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
             }
         }
     }

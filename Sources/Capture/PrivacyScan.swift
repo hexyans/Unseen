@@ -793,36 +793,37 @@ enum PrivacyScan {
         // A cropped portrait can lose its straight side and the pixels
         // along a rounded end when both look like the window frame.
         // Follow the contour through the strip suppressed at the corner.
-        func restoreSide(_ side: inout Int, from top: inout Int, to bottom: inout Int) {
+        func restoreSide(_ side: inout Int, opposite: Int, from top: inout Int, to bottom: inout Int) {
             let outward = side < w / 2 ? -1 : 1
             func vertical(_ x: Int, _ y: Int) -> Bool {
                 guard (0..<h).contains(y) else { return false }
                 let i = 4 * (y * w + x)
                 return different(i, i - 4)
             }
-            for distance in 1...(cornerWidth + 1) {
+            let margin = outward < 0 ? xMargins.leading : w - xMargins.trailing
+            var restored: (x: Int, first: Int, last: Int)?
+            // Include the blended pixel on either side of the measured seam.
+            for distance in 1...(cornerWidth + 2) {
                 let x = side + distance * outward
-                guard x > 0, x < w, frameColumns[x] == .corner || frameColumns[x] == .frame else { return }
+                guard x > 0, x < w, frameColumns[x] == .corner || frameColumns[x] == .frame else { break }
                 guard frameColumns[x] == .frame else { continue }
-                // A divider continues beyond the component. Allow short
-                // diagonal ends and up to two pixels of blending.
                 var first = top, end = bottom
                 while top - first < cornerWidth && vertical(x, first - 1) { first -= 1 }
                 while end - bottom < cornerWidth && vertical(x, end) { end += 1 }
                 let last = min(end, h - 1)
-                // At least one row must have a distinct outer edge. A second
-                // continuous edge inside it can be the real window boundary.
                 let rows = top..<bottom
+                // The outer edge must stand alone on at least one row. A stroke
+                // can give it a parallel edge throughout, in which case require
+                // a sustained run at the measured margin and a local match.
+                let stroke = x == margin && verticalSupport[x] * 4 >= rows.count
                 guard !vertical(x, first - 1), !vertical(x, end), last - first + 1 < componentHeightLimit,
-                      rows.contains(where: { vertical(x, $0) && !vertical(x - outward, $0) }),
+                      rows.contains(where: { vertical(x, $0) && (stroke || !vertical(x - outward, $0)) }),
                       rows.allSatisfy({ y in
-                          vertical(x, y) || vertical(x - outward, y) || vertical(x - 2 * outward, y)
+                          stride(from: x, to: opposite, by: -outward).contains { vertical($0, y) }
                       }) else { continue }
-                side = x
-                top = first
-                bottom = last
-                return
+                restored = (x, first, last)
             }
+            if let restored { (side, top, bottom) = restored }
         }
         // An unread count can join the portrait outline at its upper right.
         // Recover the two straight sides away from that corner, including
@@ -883,8 +884,8 @@ enum PrivacyScan {
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             if x1 - x0 < y1 - y0 {
-                if x1 < w / 2 { restoreSide(&x0, from: &y0, to: &y1) }
-                if x0 > w / 2 { restoreSide(&x1, from: &y0, to: &y1) }
+                if x1 < w / 2 { restoreSide(&x0, opposite: x1, from: &y0, to: &y1) }
+                if x0 > w / 2 { restoreSide(&x1, opposite: x0, from: &y0, to: &y1) }
             }
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }
