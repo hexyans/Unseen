@@ -344,8 +344,50 @@ enum PrivacyScan {
             }
             return false
         }
+        // A portrait beside a long reply can mimic all four sides of a
+        // window. In a single row the gap between them runs through to
+        // the background, with no border crossing it even at the ends.
+        func separateTiles() -> Bool {
+            guard h > 4 else { return false }
+            func vertical(_ x: Int, _ y: Int) -> Bool {
+                let i = 4 * (x + w * y)
+                return different(i, i - 4)
+            }
+            func clearEnd(_ y: Int) -> Bool {
+                let inset = max(1, w / 10)
+                return !(inset...(w - inset)).contains { vertical($0, y) }
+            }
+            guard clearEnd(0) || clearEnd(h - 1) else { return false }
+            func openColumn(_ x: Int) -> Bool {
+                for y in 1..<h {
+                    let i = 4 * (x + w * y)
+                    if different(i, i - 4 * w) { return false }
+                }
+                return true
+            }
+            // Repeated contacts can leave an open column too. Require
+            // just one run of vertical contrast on each side of the gap.
+            func singleRun(_ x: Int) -> Bool {
+                var last = -1
+                for y in 0..<h where vertical(x, y) {
+                    if last >= 0 && y > last + 1 { return false }
+                    last = y
+                }
+                return true
+            }
+            var previous = 0, found = false
+            for x in 1..<w where vertical(x, h / 2) {
+                defer { previous = x }
+                guard previous > xMargins.leading, x < w - xMargins.trailing, x - previous > 1,
+                      openColumn((previous + x) / 2) else { continue }
+                guard !found, singleRun(previous), singleRun(x) else { return false }
+                found = true
+            }
+            return found
+        }
         let plausibleFrame = h >= w ||
-            (!containsContent(width: xMargins.leading, start: 0, step: 1)
+            (!separateTiles()
+              && !containsContent(width: xMargins.leading, start: 0, step: 1)
               && !containsContent(width: xMargins.trailing, start: w - 1, step: -1))
         // A weak fade alone can be part of a rounded avatar on a dark pane.
         // Scan the central half of a column, clear of rounded corners.
@@ -389,20 +431,9 @@ enum PrivacyScan {
                     let inside = fromStart ? first + step : first - 2 * step
                     func vertical(_ x: Int) -> Bool {
                         let i = inside + x * stride
-                        guard different(4 * i, 4 * (i - stride)) else { return false }
-                        if middle.contains(x) { return true }
-                        // Exclude the curved part of the frame. A straight
-                        // edge continues past the antialiased corner.
-                        let deeper = i - 3 * outward
-                        return different(4 * deeper, 4 * (deeper - stride))
+                        return x > 0 && different(4 * i, 4 * (i - stride))
                     }
-                    // A clipped avatar and the gap beside it can both fall
-                    // outside the middle strip. Stay inside the side margins.
-                    // The first blended pixel on either side can itself
-                    // be part of a shadow, even along a straight frame.
-                    guard span > 3 else { return 0..<0 }
-                    let pane = (ends.leading + 2)..<(across - ends.trailing - 1)
-                    guard let start = pane.first(where: vertical), let end = pane.last(where: vertical) else {
+                    guard let start = middle.first(where: vertical), let end = middle.last(where: vertical) else {
                         return 0..<0
                     }
                     // A single blended column is still one vertical edge.
@@ -426,10 +457,7 @@ enum PrivacyScan {
                 // clear pixel may separate a long message from its portrait.
                 let wide = horizontal && length < across
                 var allowedGaps = wide ? 0 : span / 40
-                let checked = wide && aligned && !betweenEdges.isEmpty
-                    ? min(middle.lowerBound, betweenEdges.lowerBound)...max(middle.upperBound, betweenEdges.upperBound - 1)
-                    : middle
-                for position in checked where !hasEdge(position) {
+                for position in middle where !hasEdge(position) {
                     guard allowedGaps > 0 else { return .interior }
                     allowedGaps -= 1
                 }
@@ -450,10 +478,10 @@ enum PrivacyScan {
                         let tile = min(alpha, opacity(outside), opacity(position - inward))
                         return fallsInward(tile, max(opacity(position + inward), opacity(position + 2 * inward)))
                     }
-                    if let start = (0..<checked.lowerBound).first(where: hasContent),
-                       !(start..<checked.lowerBound).allSatisfy(hasEdge) { return .interior }
-                    if let end = ((checked.upperBound + 1)..<across).last(where: hasContent),
-                       !((checked.upperBound + 1)...end).allSatisfy(hasEdge) { return .interior }
+                    if let start = (0..<middle.lowerBound).first(where: hasContent),
+                       !(start..<middle.lowerBound).allSatisfy(hasEdge) { return .interior }
+                    if let end = ((middle.upperBound + 1)..<across).last(where: hasContent),
+                       !((middle.upperBound + 1)...end).allSatisfy(hasEdge) { return .interior }
                 }
                 if paired && abs(offset - boundary) <= 1 { return .frame }
                 // Only trust a vertical edge away from matching margins

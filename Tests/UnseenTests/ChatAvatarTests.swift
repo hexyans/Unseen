@@ -171,7 +171,7 @@ struct ChatAvatarTests {
         // The space next to the avatar can be wholly outside the center
         // strip, or straddle the cutoff with just one edge inside it.
         func check(width: Int, inset: Int, tileWidth: Int, tileHeight: Int, gap: Int,
-                   base: Int, slope: Int, shade: CGFloat, opacity: CGFloat) throws {
+                   base: Int, slope: Int, shade: CGFloat, opacity: CGFloat, radius: CGFloat = 0) throws {
             let height = tileHeight + 2 * inset
             let offset = tileWidth + gap
             let avatar = CGRect(x: incoming ? inset : width - inset - tileWidth,
@@ -180,7 +180,7 @@ struct ChatAvatarTests {
                                width: width - inset * 2 - offset, height: tileHeight)
             let gray: CGFloat = opacity == 1 ? 0.8 : 0.97
             try checkShadedRow(width: width, height: height, scale: scale, avatar: avatar, reply: reply,
-                               gray: gray, opacity: opacity, shade: shade, margin: inset) { y in
+                               gray: gray, opacity: opacity, shade: shade, margin: inset, radius: radius) { y in
                 let fade = slope * min(y, height - 1 - y, inset + 1)
                 return (0.3, CGFloat(base + fade) / 255)
             }
@@ -192,12 +192,32 @@ struct ChatAvatarTests {
                           base: 50, slope: 4, shade: 0.1, opacity: opacity)
             }
         }
-        try check(width: 320, inset: 38, tileWidth: 24, tileHeight: 24, gap: 2,
-                  base: 32, slope: 2, shade: 0.09, opacity: 1)
+        // The edge of a rounded portrait shifts toward the message a
+        // few pixels below its top. Retain the gap in either orientation.
+        for radius: CGFloat in [0, 6, 12] {
+            try check(width: 320, inset: 38, tileWidth: 24, tileHeight: 24, gap: 2,
+                      base: 32, slope: 2, shade: 0.09, opacity: 1, radius: radius)
+        }
+    }
+
+    @Test(arguments: [1, 2])
+    func openColumnBetweenOffsetTiles(scale: Int) throws {
+        // The reply is offset one point from the visible part of the portrait.
+        // A clear column still separates them all the way across the crop.
+        let avatar = CGRect(x: 8, y: 8, width: 16, height: 32)
+        let reply = CGRect(x: 27, y: 7, width: 285, height: 32)
+        let word = reply.insetBy(dx: reply.width * 0.3, dy: reply.height * 0.3)
+        for text in [nil, word] {
+            try checkShadedRow(width: 320, height: 48, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.97, opacity: 0.2, shade: 0.05, margin: 8, text: text) { y in
+                (0.3, CGFloat(50 + 4 * min(y, 47 - y, 9)) / 255)
+            }
+        }
     }
 
     private func checkShadedRow(width: Int, height: Int, scale: Int, avatar: CGRect, reply: CGRect,
-                                gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int,
+                                gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int, radius: CGFloat = 0,
+                                text: CGRect? = nil,
                                 background: (Int) -> (gray: CGFloat, alpha: CGFloat)) throws {
         let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -215,12 +235,57 @@ struct ChatAvatarTests {
                                            locations: [0, stop, 1 - stop, 1]))
         c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: width, y: 0), options: [])
         c.setFillColor(gray: gray, alpha: opacity)
-        c.fill([avatar, reply])
+        if radius > 0 {
+            c.addPath(CGPath(roundedRect: avatar, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            c.fillPath()
+            c.fill(reply)
+        } else {
+            c.fill([avatar, reply])
+        }
+        var labels = [CGRect]()
+        if let text {
+            c.setFillColor(gray: 0.05, alpha: 0.85)
+            c.fill(text)
+            let line = text.offsetBy(dx: 0, dy: CGFloat(height) - 2 * text.midY)
+            labels.append(line.applying(pixels))
+        }
+        try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels), lines: labels)
+    }
+
+    @Test(arguments: [1, 2])
+    func portraitBesideATallMargin(scale: Int) throws {
+        // Just beyond a quarter of the crop, top and bottom margins can
+        // both escape the center scan. The side edges stop at the row.
+        for (width, side, tile, inset) in [(240, 44, 5, 23), (320, 68, 8, 35)] {
+            let height = side + 2 * inset
+            let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+            c.concatenate(pixels)
+            let avatar = CGRect(x: 16, y: inset, width: tile, height: side)
+            let start = 16 + tile + 4
+            let reply = CGRect(x: start, y: inset, width: width - start - 16, height: side)
+            for slope in [1, 3] {
+                c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                for x in 0..<width {
+                    let fade = slope * min(16, x, width - 1 - x)
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                    c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                }
+                c.setFillColor(gray: 0.8, alpha: 1)
+                c.fill([avatar, reply])
+                try checkSinglePortrait(in: c, avatar: avatar.applying(pixels), reply: reply.applying(pixels))
+            }
+        }
+    }
+
+    private func checkSinglePortrait(in c: CGContext, avatar: CGRect, reply: CGRect, lines: [CGRect] = []) throws {
         let image = try #require(c.makeImage())
-        let regions = PrivacyScan.chatRegions(image, lines: [])
+        let regions = PrivacyScan.chatRegions(image, lines: lines)
         #expect(regions.count == 1)
-        #expect(regions.first?.contains(avatar.applying(pixels)) == true)
-        #expect(!regions.contains { $0.intersects(reply.applying(pixels)) })
+        #expect(regions.first?.contains(avatar) == true)
+        #expect(!regions.contains { $0.intersects(reply) })
     }
 
     @Test(arguments: [true, false])
