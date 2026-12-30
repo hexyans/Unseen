@@ -222,6 +222,19 @@ struct ChatLayout {
             && (0...side * 0.8).contains(gap(from: box, to: reply, rightward: rightward))
     }
 
+    private func inMessageRow(_ item: CGRect, beside box: CGRect, side: CGFloat) -> Bool {
+        item.height >= side * 0.68
+            && (item.minY >= box.minY - side * 0.22
+                || (item.width > side * 1.8 && abs(item.maxY - box.maxY) < side * 0.18))
+            && item.minY <= box.minY + side * 0.95
+    }
+
+    private func isBubble(_ item: CGRect, side: CGFloat, distance: CGFloat, shortMessages: [CGRect] = []) -> Bool {
+        // A transparent sticker can leave space before the first visible pixels.
+        (0...side * 0.8).contains(distance)
+            && (item.width > side * 1.22 || item.height > side * 1.25 || shortMessages.contains(item))
+    }
+
     func isWideReply(_ bubble: CGRect, among wide: [CGRect]) -> Bool {
         // Other wide frames may enclose the whole row, never just the message.
         let interior = bubble.insetBy(dx: bubble.height * 0.04, dy: 0)
@@ -231,13 +244,30 @@ struct ChatLayout {
            !dividers.contains(where: { $0 > interior.minX && $0 < interior.maxX }) else { return false }
 
         // The two ends of a search field can be far apart even when its center is blank.
-        let text = components.filter { bubble.contains($0) && $0.height > bubble.height * 0.22 }
+        let contents = components.filter(bubble.contains)
+        let text = contents.filter { $0.height > bubble.height * 0.22 }
         let ink = text.reduce(CGRect.null) { $0.union($1) }
         let middle = bubble.insetBy(dx: bubble.width / 3, dy: 0)
-        return text.count > 1 && ink.height < bubble.height * 0.5 && ink.width > bubble.width * 0.6
-            && abs(ink.midY - bubble.midY) < bubble.height * 0.24
-            && text.contains(where: { middle.intersects($0) })
-            && text.reduce(0) { $0 + $1.width } > bubble.width * 0.2
+        guard text.count > 1, ink.height < bubble.height * 0.5, ink.width > bubble.width * 0.6,
+              abs(ink.midY - bubble.midY) < bubble.height * 0.24,
+              text.contains(where: middle.intersects),
+              text.reduce(0, { $0 + $1.width }) > bubble.width * 0.2 else { return false }
+
+        // A small row inside a window can be as short as the surrounding
+        // glyphs. A square letter alone isn't a sender: its neighbor must
+        // contain its own ink, separately from the outline.
+        let tiles = contents.filter { isSquare($0) && max($0.width, $0.height) >= minimumPortrait }
+        guard !tiles.isEmpty else { return true }
+        return !contents.contains { reply in
+            guard tiles.contains(where: { tile in
+                let side = max(tile.width, tile.height)
+                let rightward = tile.midX < reply.midX
+                return inMessageRow(reply, beside: tile, side: side)
+                    && isBubble(reply, side: side, distance: gap(from: tile, to: reply, rightward: rightward))
+            }) else { return false }
+            let inside = reply.insetBy(dx: 1, dy: 1)
+            return contents.contains(where: inside.contains) || lines.contains(where: inside.contains)
+        }
     }
 
     private func isEmbedded(_ box: CGRect) -> Bool {
@@ -566,8 +596,10 @@ struct ChatLayout {
         return !marks.isEmpty && marks.allSatisfy(glyphs.contains) && plainReply(box, label, glyphs)
     }
 
+    private var minimumPortrait: CGFloat { max(15, width / 75) }
+
     func regions() -> [CGRect] {
-        let minimum = max(15, width / 75)
+        let minimum = minimumPortrait
         let candidates = components.filter {
             let side = max($0.width, $0.height)
             return side >= minimum && side <= width * 0.36
@@ -633,10 +665,7 @@ struct ChatLayout {
             // Search both directions. A left-hand avatar can be right of the screenshot
             // midpoint when capturing the entire app, including a wide conversation list.
             let row = components.filter {
-                $0.height >= side * 0.68
-                    && ($0.minY >= box.minY - side * 0.22
-                        || ($0.width > side * 1.8 && abs($0.maxY - box.maxY) < side * 0.18))
-                    && $0.minY <= box.minY + side * 0.95
+                inMessageRow($0, beside: box, side: side)
                     && ($0.width >= side * 0.85 || shortMessages.contains($0))
             }
             var matched = false
@@ -646,9 +675,7 @@ struct ChatLayout {
                 if !rightward, let profile, box.minX - profile.maxX < side { continue }
                 func distance(_ r: CGRect) -> CGFloat { gap(from: box, to: r, rightward: rightward) }
                 let bubble = row.filter {
-                    // A transparent sticker can leave space before the first visible pixels.
-                    (0...side * 0.8).contains(distance($0))
-                        && ($0.width > side * 1.22 || $0.height > side * 1.25 || shortMessages.contains($0))
+                    isBubble($0, side: side, distance: distance($0), shortMessages: shortMessages)
                 }.min { distance($0) < distance($1) }
                 let nearby = nearbyLabels(beside: box, rightward: rightward)
                 // A single contact can sit inside a pane after the navigation

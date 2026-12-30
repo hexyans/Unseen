@@ -14,9 +14,8 @@ struct ChatAvatarTests {
         let avatar = box(16, 10, 44, 44)
         let words = [box(79, 24, 16, 16), box(101, 24, 68, 16),
                      box(364, 24, 86, 16), box(677, 24, 110, 16)]
-        let inner = box(75, 15, 34, 34)
         func scan(_ length: Int, ink: [CGRect], avatarVisible: Bool = true,
-                  nested: Bool = false, window: CGRect? = nil, expected: CGRect? = nil) throws {
+                  nested: [CGRect] = [], window: CGRect? = nil, expected: CGRect? = nil) throws {
             let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -32,9 +31,9 @@ struct ChatAvatarTests {
             if avatarVisible { c.fill(avatar) }
             c.setFillColor(gray: 0.58, alpha: 1)
             c.fill(box(65, 10, length, 44))
-            if nested {
+            if !nested.isEmpty {
                 c.setFillColor(gray: 0.4, alpha: 1)
-                c.fill([inner, box(115, 15, 243, 34)])
+                c.fill(nested)
             }
             c.setFillColor(gray: 0.06, alpha: 1)
             c.fill(ink)
@@ -72,7 +71,13 @@ struct ChatAvatarTests {
         // A containing window must enclose both shapes.
         try scan(751, ink: labels, window: box(62, 6, 760, 52))
         // A window can enclose its own smaller sender and message.
-        try scan(751, ink: [box(126, 24, 80, 16)] + words.suffix(2), nested: true, expected: inner)
+        let inner = box(75, 15, 34, 34)
+        try scan(751, ink: [box(126, 24, 80, 16)] + words.suffix(2),
+                 nested: [inner, box(115, 15, 243, 34)], expected: inner)
+        // A small embedded row can be as short as text, even with the reply offset.
+        let small = box(75, 21, 15, 15)
+        try scan(751, ink: [box(126, 29, 80, 7)] + words.suffix(2),
+                 nested: [small, box(100, 25, 243, 15)], expected: small)
     }
 
     @Test(arguments: [false, true], [1, 2])
