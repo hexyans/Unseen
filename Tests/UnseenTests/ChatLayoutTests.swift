@@ -479,6 +479,89 @@ struct ChatLayoutTests {
         #expect(!result.contains { $0.intersects(digits[0].union(digits[1])) })
     }
 
+    @Test func bottomContactNeedsTwoAlignedRowsAndASeparateName() {
+        // At 1× the contour rounds to whole points. Downsampling the 2× crop
+        // puts the name's center just below the portrait's title band.
+        let rounded = CGRect(x: 0, y: 621, width: 49, height: 52)
+        let part = CGRect(x: 0, y: 620.34375, width: 49.6275, height: 52.490625)
+        let name = CGRect(x: 68, y: 627, width: 102, height: 24)
+        let preview = CGRect(x: 68, y: 669, width: 175, height: 4)
+        let clock = CGRect(x: 344, y: 628, width: 64, height: 20)
+        let peers = [361, 491].map { CGRect(x: 0, y: $0, width: 50, height: 73) }
+        let names = peers.map { CGRect(x: 68, y: $0.minY + 6, width: 102, height: 24) }
+        let bodies = peers.map { CGRect(x: 68, y: $0.minY + 48, width: 175, height: 20) }
+        func check(_ icons: [CGRect], _ labels: [CGRect], times: [CGRect] = [], dividers: [CGFloat] = [431],
+                   clear: [CGRect] = [clock], expected: CGRect? = nil, portrait: CGRect = part) {
+            let scale: CGFloat = portrait == rounded ? 1 : 2
+            let tx = CGAffineTransform(scaleX: scale, y: scale)
+            let layout = ChatLayout(width: 1527 * scale, components: ([portrait] + icons).map { $0.applying(tx) },
+                                    lines: (names + bodies + labels).map { $0.applying(tx) },
+                                    dividers: dividers.map { $0 * scale }, times: times.map { $0.applying(tx) },
+                                    height: 673 * scale)
+            let masks = layout.regions()
+            if let expected {
+                #expect(masks.filter { $0.contains(expected.applying(tx)) }.count == 1)
+                #expect(masks.contains { $0.contains(portrait.applying(tx)) })
+            } else {
+                #expect(!masks.contains { $0.intersects(name.applying(tx)) })
+            }
+            for keep in bodies + [preview] + clear {
+                #expect(!masks.contains { $0.intersects(keep.applying(tx)) })
+            }
+        }
+        check(peers, [name], expected: name, portrait: rounded)
+        check(peers, [name], expected: name)
+        check(peers.reversed(), [preview, clock, name], times: [clock], expected: name)
+        let fragment = CGRect(x: 67, y: 661, width: 175, height: 10)
+        check(peers, [fragment, name], clear: [clock, fragment], expected: name)
+        check([peers[0]], [name])
+        check([peers[0], peers[0]], [name])
+        check(peers, [name], dividers: [])
+        check(peers, [preview, clock], times: [clock])
+        let body = name.offsetBy(dx: 0, dy: 6)
+        check(peers, [body], clear: [clock, body])
+        check(peers + [CGRect(x: 62, y: 624, width: 114, height: 30)], [name])
+        check(peers, [name.union(clock)], times: [clock])
+        let merged = name.union(clock)
+        let marks = peers.map { clock.offsetBy(dx: 0, dy: $0.minY + 7 - clock.minY) }
+        let row = peers + marks + [name, clock]
+        check(row, [merged], expected: name, portrait: rounded)
+        let paddedClock = CGRect(x: 340, y: 628, width: 68, height: 20)
+        check(row, [merged], times: [paddedClock], expected: name, portrait: rounded)
+        check(row, [merged], times: [paddedClock], expected: name)
+        check(peers + [name, clock, marks[1]], [merged], expected: name)
+        check(Array(peers.reversed()) + [name, clock], [merged, marks[0]], expected: name)
+        check(peers + [name, clock], [merged], times: [clock], expected: name)
+        // The OCR suffix gives the end of a long or multi-word name.
+        let long = CGRect(x: 68, y: 627, width: 259, height: 24)
+        check(peers + [long, clock], [merged], times: [clock], expected: long)
+        let tail = CGRect(x: 210, y: 627, width: 90, height: 24)
+        check(row + [tail], [merged], times: [clock], expected: name.union(tail))
+        let early = CGRect(x: 357, y: 628, width: 51, height: 20)
+        check(peers + [name, early], [merged], times: marks, expected: name)
+        check(peers + [name, early], [merged], times: [marks[0]], clear: [], expected: merged)
+        // Require an actual gap and a separate reference before splitting
+        // a long name whose last letters match the shape of a clock.
+        let rest = CGRect(x: 210, y: 627, width: 130, height: 24)
+        check(row + [rest], [merged], clear: [], expected: merged, portrait: rounded)
+        check(peers + [name, clock], [merged], clear: [], expected: merged, portrait: rounded)
+        check(row + [rest], [merged], clear: [], expected: merged)
+        check(peers + [name, clock], [merged], clear: [], expected: merged)
+        // A separate label may still sit inside the final mask's padding.
+        let close = clock.offsetBy(dx: -173, dy: 0)
+        check(peers, [name, close], times: [close], clear: [clock, close])
+        // The other row may supply only timestamp glyphs, without OCR.
+        let digits = (0..<5).map { CGRect(x: 344 + 13 * $0, y: 498, width: 12, height: 20) }
+        check(peers + [name, clock] + digits, [merged], expected: name)
+        check(peers + [name, clock], [merged], times: [marks[1]], expected: name)
+        let joined = CGRect(x: 320, y: 498, width: 22, height: 20)
+        check(peers + [name, clock, joined] + digits, [merged], clear: [], expected: merged)
+        check(peers + [name, clock, joined] + digits, [merged, marks[1]], clear: [], expected: merged,
+              portrait: rounded)
+        let lower = CGRect(x: 68, y: 652, width: 175, height: 20)
+        check(peers, [name, lower], clear: [clock, lower])
+    }
+
     @Test func verticallyCroppedContactsKeepNamesSeparateFromPreviews() throws {
         let c = try #require(CGContext(data: nil, width: 440, height: 402, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

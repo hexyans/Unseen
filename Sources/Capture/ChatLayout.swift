@@ -484,6 +484,13 @@ struct ChatLayout {
         }
     }
 
+    private func isContactClock(_ clock: CGRect, beside name: CGRect, edge: CGFloat) -> Bool {
+        (0...name.height * 1.6).contains(edge - clock.maxX)
+            && abs(clock.midY - name.midY) < name.height * 0.35
+            && (0.6...1.05).contains(clock.height / name.height)
+            && (2...4.5).contains(clock.width / clock.height)
+    }
+
     // When a crop only keeps the bottoms of the first few glyphs, use
     // the preview baselines of intact rows to locate the missing text.
     private func projectedTime(in clocks: [CGRect], name: CGRect, shift: CGFloat, edge: CGFloat) -> CGRect? {
@@ -491,10 +498,7 @@ struct ChatLayout {
         // A preview can extend beneath the clock. A time suffix separated
         // from its OCR line is available only in times.
         for clock in clocks where clock.minX > name.maxX {
-            guard (0...name.height * 1.6).contains(edge - clock.maxX),
-                  abs(clock.midY - name.midY) < name.height * 0.35,
-                  (0.6...1.05).contains(clock.height / name.height),
-                  (2...4.5).contains(clock.width / clock.height),
+            guard isContactClock(clock, beside: name, edge: edge),
                   clock.minY < shift, clock.maxY - shift > tolerance else { continue }
             func aligned(_ mark: CGRect) -> Bool {
                 abs(mark.midX - clock.midX) < tolerance && abs(mark.width - clock.width) < tolerance
@@ -517,6 +521,102 @@ struct ChatLayout {
         return nil
     }
 
+    private func matchesCroppedContact(_ part: CGRect, peer: CGRect) -> Bool {
+        (0.50...0.85).contains(part.height / peer.height)
+            && abs(peer.midX - part.midX) < peer.width * 0.12
+            && abs(peer.width - part.width) < peer.width * 0.15
+    }
+
+    // A time can share an OCR box with the name. Require a gap in the
+    // actual ink and either a recognized clock or a matching mark directly
+    // above it. A long name can reach the same edge of the pane.
+    private func beforeContactClock(_ line: CGRect, beside part: CGRect, peers: [CGRect], edge: CGFloat) -> CGRect {
+        let tolerance = line.height * 0.15
+        guard edge - line.maxX < line.height * 1.6 else { return line }
+        let known = times.first {
+            abs($0.maxX - line.maxX) < tolerance && isContactClock($0, beside: line, edge: edge)
+        }
+        let pieces = components.filter { line.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+        // A recognized suffix gives a right boundary even when the name
+        // contains a large internal space or ends close to the clock.
+        let ink: CGRect
+        if let known {
+            ink = pieces.filter { $0.midX < known.minX }.reduce(.null) { $0.union($1) }
+        } else {
+            ink = extendName(.null, beside: part, rightward: true, bottom: line.maxY + tolerance)
+        }
+        guard !ink.isNull, abs(ink.minX - line.minX) < tolerance else { return line }
+        let mark = pieces.filter { $0.minX > ink.maxX }.reduce(CGRect.null) { $0.union($1) }
+        let gap = known == nil ? line.height : line.height * 0.2
+        guard !mark.isNull, mark.minX > ink.maxX + gap, abs(mark.maxX - line.maxX) < tolerance,
+              isContactClock(mark, beside: line, edge: edge) else { return line }
+        func matches(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.midX - b.midX) < tolerance && abs(a.midY - b.midY) < tolerance
+                && abs(a.width - b.width) < tolerance && abs(a.height - b.height) < tolerance
+        }
+        func confirmedByPeers() -> Bool {
+            var aligned: CGRect?
+            for peer in peers {
+                let above = mark.offsetBy(dx: 0, dy: peer.minY - part.minY)
+                if times.contains(where: { matches($0, above) }) { return true }
+                // A one-digit hour changes the width. Require two distinct
+                // recognized times aligned to the same right edge in that case.
+                if let clock = times.first(where: {
+                    abs($0.midY - above.midY) < tolerance && abs($0.maxX - above.maxX) < tolerance
+                        && abs($0.height - above.height) < tolerance && abs($0.width - above.width) < above.height * 0.8
+                }) {
+                    if let aligned, !clock.intersects(aligned) { return true }
+                    aligned = clock
+                }
+                // A word box can cover the last digits of a long nickname.
+                // Keep the gap in the contour check even if OCR split the word.
+                let band = above.union(above.offsetBy(dx: -line.height, dy: 0))
+                let digits = components.lazy.filter { band.intersects($0) }.reduce(CGRect.null) { $0.union($1) }
+                if !digits.isNull && matches(digits, above) { return true }
+                if (digits.isNull || digits.minX >= above.minX - tolerance),
+                   lines.contains(where: { matches($0, above) }) { return true }
+            }
+            return false
+        }
+        // OCR may pad the clock more than the measured glyphs.
+        let exact = known.map { matches($0, mark) } ?? false
+        guard exact || confirmedByPeers() else { return line }
+        return CGRect(x: line.minX, y: line.minY, width: ink.maxX - line.minX, height: line.height)
+    }
+
+    // A bottom crop can leave the name intact but shorten the portrait
+    // enough to put the name below its title band. Use two complete rows
+    // to confirm the first label's position within this contact pane.
+    private func bottomContactName(beside part: CGRect, contacts: [CGRect]) -> CGRect? {
+        let edge = part.maxX + margin(part, rightward: false, ignoringOutline: true)
+        guard edge < width, contacts.count >= 2 else { return nil }
+        let labels = nearbyLabels(beside: part, rightward: true)
+        // OCR can return a cropped preview first, slightly to the left.
+        guard let top = labels.map(\.midY).min(),
+              let line = labels.filter({ $0.minY <= top && top < $0.maxY }).min(by: { $0.minX < $1.minX }),
+              line.minY >= part.minY, line.maxY <= part.maxY, line.maxX < edge else { return nil }
+        let peers = contacts.filter { peer in
+            guard peer.maxY < part.minY, matchesCroppedContact(part, peer: peer) else { return false }
+            let labels = nearbyLabels(beside: peer, rightward: true)
+            return labels.contains {
+                abs($0.minX - line.minX) < peer.height * 0.15
+                    && abs(($0.midY - peer.minY) - (line.midY - part.minY)) < $0.height * 0.2
+                    && abs($0.height - line.height) < $0.height * 0.2
+                    && hasPreview(below: $0, in: labels, beside: peer)
+            }
+        }
+        guard let first = peers.first, peers.contains(where: { !first.intersects($0) }) else { return nil }
+        let name = beforeContactClock(line, beside: part, peers: peers, edge: edge)
+        // Allow for the final mask padding next to a preview or another label.
+        let clearance = max(3, name.height * 0.2)
+        let area = name.insetBy(dx: -clearance, dy: -clearance).integral
+        guard area.maxX < edge, !times.contains(where: { area.intersects($0) }),
+              !lines.contains(where: { $0 != line && area.intersects($0) }),
+              !components.contains(where: { $0.height > name.height * 1.15 && $0.contains(name) })
+        else { return nil }
+        return name
+    }
+
     private func firstContactName(beside top: CGRect, contacts: [CGRect]) -> CGRect? {
         let side = top.height
         guard let preview = nearbyLabels(beside: top, rightward: true).first(where: {
@@ -528,9 +628,7 @@ struct ChatLayout {
         var limit = edge
         var rows: [(peer: CGRect, bottom: CGFloat, tolerance: CGFloat, clock: Bool)] = []
         for peer in contacts {
-            guard peer.minY > top.maxY, (0.50...0.85).contains(side / peer.height),
-                  abs(peer.midX - top.midX) < peer.width * 0.12,
-                  abs(peer.width - top.width) < peer.width * 0.15 else { continue }
+            guard peer.minY > top.maxY, matchesCroppedContact(top, peer: peer) else { continue }
             let labels = nearbyLabels(beside: peer, rightward: true)
             guard let name = labels.first(where: {
                 abs($0.minX - preview.minX) < peer.height * 0.15 && hasPreview(below: $0, in: labels, beside: peer)
@@ -658,6 +756,7 @@ struct ChatLayout {
         var senders = [CGRect]()
         var contacts = [CGRect]()
         var unmatched = [CGRect]()
+        var bottomParts = [(part: CGRect, existing: Int?)]()
         for original in squares {
             // Pale edges can disappear against the chat background. Restore the full bounds
             // from a larger peer on the same vertical axis instead of masking only its artwork.
@@ -679,6 +778,7 @@ struct ChatLayout {
                     && ($0.width >= side * 0.85 || shortMessages.contains($0))
             }
             var matched = false
+            let countBeforeRow = result.count
             for rightward in [true, false] {
                 // A contact next to the rail has its label on the right. OCR may
                 // otherwise supply a navigation icon as a nickname on the left.
@@ -712,10 +812,26 @@ struct ChatLayout {
                 }
             }
             if matched { avatars.append(box) } else { unmatched.append(original) }
+            // The adjusted box may have borrowed a taller peer's height.
+            // Only the original contour can confirm the crop.
+            if matched, let imageHeight = self.height,
+               abs(original.maxY - imageHeight) < 2, !senders.contains(box), !contacts.contains(box) {
+                bottomParts.append((original, result.count > countBeforeRow ? countBeforeRow : nil))
+            }
         }
         guard !avatars.isEmpty else { return result }
         for top in avatars where top.minY == 0 && !senders.contains(top) && !contacts.contains(top) {
             if let name = firstContactName(beside: top, contacts: contacts) { result.append(name) }
+        }
+        for (part, existing) in bottomParts {
+            guard let name = bottomContactName(beside: part, contacts: contacts) else { continue }
+            if let existing {
+                // A one-pixel difference in the visible portrait can put
+                // the unsplit OCR line back inside the regular title band.
+                if result[existing].contains(name) && lines.contains(result[existing]) { result[existing] = name }
+            } else {
+                result.append(name)
+            }
         }
         let merged = candidates.filter { box in
             !squares.contains(box) && senders.contains(where: { sameColumn($0, box) }) && mergedReply(beside: box)
