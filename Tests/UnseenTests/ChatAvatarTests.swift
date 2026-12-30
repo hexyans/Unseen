@@ -835,6 +835,25 @@ struct ChatAvatarTests {
         checkContactMasks(in: try #require(c.makeImage()), faces: [face])
     }
 
+    @Test func opaqueSidebarBesideTransparentPadding() throws {
+        // The panel stops short of the image ends. Its outer divider
+        // stays visible, one pixel away from the portrait.
+        let c = try gradientPane(width: 320, height: 320) { _, _ in 0 }
+        c.setFillColor(gray: 0.3, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 2, height: 320))
+        c.setFillColor(gray: 0.3, alpha: 48.0 / 255)
+        c.fill(CGRect(x: 2, y: 20, width: 318, height: 280))
+        let face = CGRect(x: 3, y: 140, width: 44, height: 44)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill([face, CGRect(x: 61, y: 143, width: 84, height: 14),
+                CGRect(x: 61, y: 170, width: 110, height: 12)])
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        // A horizontal band can interrupt the divider in the middle.
+        c.setFillColor(gray: 0.3, alpha: 1)
+        c.fill(CGRect(x: 2, y: 95, width: 318, height: 16))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+    }
+
     @Test func faintSeamDoesNotExtendNarrowAvatar() throws {
         // A weak vertical edge two pixels to the left of the avatar
         // varies with the pane's opacity. The intervening column is empty.

@@ -786,17 +786,18 @@ enum PrivacyScan {
                 || (remaining > 0 && fades(outer + direction, toward: direction,
                                           available: remaining - 1, edge: kind))
         }
-        // Only a verified frame can bridge a horizontal shadow. A divider
-        // may be just the side of a clipped portrait. Counting the shadow
-        // above it can make that side appear to span the entire image.
+        // A divider can be visible on either side of a transparent panel.
+        // Count the actual edge, excluding transparent padding at a cropped
+        // portrait's margin. Only a verified frame can bridge a row of shadow.
         func supportsBorder(_ i: Int, x: Int, suppressed: Bool) -> Bool {
             let leading = x <= w / 2
-            guard frameColumns[x] == .frame else {
-                return active[i] && bytes[4 * (leading ? i : i - 1) + 3] >= 8
-            }
-            if !suppressed { return true }
             let depth = leading ? left.depth : right.depth
             let gap = (leading ? x : w - x) - depth
+            guard frameColumns[x] == .frame else {
+                guard active[i] else { return false }
+                return gap != 0 || !frameColumns[x].isContent || bytes[4 * (leading ? i : i - 1) + 3] >= 8
+            }
+            if !suppressed { return true }
             // Downsampling a tinted seam can leave two adjacent columns.
             return depth > 0 && (gap == 0 || (gap == 1 && !isBlack(leading ? i - 2 : i + 1)))
         }
