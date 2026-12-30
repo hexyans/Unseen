@@ -331,6 +331,47 @@ struct ChatLayout {
         }
     }
 
+    // A top crop can remove every complete portrait on this side. Require
+    // a matching sender across the same pane and a separately clipped bubble.
+    private func isClippedSender(_ part: CGRect, opposite senders: [(box: CGRect, rightward: Bool)]) -> Bool {
+        let side = part.width
+        // Leave room for the final mask padding, including at low resolution.
+        let clearance = max(4, side * 0.12)
+        let area = part.insetBy(dx: -clearance, dy: -clearance)
+        guard !senders.isEmpty, (0.35...0.80).contains(part.height / side),
+              !components.contains(where: { !part.contains($0) && area.intersects($0) }),
+              !lines.contains(where: { $0.intersects(area) }),
+              !times.contains(where: { $0.intersects(area) }) else { return false }
+        for rightward in [true, false] where margin(part, rightward: rightward, ignoringOutline: true) < side * 0.5 {
+            guard let bubble = components.first(where: {
+                $0.minY == 0 && $0.width > side * 1.8
+                    && (0.03...0.18).contains(($0.height - part.height) / side)
+                    && (clearance...side * 0.5).contains(gap(from: part, to: $0, rightward: rightward))
+            }), !isEmbedded(bubble), !times.contains(where: { $0.intersects(bubble) }) else { continue }
+            // A label spanning its outline or a file icon beside two lines is ambiguous.
+            // OCR may only pick up one of the two lines of a file description.
+            let text = lines.filter { $0.intersects(bubble) } + components.filter {
+                $0 != bubble && bubble.contains($0) && $0.width > side * 0.5 && $0.height > side * 0.1
+            }
+            let top = text.map(\.minY).max() ?? 0
+            guard text.allSatisfy({
+                $0.maxY > top && bubble.insetBy(dx: side * 0.1, dy: 0).contains($0)
+                    && bubble.maxY - $0.maxY > side * 0.1
+            }) else { continue }
+            if senders.contains(where: { sender in
+                let peer = sender.box
+                guard sender.rightward != rightward, isSquare(peer),
+                      abs(peer.width - side) < side * 0.15, abs(peer.height - side) < side * 0.15,
+                      peer.minY > bubble.maxY, margin(peer, rightward: !rightward) <= side,
+                      gap(from: bubble, to: peer, rightward: rightward) > side * 0.5 else { return false }
+                // In this multi-row crop a divider can touch a tile's inner edge.
+                let between = rightward ? part.maxX...peer.minX : peer.maxX...part.minX
+                return !dividers.contains(where: between.contains)
+            }) { return true }
+        }
+        return false
+    }
+
     // Small, faint and emoji-only labels may have no OCR result. Follow adjacent
     // glyphs in the name row, stopping before a timestamp or a separate pane.
     private func extendName(_ label: CGRect, beside box: CGRect, rightward: Bool, bottom: CGFloat,
@@ -758,7 +799,7 @@ struct ChatLayout {
         }
         squares.removeAll { shortMessages.contains($0) }
         var avatars = [CGRect]()
-        var senders = [CGRect]()
+        var confirmed = [(box: CGRect, rightward: Bool)]()
         var contacts = [CGRect]()
         var unmatched = [CGRect]()
         var bottomParts = [(part: CGRect, existing: Int?)]()
@@ -809,7 +850,7 @@ struct ChatLayout {
                 guard contactRow || (bubble != nil && (paneEdge || repeated || !nearby.isEmpty))
                     || (!nearby.isEmpty && (outerEdge || repeated)) else { continue }
                 matched = true
-                if bubble != nil { senders.append(box) }
+                if bubble != nil { confirmed.append((box, rightward)) }
                 if let name = rowName(nearby, beside: box, rightward: rightward, bubble: bubble,
                                       includeGlyphs: bubble != nil || repeated || contactRow) {
                     result.append(name)
@@ -820,11 +861,12 @@ struct ChatLayout {
             // The adjusted box may have borrowed a taller peer's height.
             // Only the original contour can confirm the crop.
             if matched, let imageHeight = self.height,
-               abs(original.maxY - imageHeight) < 2, !senders.contains(box) {
+               abs(original.maxY - imageHeight) < 2, !confirmed.contains(where: { $0.box == box }) {
                 bottomParts.append((original, result.count > countBeforeRow ? countBeforeRow : nil))
             }
         }
         guard !avatars.isEmpty else { return result }
+        var senders = confirmed.map(\.box)
         for top in avatars where top.minY == 0 && !senders.contains(top) && !contacts.contains(top) {
             if let name = firstContactName(beside: top, contacts: contacts) { result.append(name) }
         }
@@ -857,11 +899,17 @@ struct ChatLayout {
             addRow(box, visible: box)
         }
         for part in components where part.minY == 0 || abs(part.maxY - (height ?? .infinity)) < 2 {
-            guard part.height < part.width * 0.82, part.height >= part.width * 0.12,
-                  let peer = avatars.first(where: {
-                      abs($0.midX - part.midX) < $0.width * 0.12 && abs($0.width - part.width) < $0.width * 0.15
-                          && !$0.intersects(part)
-                  }) else { continue }
+            guard part.height < part.width * 0.82, part.height >= part.width * 0.12 else { continue }
+            guard let peer = avatars.first(where: {
+                abs($0.midX - part.midX) < $0.width * 0.12 && abs($0.width - part.width) < $0.width * 0.15
+                    && !$0.intersects(part)
+            }) else {
+                if part.minY == 0, part.width >= minimum, part.width <= portraitLimit,
+                   isClippedSender(part, opposite: confirmed) {
+                    result.append(part)
+                }
+                continue
+            }
             let y = part.minY == 0 ? part.maxY - peer.height : part.minY
             addRow(CGRect(x: part.minX, y: y, width: part.width, height: peer.height), visible: part)
         }
