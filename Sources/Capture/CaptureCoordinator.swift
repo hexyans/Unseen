@@ -933,11 +933,11 @@ final class CaptureCoordinator {
             guard !selection.isEmpty else { return }
             self.captureNow(.windows(selection, snapshot: snapshot))
         }
-        controller.onWindowPicked = { [weak self, weak controller] windowID, _, snapshot in
+        controller.onWindowPicked = { [weak self, weak controller] target, frame, snapshot in
             guard let self, let controller, self.overlay === controller else { return }
             self.overlay = nil
             self.stopKeyDisplaySession()
-            self.captureNow(.window(windowID, snapshot: snapshot))
+            self.captureNow(.window(target, frame: frame, snapshot: snapshot))
         }
         controller.onScrollSessionStarted = { [weak self, weak controller] rect, screen, view in
             guard let self, let controller, self.overlay === controller else { return }

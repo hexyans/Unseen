@@ -11,11 +11,13 @@ struct RegionCaptureSessionTests {
         var restores = 0
         var closes = 0
         var didRead: (() -> Void)?
+        var readPixels: (() async throws -> CapturedScreenshot)?
 
         func pixelsForRegionDelivery(_ rect: CGRect, snapshot: CapturedScreenshot?) async throws -> CapturedScreenshot {
             reads += 1
             await Task.yield()
             didRead?()
+            if let readPixels { return try await readPixels() }
             if let recovery { return recovery }
             guard let snapshot else { throw CaptureError.noDisplay }
             return snapshot
@@ -158,7 +160,9 @@ struct RegionCaptureSessionTests {
 
     @Test func confirmedWindowsReuseFrozenPixelsOnlyForMatchingTargets() async throws {
         let shot = try screenshot()
-        let single = DirectCaptureSession.window(20, snapshot: shot)
+        let target = WindowIdentity(id: 20, ownerPID: 41)
+        let frozen = FrozenWindow(identity: target, frame: frame, shot: shot)
+        let single = DirectCaptureSession.window(target, frame: frame, snapshot: frozen)
         let copy = try await single.capture(includeCursor: { false }) { _, _ in
             Issue.record("frozen single window must not be sampled again")
             return shot
@@ -166,12 +170,15 @@ struct RegionCaptureSessionTests {
         #expect(copy.shot.image === shot.image && copy.shot.contour == .nativeWindow)
         let second = frame.offsetBy(dx: 20, dy: 0)
         let third = frame.offsetBy(dx: 40, dy: 0)
-        let frozen = FrozenWindow(id: 20, frame: frame, shot: shot)
-        let windows = DirectCaptureSession.windows([(10, second), (20, frame), (30, third)], snapshot: frozen)
+        let windows = DirectCaptureSession.windows([
+            .init(id: 10, frame: second, ownerPID: 11, layer: 0),
+            .init(id: 20, frame: frame, ownerPID: 41, layer: 0),
+            .init(id: 30, frame: third, ownerPID: 31, layer: 0)
+        ], snapshot: frozen)
         var reads: [CGWindowID] = []
-        let result = try await windows.capture(includeCursor: { true }) { id, cursor in
+        let result = try await windows.capture(includeCursor: { true }) { target, cursor in
             #expect(cursor)
-            reads.append(id)
+            reads.append(target.id)
             return shot
         }
         #expect(reads == [10, 30])
@@ -191,24 +198,173 @@ struct RegionCaptureSessionTests {
         }
         let red = try solid(NSColor.red.cgColor, scale: 2)
         let blue = try solid(NSColor.blue.cgColor, scale: 1)
-        let first = (CGWindowID(10), CGRect(x: -45, y: -10, width: 100, height: 60))
-        let second = (CGWindowID(20), CGRect(x: -10, y: 0, width: 100, height: 60))
+        let first = MultiWindowSelection.Entry(id: 10, frame: CGRect(x: -45, y: -10, width: 100, height: 60),
+                                               ownerPID: 11, layer: 0)
+        let second = MultiWindowSelection.Entry(id: 20, frame: CGRect(x: -10, y: 0, width: 100, height: 60),
+                                                ownerPID: 41, layer: 0)
         for order in [[first, second], [second, first]] {
-            let frozen = FrozenWindow(id: first.0, frame: first.1, shot: red)
+            let frozen = FrozenWindow(identity: first.identity, frame: first.frame, shot: red)
             let session = DirectCaptureSession.windows(order, snapshot: frozen)
-            let result = try await session.capture(includeCursor: { false }) { id, _ in
-                #expect(id == second.0)
+            let result = try await session.capture(includeCursor: { false }) { target, _ in
+                #expect(target == second.identity)
                 return blue
             }
-            #expect(result.frame == first.1.union(second.1) && result.shot.scale == 2)
+            #expect(result.frame == first.frame.union(second.frame) && result.shot.scale == 2)
             let bitmap = NSBitmapImageRep(cgImage: result.shot.image)
             #expect(bitmap.pixelsWide == 270 && bitmap.pixelsHigh == 140)
             let overlap = try #require(bitmap.colorAt(x: 120, y: 60)?.usingColorSpace(.sRGB))
-            if order.last?.0 == second.0 {
+            if order.last?.id == second.id {
                 #expect(overlap.blueComponent > 0.9 && overlap.redComponent < 0.1)
             } else {
                 #expect(overlap.redComponent > 0.9 && overlap.blueComponent < 0.1)
             }
         }
+    }
+
+    private var orderedWindows: [MultiWindowSelection.Entry] {
+        [
+            .init(id: 10, frame: frame.offsetBy(dx: -20, dy: 0), ownerPID: 11, layer: 0),
+            .init(id: 20, frame: frame, ownerPID: 41, layer: 0),
+            .init(id: 30, frame: frame.offsetBy(dx: 20, dy: 0), ownerPID: 31, layer: 0)
+        ]
+    }
+
+    @Test(arguments: [false, true])
+    func changedOwnerStopsBeforeTheReplacementOrAnyLaterWindow(multi: Bool) async throws {
+        let shot = try screenshot()
+        let target = orderedWindows[1].identity
+        let session = multi
+            ? DirectCaptureSession.windows(orderedWindows, snapshot: nil)
+            : DirectCaptureSession.window(target, frame: frame, snapshot: nil)
+        var owners: [CGWindowID: pid_t] = [10: 11, 20: multi ? 41 : 42, 30: 31]
+        var checked: [WindowIdentity] = []
+        var reads: [CGWindowID] = []
+        do {
+            _ = try await session.capture(includeCursor: { false }) { selected, _ in
+                checked.append(selected)
+                return try await ScreenCapture.checkedWindowShot(expected: selected.ownerPID, current: owners[selected.id]) {
+                    reads.append(selected.id)
+                    // Recycle the second ID after capturing the first window.
+                    owners[20] = 42
+                    return shot
+                }
+            }
+            Issue.record("A replacement window or a partial composite was returned")
+        } catch CaptureError.windowOwnerChanged {}
+        #expect(checked == (multi ? [orderedWindows[0].identity, target] : [target]))
+        #expect(reads == (multi ? [10] : []))
+    }
+
+    @Test(arguments: [false, true])
+    func cancelledWindowReadCannotPublishLatePixels(multi: Bool) async throws {
+        let shot = try screenshot()
+        let session = multi
+            ? DirectCaptureSession.windows(orderedWindows, snapshot: nil)
+            : DirectCaptureSession.window(orderedWindows[0].identity, frame: frame, snapshot: nil)
+        var reads: [CGWindowID] = []
+        let result = await Task {
+            try await session.capture(includeCursor: { false }) { target, _ in
+                reads.append(target.id)
+                withUnsafeCurrentTask { $0?.cancel() }
+                return shot
+            }
+        }.result
+        do {
+            _ = try result.get()
+            Issue.record("Cancelled capture delivered a screenshot")
+        } catch is CancellationError {}
+        #expect(reads == [10])
+    }
+
+    @Test func frozenPixelsCannotCrossOwnersEvenWithIdenticalFrames() async throws {
+        let entry = orderedWindows[1]
+        let frozen = FrozenWindow(identity: WindowIdentity(id: 20, ownerPID: 40), frame: frame, shot: try screenshot())
+        let live = try screenshot()
+        var reads: [WindowIdentity] = []
+        for session in [DirectCaptureSession.window(entry.identity, frame: frame, snapshot: frozen),
+                        DirectCaptureSession.windows([entry], snapshot: frozen)] {
+            _ = try await session.capture(includeCursor: { false }) { target, _ in
+                reads.append(target)
+                return live
+            }
+        }
+        let region = try await CaptureOverlayController.regionWindowShot(
+            entry.identity, matching: frame, frozenWindow: frozen
+        ) { target in
+            reads.append(target)
+            return live
+        }
+        #expect(region?.image === live.image)
+        #expect(reads == Array(repeating: entry.identity, count: 3))
+    }
+
+    @Test(arguments: [false, true])
+    func ownerConflictStopsRegionDeliveryAndCopyKeeping(cached: Bool) async throws {
+        let surface = Surface()
+        let session = RegionCaptureSession(surface: surface, isCurrent: { surface.active })
+        let shot = try screenshot()
+        let preview = cached ? shot : nil
+        let target = orderedWindows[1].identity
+        var checked = 0
+        func read() async throws -> CapturedScreenshot {
+            try await CaptureOverlayController.regionPixels(
+                target, matching: frame, frozenWindow: nil, snapshot: preview, capture: { window in
+                    checked += 1
+                    return try await ScreenCapture.checkedWindowShot(expected: window.ownerPID, current: 42) {
+                        Issue.record("The replacement must not be read")
+                        return shot
+                    }
+                }
+            ) {
+                Issue.record("An owner conflict must not read the display")
+                return shot
+            }
+        }
+        surface.readPixels = read
+        var errors = 0
+        func report(_ error: Error) {
+            guard case CaptureError.windowOwnerChanged = error else { Issue.record("Unexpected error"); return }
+            errors += 1
+        }
+        let outcome = await session.confirm(frame, annotations: [], snapshot: preview) { _ in
+            Issue.record("The editor must not deliver another owner's pixels")
+        } onError: { report($0) }
+        #expect(outcome == .resumed && surface.restores == 1 && surface.closes == 0)
+
+        let suite = "UnseenTests.window-owner.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = CaptureDeliveryService(settings: AppSettings(defaults: defaults), copy: { _ in
+            Issue.record("Copy-and-keep published a replacement window")
+        })
+        let request = EditorCopySession.Request(isCurrent: { surface.active }, render: read)
+        await EditorCopySession().start(request, using: service, onCopy: {
+            Issue.record("Copy-and-keep reported success")
+        }, onError: report).value
+        #expect(request.isCurrent() && errors == 2 && checked == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func regionFallbackAllowsOrdinaryFailureButNotCancellation(cached: Bool) async throws {
+        let shot = try screenshot()
+        let preview = cached ? shot : nil
+        var areaReads = 0
+        func recover(_ capture: (WindowIdentity) async throws -> CapturedScreenshot) async throws -> CapturedScreenshot {
+            try await CaptureOverlayController.regionPixels(
+                orderedWindows[1].identity, matching: frame, frozenWindow: nil, snapshot: preview, capture: capture
+            ) {
+                areaReads += 1
+                return shot
+            }
+        }
+        do {
+            _ = try await recover { _ in throw CancellationError() }
+            Issue.record("Interrupted window reads cannot fall back to the display")
+        } catch is CancellationError {}
+        #expect(areaReads == 0)
+        let missing = try await recover { _ in throw CaptureError.windowNotFound }
+        let resized = try await recover { _ in CapturedScreenshot(image: shot.image, scale: 1) }
+        #expect(missing.image === shot.image && resized.scale == shot.scale)
+        #expect(areaReads == (cached ? 0 : 2))
     }
 }

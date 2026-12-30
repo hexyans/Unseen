@@ -9,6 +9,7 @@ enum CaptureError: LocalizedError {
     case screenRecordingDenied
     case noDisplay
     case windowNotFound
+    case windowOwnerChanged
     case pinFailed
     case encodingFailed
     case shareableContentUnavailable(String)
@@ -21,6 +22,8 @@ enum CaptureError: LocalizedError {
             return "找不到要截取的显示器。"
         case .windowNotFound:
             return "窗口已经关闭或不再可截取。"
+        case .windowOwnerChanged:
+            return "所选窗口已更换所属应用，请重新选择窗口。"
         case .pinFailed:
             return "钉图失败，无法创建浮动窗口。"
         case .encodingFailed:
@@ -62,15 +65,22 @@ struct CapturedScreenshot: Sendable {
     }
 }
 
+/// Quartz can recycle a window number between a click and the pixel read.
+struct WindowIdentity: Equatable, Sendable {
+    let id: CGWindowID
+    let ownerPID: pid_t
+}
+
 /// The isolated front window as it looked before the selection overlay took focus.
 struct FrozenWindow {
-    let id: CGWindowID
+    let identity: WindowIdentity
     let frame: CGRect
     let shot: CapturedScreenshot
 
-    func image(for id: CGWindowID?, in frame: CGRect) -> CapturedScreenshot? {
+    func image(for target: WindowIdentity, in frame: CGRect) -> CapturedScreenshot? {
         let pixel = 1 / shot.scale
-        guard id == self.id,
+        guard target.id == identity.id,
+              !ScreenCapture.ownerChanged(from: target.ownerPID, to: identity.ownerPID),
               abs(frame.minX - self.frame.minX) <= pixel,
               abs(frame.minY - self.frame.minY) <= pixel,
               abs(frame.maxX - self.frame.maxX) <= pixel,
@@ -311,11 +321,23 @@ enum ScreenCapture {
 
     // MARK: - Window
 
-    static func ownerChanged(from expected: pid_t?, to current: pid_t?) -> Bool {
+    nonisolated static func ownerChanged(from expected: pid_t?, to current: pid_t?) -> Bool {
         // Quartz can omit the owner (represented by zero in the instant
         // picker), and ScreenCaptureKit has no owning app for some windows.
         guard let expected, expected != 0, let current else { return false }
         return current != expected
+    }
+
+    /// Use the owner of this exact shareable window before reading either
+    /// a foreground snapshot or the later confirmed selection.
+    static func checkedWindowShot(
+        expected: pid_t?, current: pid_t?, read: () async throws -> CapturedScreenshot
+    ) async throws -> CapturedScreenshot {
+        try Task.checkCancellation()
+        if ownerChanged(from: expected, to: current) { throw CaptureError.windowOwnerChanged }
+        let shot = try await read()
+        try Task.checkCancellation()
+        return shot
     }
 
     static func captureWindow(
@@ -323,12 +345,15 @@ enum ScreenCapture {
         expectedOwnerPID: pid_t? = nil,
         includeCursor: Bool = false
     ) async throws -> CapturedScreenshot {
+        try Task.checkCancellation()
         let content = try await shareableContent()
-        guard let window = content.windows.first(where: { $0.windowID == windowID }),
-              !ownerChanged(from: expectedOwnerPID, to: window.owningApplication?.processID) else {
+        try Task.checkCancellation()
+        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
             throw CaptureError.windowNotFound
         }
-        return try await captureWindow(window, includeCursor: includeCursor)
+        return try await checkedWindowShot(expected: expectedOwnerPID, current: window.owningApplication?.processID) {
+            try await captureWindow(window, includeCursor: includeCursor)
+        }
     }
 
     private static func foregroundWindowCandidate() -> WindowCandidate? {
@@ -346,12 +371,16 @@ enum ScreenCapture {
         guard let candidate,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == candidate.ownerPID,
               let window = content.windows.first(where: { $0.windowID == CGWindowID(candidate.windowNumber) }),
-              let shot = try? await captureWindow(window, includeCursor: includeCursor),
+              let shot = try? await checkedWindowShot(
+                  expected: candidate.ownerPID, current: window.owningApplication?.processID,
+                  read: { try await captureWindow(window, includeCursor: includeCursor) }
+              ),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == candidate.ownerPID else { return nil }
         let pixel = 1 / shot.scale
         guard abs(shot.pointSize.width - candidate.bounds.width) <= pixel,
               abs(shot.pointSize.height - candidate.bounds.height) <= pixel else { return nil }
-        return FrozenWindow(id: window.windowID, frame: candidate.bounds, shot: shot)
+        let identity = WindowIdentity(id: window.windowID, ownerPID: candidate.ownerPID)
+        return FrozenWindow(identity: identity, frame: candidate.bounds, shot: shot)
     }
 
     private static func captureWindow(_ window: SCWindow, includeCursor: Bool) async throws -> CapturedScreenshot {

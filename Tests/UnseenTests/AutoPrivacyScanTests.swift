@@ -166,7 +166,7 @@ struct AutoPrivacyScanTests {
                                           rendersOffscreen: true, settings: settings)
             view.setWindowPickCandidatesForTesting([window])
             var confirmed: [CGWindowID] = []
-            view.onWindowsConfirmed = { confirmed = $0.map { $0.0 } }
+            view.onWindowsConfirmed = { confirmed = $0.map(\.id) }
             try select(view, from: start, to: start, flags: .shift)
             #expect(view.selectedWindowIDsForTesting == [71])
             try select(view, from: CGPoint(x: 10, y: 10), to: end, flags: .shift)
@@ -210,7 +210,7 @@ struct AutoPrivacyScanTests {
                                             rendersOffscreen: true, startsInWindowPick: true, settings: settings)
             picker.setWindowPickCandidatesForTesting([window])
             var picked: CGWindowID?
-            picker.onWindowPicked = { id, _ in picked = id }
+            picker.onWindowPicked = { target, _ in picked = target.id }
             try select(picker, from: start, to: start)
             #expect(picked == 71 && review(in: picker) == nil)
 

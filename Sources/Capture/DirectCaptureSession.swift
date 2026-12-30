@@ -5,8 +5,8 @@ import AppKit
 @MainActor
 enum DirectCaptureSession {
     case fullScreen(NSScreen)
-    case window(CGWindowID, snapshot: CapturedScreenshot?)
-    case windows([(CGWindowID, CGRect)], snapshot: FrozenWindow?)
+    case window(WindowIdentity, frame: CGRect, snapshot: FrozenWindow?)
+    case windows([MultiWindowSelection.Entry], snapshot: FrozenWindow?)
 
     var errorTitle: String {
         if case .window = self { return "窗口截图失败" }
@@ -15,8 +15,8 @@ enum DirectCaptureSession {
 
     func capture(
         includeCursor: () -> Bool,
-        readWindow: (CGWindowID, Bool) async throws -> CapturedScreenshot = { id, cursor in
-            try await ScreenCapture.captureWindow(id, includeCursor: cursor)
+        readWindow: (WindowIdentity, Bool) async throws -> CapturedScreenshot = { target, cursor in
+            try await ScreenCapture.captureWindow(target.id, expectedOwnerPID: target.ownerPID, includeCursor: cursor)
         }
     ) async throws -> (shot: CapturedScreenshot, frame: CGRect?) {
         switch self {
@@ -24,23 +24,22 @@ enum DirectCaptureSession {
             let shot = try await ScreenCapture.captureFullScreen(screen, includeCursor: includeCursor())
             return (shot, screen.frame)
 
-        case .window(let id, let snapshot):
+        case .window(let target, let frame, let snapshot):
+            try Task.checkCancellation()
             let shot: CapturedScreenshot
-            if let snapshot { shot = snapshot }
-            else { shot = try await readWindow(id, includeCursor()) }
-            DebugLog.log("window-pick: captured window \(id) pixels=\(shot.image.width)×\(shot.image.height)")
+            if let frozen = snapshot?.image(for: target, in: frame) { shot = frozen }
+            else { shot = try await readWindow(target, includeCursor()) }
+            try Task.checkCancellation()
+            DebugLog.log("window-pick: captured window \(target.id) pixels=\(shot.image.width)×\(shot.image.height)")
             return (shot, nil)
 
         case .windows(let selection, let snapshot):
             // Let the panels leave the compositor before reading windows in click order.
             try await Task.sleep(for: .milliseconds(140))
             let cursor = includeCursor()
-            let result = try await MultiWindowComposer.capture(selection) { id in
-                if let snapshot, let frame = selection.first(where: { $0.0 == id })?.1,
-                   let shot = snapshot.image(for: id, in: frame) {
-                    return shot
-                }
-                return try await readWindow(id, cursor)
+            let result = try await MultiWindowComposer.capture(selection) { entry in
+                if let shot = snapshot?.image(for: entry.identity, in: entry.frame) { return shot }
+                return try await readWindow(entry.identity, cursor)
             }
             DebugLog.log(
                 "multi-window: composed \(selection.count) window(s) "
