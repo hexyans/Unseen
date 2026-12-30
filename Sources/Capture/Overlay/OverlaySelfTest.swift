@@ -169,6 +169,7 @@ enum OverlaySelfTest {
             runWindowPickerTests()
             runWindowCropOffscreenTests()
             runCrossScreenWindowSelectionTests()
+            await runCrossScreenCropShortcutTests()
             await runEditorExportTests()
             check("window-crop: the harness is prohibited from activating and has no visible windows",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
@@ -1499,6 +1500,314 @@ enum OverlaySelfTest {
         drag(view, from: CGPoint(x: 280, y: 350), to: CGPoint(x: 240, y: 410))
         check("region: dragging clear of the border still starts a new selection",
               view.committedRectForTesting == CGRect(x: 240, y: 350, width: 40, height: 60))
+    }
+
+    private static func runCrossScreenShiftMouseTests() async {
+        let screen = CGRect(x: 0, y: 40, width: 640, height: 500)
+        let box = CGRect(x: 80, y: 90, width: 180, height: 180)
+        let local = CGRect(x: 70, y: 70, width: 240, height: 280)
+        enum Gesture: CaseIterable { case drag, doubleClick, outside, lost }
+        for layer in [0, 2] {
+            for gesture in Gesture.allCases {
+                let left = CaptureOverlayView(frame: CGRect(origin: .zero, size: screen.size), mode: .region,
+                                              showCrosshair: false, rendersOffscreen: true)
+                let right = CaptureOverlayView(frame: left.bounds, mode: .region, showCrosshair: false, rendersOffscreen: true)
+                left.screenFrame = screen.offsetBy(dx: -640, dy: -160)
+                right.screenFrame = screen
+                right.windowSelection = left.windowSelection
+                left.windowSelection.onChange = { [weak left, weak right] in
+                    left?.windowSelectionDidChange()
+                    right?.windowSelectionDidChange()
+                }
+                func candidate(_ id: Int, on screen: CGRect = .zero) -> WindowCandidate {
+                    WindowCandidate(windowNumber: id, bounds: local.offsetBy(dx: screen.minX, dy: screen.minY),
+                                    layer: layer, ownerPID: 9900, ownerName: "Fixture", isOwnedBySelf: false)
+                }
+                let global = [candidate(3, on: right.screenFrame), candidate(4, on: left.screenFrame)]
+                let lost = gesture == .lost
+                right.setWindowPickCandidatesForTesting([candidate(3)])
+                right.setClickProbeForTesting { lost ? .empty : .content($0.bounds) }
+                left.clickStackForTesting = {
+                    OverlayWindowStack(candidates: lost ? [] : [candidate(4)], selectedWindows: lost ? [] : global)
+                }
+                left.setClickProbeForTesting { .content($0.bounds) }
+                var sets: [[CGWindowID]] = []
+                var regions: [CGRect] = []
+                left.onWindowsConfirmed = { sets.append($0.map(\.id)) }
+                left.onConfirm = { rect, _, _ in regions.append(rect) }
+                drag(left, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY))
+                let p = CGPoint(x: box.midX, y: box.midY)
+                let q = gesture == .outside ? CGPoint(x: 280, y: 240) : p
+                let end = gesture == .drag || lost ? CGPoint(x: p.x + 34, y: p.y + 20) : q
+                right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
+                right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                for count in 1...(gesture == .doubleClick ? 2 : 1) {
+                    left.mouseDown(with: event(.leftMouseDown, at: q, modifiers: .shift, clickCount: count))
+                    if q != end { left.mouseDragged(with: event(.leftMouseDragged, at: end, modifiers: .shift)) }
+                    left.mouseUp(with: event(.leftMouseUp, at: end, modifiers: .shift, clickCount: count))
+                }
+                if !lost { left.pressReturnForTesting() }
+                while let task = left.windowSelection.picks.task { await task.value }
+                let expected: [[CGWindowID]] = lost ? [] : (gesture == .doubleClick ? [[3]] : [[3, 4]])
+                let detail = "layer=\(layer) gesture=\(gesture) sets=\(sets) regions=\(regions) crop=\(left.selectionRectForTesting)"
+                check("window: a second Shift gesture cannot edit or export the old crop",
+                      sets == expected && regions.isEmpty && left.selectionRectForTesting == box, detail)
+                if !lost { left.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                left.pressReturnForTesting()
+                check("window: the original crop survives multi-selection and its cancellation", regions == [box], detail)
+            }
+        }
+    }
+
+    private static func runCrossScreenEditorKeyTests() async {
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 500)
+        let box = CGRect(x: 80, y: 90, width: 180, height: 180)
+        let p = CGPoint(x: box.midX, y: box.midY)
+        for layer in [0, 2] {
+            for code: UInt16 in [36, 76, 53] {
+                let left = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: false, rendersOffscreen: true)
+                let right = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: false, rendersOffscreen: true)
+                left.screenFrame = frame.offsetBy(dx: -640, dy: -160)
+                right.screenFrame = frame
+                right.windowSelection = left.windowSelection
+                left.windowSelection.onChange = { [weak left, weak right] in
+                    left?.windowSelectionDidChange()
+                    right?.windowSelectionDidChange()
+                }
+                let candidate = WindowCandidate(windowNumber: 3, bounds: box, layer: layer,
+                                                ownerPID: 9900, ownerName: "Fixture", isOwnedBySelf: false)
+                right.setWindowPickCandidatesForTesting([candidate])
+                right.setClickProbeForTesting { .content($0.bounds) }
+                left.setWindowPickCandidatesForTesting([])
+                func shiftOnRight() {
+                    right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
+                    right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                }
+                var sets: [[CGWindowID]] = []
+                var regions: [CGRect] = []
+                left.onWindowsConfirmed = { sets.append($0.map(\.id)) }
+                left.onConfirm = { rect, _, _ in regions.append(rect) }
+                drag(left, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY))
+                left.beginSizeEditingForTesting()
+                left.setSizeEditValuesForTesting(width: "140", height: "100")
+                shiftOnRight()
+                let pending = left.windowSelection.picks.task
+                let repeated = keyEvent(keyCode: 36, modifiers: [], isRepeat: true)
+                let tab = keyEvent(keyCode: 48, modifiers: [])
+                check("window: a hidden editor cannot take Tab or repeat a shared confirmation",
+                      left.handleSharedEditorKey(tab) && left.handleSharedEditorKey(repeated))
+                left.keyDown(with: keyEvent(keyCode: code, modifiers: []))
+                await pending?.value
+                let detail = "layer=\(layer) key=\(code) sets=\(sets) edit=\(left.isSizeEditingForTesting) crop=\(left.selectionRectForTesting)"
+                check("window: shared selection owns Return and Esc before the previous size editor",
+                      sets == (code == 53 ? [] : [[3]]) && regions.isEmpty && left.selectionRectForTesting == box
+                        && left.isSizeEditingForTesting && left.selectedWindowIDsForTesting == (code == 53 ? [] : [3]), detail)
+                if code != 53 { left.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                left.pressReturnForTesting()
+                check("window: Esc restores the draft size and its normal Return behavior",
+                      regions.isEmpty && !left.isSizeEditingForTesting &&
+                        left.selectionRectForTesting == CGRect(x: 100, y: 130, width: 140, height: 100), detail)
+
+                left.selectToolForTesting(.text)
+                click(left, at: p)
+                left.setTextInputValueForTesting("Draft")
+                sets.removeAll()
+                shiftOnRight()
+                let pendingText = left.windowSelection.picks.task
+                let key = keyEvent(keyCode: code, modifiers: [])
+                let routed = left.handleSharedEditorKey(key)
+                await pendingText?.value
+                check("window: a previous text draft cannot steal a shared Return or Esc",
+                      routed && sets == (code == 53 ? [] : [[3]]) && regions.isEmpty &&
+                        left.annotationCountForTesting == 0 && left.textInputFieldForTesting?.isHidden == (code != 53)
+                        && left.isSelectionBorderVisibleForTesting == (code == 53), detail)
+                if code != 53 { _ = left.handleSharedEditorKey(keyEvent(keyCode: 53, modifiers: [])) }
+                check("window: dismissing the set restores the previous text draft and editor",
+                      !left.handleSharedEditorKey(key) && left.textInputFieldForTesting?.isHidden == false
+                        && left.textInputFieldForTesting?.stringValue == "Draft" && left.isSelectionBorderVisibleForTesting, detail)
+                _ = left.handleTextCommandForTesting(#selector(NSResponder.cancelOperation(_:)))
+
+                guard code == 36 else { continue }
+                left.selectToolForTesting(.highlighter)
+                let opacity = left.highlighterOpacityForTesting
+                shiftOnRight()
+                left.scrollWheel(with: scrollEvent(deltaY: -10))
+                await right.windowSelection.picks.task?.value
+                left.scrollWheel(with: scrollEvent(deltaY: -10))
+                check("window: the wheel cannot edit the hidden crop while picking", left.highlighterOpacityForTesting == opacity)
+                left.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+                left.scrollWheel(with: scrollEvent(deltaY: -10))
+                check("window: the wheel adjusts the visible highlighter again", left.highlighterOpacityForTesting < opacity)
+                left.beginSizeEditingForTesting()
+                left.setSizeEditValuesForTesting(width: "180", height: "180")
+                if layer == 0 {
+                    let previous = left.selectionRectForTesting
+                    shiftOnRight()
+                    let hidden = left.selectedWindowIDsForTesting == [3] && !left.isSelectionBorderVisibleForTesting
+                    click(left, at: p)
+                    check("window: a plain click restores the hidden crop without committing the draft",
+                          hidden && left.selectedWindowIDsForTesting.isEmpty && left.isSizeEditingForTesting
+                            && left.selectionRectForTesting == previous,
+                          "ids=\(left.selectedWindowIDsForTesting) editing=\(left.isSizeEditingForTesting) from=\(previous) to=\(left.selectionRectForTesting)")
+                }
+                click(left, at: p)
+                check("window: an ordinary click still commits a visible size edit", !left.isSizeEditingForTesting
+                      && left.selectionRectForTesting == box && left.annotationCountForTesting == 0)
+
+                sets.removeAll()
+                findSubview(CaptureToolbarView.self, in: left)?.onPrivacyScan?()
+                let review = findSubview(PrivacyReviewView.self, in: left)
+                review?.show([CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)])
+                shiftOnRight()
+                let measurement = right.windowSelection.picks.task
+                let routedToOverlay = left.hitTest(p) === left
+                left.keyDown(with: keyEvent(keyCode: layer == 0 ? 36 : 76, modifiers: []))
+                await measurement?.value
+                check("window: the shared set takes clicks and Return before a mask draft",
+                      routedToOverlay && review?.isHidden == true && sets == [[3]]
+                        && left.annotationCountForTesting == 0 && regions.isEmpty,
+                      "layer=\(layer) sets=\(sets) overlay=\(routedToOverlay) annotations=\(left.annotationCountForTesting)")
+                left.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+                check("window: Esc restores the same mask review",
+                      review?.superview === left && review?.isHidden == false && left.selectedWindowIDsForTesting.isEmpty)
+                left.pressReturnForTesting()
+                check("window: Return applies the restored mask", left.annotationCountForTesting == 1 && regions.isEmpty)
+            }
+        }
+    }
+
+    private static func runCrossScreenCropShortcutTests() async {
+        await runCrossScreenEditorKeyTests()
+        await runCrossScreenShiftMouseTests()
+        let screen = CGRect(x: 0, y: 40, width: 640, height: 500)
+        let box = CGRect(x: 80, y: 90, width: 180, height: 180)
+        let local = CGRect(x: 210, y: 110, width: 140, height: 100)
+        let point = CGPoint(x: local.midX, y: local.midY)
+        for (layer, key) in [(0, 36), (0, 76), (1, 36), (1, 76)] {
+            let left = CaptureOverlayView(frame: CGRect(origin: .zero, size: screen.size), mode: .region,
+                                          showCrosshair: false, rendersOffscreen: true)
+            let right = CaptureOverlayView(frame: left.bounds, mode: .region, showCrosshair: false, rendersOffscreen: true)
+            let host = CaptureOverlayPanel(contentRect: left.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                                           backing: .buffered, defer: false)
+            host.installOverlay(left)
+            defer { host.contentView = nil }
+            left.screenFrame = screen.offsetBy(dx: -640, dy: -160)
+            right.screenFrame = screen
+            right.windowSelection = left.windowSelection
+            left.windowSelection.onChange = { [weak left, weak right] in
+                left?.windowSelectionDidChange()
+                right?.windowSelectionDidChange()
+            }
+            left.setWindowPickCandidatesForTesting([])
+            right.setWindowPickCandidatesForTesting([
+                WindowCandidate(windowNumber: 3, bounds: local, layer: layer, ownerPID: 9900,
+                                ownerName: "Fixture", isOwnedBySelf: false)
+            ])
+            right.setClickProbeForTesting { .content($0.bounds) }
+            var windows: [MultiWindowSelection.Entry] = []
+            var regions: [CGRect] = []
+            var actions: [CaptureToolbarAction] = []
+            left.onWindowsConfirmed = { windows += $0 }
+            left.onConfirm = { rect, _, action in regions.append(rect); actions.append(action) }
+            left.onStartScroll = { regions.append($0) }
+            left.keyDown(with: digitEvent(1))
+            drag(left, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY))
+            left.selectToolForTesting(.rectangle)
+            stroke(left, points: [CGPoint(x: 103, y: 108), CGPoint(x: 168, y: 158)])
+            let before = left.annotationCountForTesting
+            if key == 76 {
+                findSubview(CaptureToolbarView.self, in: left)?.onStyle?()
+                check("window: the existing crop starts with a focused slider", host.firstResponder is NSSlider)
+            }
+            right.mouseDown(with: event(.leftMouseDown, at: point, modifiers: .shift))
+            right.mouseUp(with: event(.leftMouseUp, at: point, modifiers: .shift))
+            let pending = left.windowSelection.picks.task
+            if key == 76 {
+                check("window: a shared pick returns slider focus to the canvas", host.firstResponder === left,
+                      "layer=\(layer) responder=\(String(describing: host.firstResponder.map { type(of: $0) }))")
+            }
+            let global = local.offsetBy(dx: screen.minX, dy: screen.minY)
+            let selected = WindowCandidate(windowNumber: 3, bounds: global, layer: layer, ownerPID: 9900,
+                                           ownerName: "Fixture", isOwnedBySelf: false)
+            var stackReads = 0
+            left.clickStackForTesting = {
+                stackReads += 1
+                return OverlayWindowStack(candidates: [], selectedWindows: [selected])
+            }
+            let modifier = keyEvent(keyCode: 6, modifiers: .command)
+            let prior = left.currentToolForTesting
+            let pendingUndo = host.performKeyEquivalent(with: modifier)
+            let historyBeforeResolution = left.annotationCountForTesting
+            if pendingUndo { _ = left.redoForTesting() }
+            left.keyDown(with: digitEvent(1))
+            host.firstResponder?.keyDown(with: keyEvent(keyCode: UInt16(key), modifiers: []))
+            await pending?.value
+            left.keyDown(with: digitEvent(0))
+            let activeUndo = host.performKeyEquivalent(with: modifier)
+            let historyAfterResolution = left.annotationCountForTesting
+            if activeUndo { _ = left.redoForTesting() }
+            left.flagsChanged(with: flagsEvent(.control))
+            left.flagsChanged(with: flagsEvent([]))
+            let detail = "layer=\(layer) key=\(key) reads=\(stackReads)"
+                + " history=\(before)→\(historyBeforeResolution)→\(historyAfterResolution)"
+                + " tool=\(prior)→\(left.currentToolForTesting) toolbarSuppressed=\(left.isToolbarSuppressedForTesting)"
+            check("window: zero cannot unlock a hidden crop", left.lockedAspectForTesting == 1, detail)
+            check("window: multi-selection suppresses hidden crop edits", before == 1 && historyBeforeResolution == 1 &&
+                  historyAfterResolution == 1 && prior == left.currentToolForTesting && !left.isToolbarSuppressedForTesting, detail)
+            check("window: the hidden crop remains first responder offscreen", host.firstResponder === left && !host.isVisible, detail)
+            check("window: key \(key) confirms the shared set over a previous crop (layer \(layer))",
+                  (pending != nil) == (layer == 1) && left.dimmingSelectionRectForTesting.isEmpty
+                    && stackReads == 1 && windows.map(\.id) == [3] && windows.map(\.frame) == [global]
+                    && windows.first?.ownerPID == 9900 && windows.first?.layer == layer && regions.isEmpty, detail)
+
+            // The test callback records a confirmation without closing either panel.
+            if key == 76 && layer == 1 {
+                enum EmptyPick { case deselected, empty, cancelled }
+                for result in [EmptyPick.deselected, .empty, .cancelled] {
+                    left.applySelectionForTesting(box)
+                    windows.removeAll()
+                    regions.removeAll()
+                    actions.removeAll()
+                    right.setClickProbeForTesting { result == .empty ? .empty : .content($0.bounds) }
+                    right.mouseDown(with: event(.leftMouseDown, at: point, modifiers: .shift))
+                    right.mouseUp(with: event(.leftMouseUp, at: point, modifiers: .shift))
+                    let delayed = left.windowSelection.picks.task
+                    left.keyDown(with: keyEvent(keyCode: 124, modifiers: []))
+                    left.keyDown(with: keyEvent(keyCode: 76, modifiers: []))
+                    if result == .cancelled { left.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                    await delayed?.value
+                    check("window: a Shift pick resolving to no windows cannot edit or save a previous crop (\(result))",
+                          delayed != nil && windows.isEmpty && regions.isEmpty && left.selectedWindowIDsForTesting.isEmpty
+                            && left.selectionRectForTesting == box,
+                          "pending=\(delayed != nil) windows=\(windows.count) actions=\(actions) regions=\(regions)")
+                    regions.removeAll()
+                    actions.removeAll()
+                    left.pressReturnForTesting()
+                    check("window: a fresh Return saves the previous crop after a Shift pick ends (\(result))",
+                          actions == [.save] && regions == [box])
+                }
+            }
+            guard key == 36 else { continue }
+            regions.removeAll()
+            actions.removeAll()
+            for code: UInt16 in [49, 17, 31, 124, 1] { left.keyDown(with: keyEvent(keyCode: code, modifiers: [])) }
+            check("window: crop shortcuts leave the shared set and previous crop intact (layer \(layer))",
+                  regions.isEmpty && left.selectedWindowIDsForTesting == [3] && left.selectionRectForTesting == box)
+            left.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+            left.keyDown(with: digitEvent(0))
+            check("window: zero releases the aspect lock again after Esc", left.lockedAspectForTesting == nil, detail)
+            left.pressReturnForTesting()
+            let undo = host.performKeyEquivalent(with: modifier)
+            let nowEmpty = left.annotationCountForTesting == 0
+            let redo = host.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: [.command, .shift]))
+            left.flagsChanged(with: flagsEvent(.control))
+            left.flagsChanged(with: flagsEvent([]))
+            left.keyDown(with: digitEvent(1))
+            check("window: Esc restores editing shortcuts on the original display", undo && nowEmpty && redo &&
+                  left.annotationCountForTesting == 1 && left.currentToolForTesting == .move && left.isToolbarSuppressedForTesting, detail)
+            check("window: Escape restores the previous crop and its shortcuts (layer \(layer))",
+                  left.selectedWindowIDsForTesting.isEmpty && actions == [.save] && regions == [box])
+        }
     }
 
     private static func runWindowCropOffscreenTests() {
@@ -24895,7 +25204,8 @@ enum OverlaySelfTest {
     private static func event(
         _ type: NSEvent.EventType,
         at point: CGPoint,
-        modifiers: NSEvent.ModifierFlags
+        modifiers: NSEvent.ModifierFlags,
+        clickCount: Int = 1
     ) -> NSEvent {
         NSEvent.mouseEvent(
             with: type,
@@ -24905,7 +25215,7 @@ enum OverlaySelfTest {
             windowNumber: 0,
             context: nil,
             eventNumber: 0,
-            clickCount: 1,
+            clickCount: clickCount,
             pressure: 1
         )!
     }
