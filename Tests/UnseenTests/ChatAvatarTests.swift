@@ -15,7 +15,7 @@ struct ChatAvatarTests {
         let words = [box(79, 24, 16, 16), box(101, 24, 68, 16),
                      box(364, 24, 86, 16), box(677, 24, 110, 16)]
         func scan(_ length: Int, ink: [CGRect], avatarVisible: Bool = true,
-                  nested: [CGRect] = [], window: CGRect? = nil, expected: CGRect? = nil) throws {
+                  nested: [CGRect] = [], clock: CGRect? = nil, window: CGRect? = nil, expected: CGRect? = nil) throws {
             let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -39,13 +39,19 @@ struct ChatAvatarTests {
             c.fill(ink)
             let image = try #require(c.makeImage())
             let body = ink.map { $0.applying(pixels) }
-            var inputs: [[CGRect]] = body.isEmpty ? [[]] : [[], body]
+            var inputs: [(lines: [CGRect], times: [CGRect])] = [([], [])]
+            if !body.isEmpty { inputs.append((body, [])) }
             if incoming, scale == 1, length == 747 {
-                inputs.append(body.map { $0.insetBy(dx: 1, dy: 1) })
+                inputs.append((body.map { $0.insetBy(dx: 1, dy: 1) }, []))
             }
-            for lines in inputs {
-                let regions = PrivacyScan.chatRegions(image, lines: lines)
-                let sample = "width=\(length), ink=\(ink.count), lines=\(lines.count)"
+            if let clock, let tile = nested.first {
+                // A timestamp can identify the sender even if OCR misreads the portrait.
+                let time = clock.applying(pixels)
+                inputs.append((body + [tile.insetBy(dx: 2, dy: 2).applying(pixels), time], [time]))
+            }
+            for (lines, times) in inputs {
+                let regions = PrivacyScan.chatRegions(image, lines: lines, times: times)
+                let sample = "width=\(length), ink=\(ink.count), lines=\(lines.count), times=\(times.count)"
                 if let expected {
                     let target = expected.applying(pixels).insetBy(dx: 1, dy: 1)
                     #expect(regions.count == 1 && regions.first?.contains(target) == true, "\(sample)")
@@ -83,7 +89,7 @@ struct ChatAvatarTests {
                  nested: [small, box(100, 25, 243, 15)], expected: small)
         let sender = box(75, 22, 18, 18)
         try scan(751, ink: [box(105, 29, 8, 8)] + words.suffix(2),
-                 nested: [sender, box(100, 24, 18, 18)], expected: sender)
+                 nested: [sender, box(100, 24, 18, 18)], clock: box(123, 35, 18, 7), expected: sender)
     }
 
     @Test(arguments: [false, true], [1, 2])

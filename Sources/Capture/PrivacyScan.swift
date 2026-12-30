@@ -164,7 +164,7 @@ enum PrivacyScan {
 
     static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = [],
                             receipts: [CGRect] = [], protected: [CGRect] = []) -> [CGRect] {
-        let (components, dividers) = contours(image, lines: lines)
+        let (components, dividers) = contours(image, lines: lines, times: times)
         let labels = lines.map { line in
             guard let time = times.first(where: { $0.minX > line.minX && abs($0.maxX - line.maxX) < line.height * 0.3
                 && abs($0.midY - line.midY) < line.height * 0.3 }) else { return line }
@@ -296,7 +296,8 @@ enum PrivacyScan {
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.
     /// A hollow avatar or outline is enough. Keep small components for unreadable nicknames.
     /// Bound the flood fill independently of Retina resolution.
-    private static func contours(_ image: CGImage, lines: [CGRect]) -> (components: [CGRect], dividers: [CGFloat]) {
+    private static func contours(_ image: CGImage, lines: [CGRect], times: [CGRect])
+        -> (components: [CGRect], dividers: [CGFloat]) {
         let scale = min(1, 1600 / CGFloat(max(image.width, image.height)))
         let w = Int(CGFloat(image.width) * scale), h = Int(CGFloat(image.height) * scale)
         guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
@@ -1241,7 +1242,8 @@ enum PrivacyScan {
         }
         let columns = dividers.map { CGFloat($0) / scale }
         if !wide.isEmpty {
-            let layout = ChatLayout(width: CGFloat(image.width), components: boxes, lines: lines, dividers: columns)
+            let layout = ChatLayout(width: CGFloat(image.width), components: boxes, lines: lines,
+                                    dividers: columns, times: times)
             boxes += wide.filter { layout.isWideReply($0, among: wide) }
         }
         return (boxes, columns)

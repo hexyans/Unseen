@@ -238,6 +238,7 @@ struct ChatLayout {
     private func isRecognizedGlyph(_ box: CGRect) -> Bool {
         let center = CGPoint(x: box.midX, y: box.midY)
         return lines.contains { $0.contains(center) && $0.height >= box.height * 0.72 }
+            && !inTimedPair(box)
     }
 
     func isWideReply(_ bubble: CGRect, among wide: [CGRect]) -> Bool {
@@ -622,7 +623,7 @@ struct ChatLayout {
         var squares = (candidates + groups).filter { box in
             let center = CGPoint(x: box.midX, y: box.midY)
             // A printed Chinese character or an emoji in a bubble also has a square contour.
-            let recognized = isRecognizedGlyph(box) && !inTimedPair(box)
+            let recognized = isRecognizedGlyph(box)
             if recognized || max(box.width, box.height) > portraitLimit {
                 // On a narrow crop an avatar can span a third of the image.
                 // Vision also occasionally reads the entire picture as a glyph.
