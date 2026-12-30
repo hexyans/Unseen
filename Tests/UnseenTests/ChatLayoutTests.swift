@@ -366,13 +366,13 @@ struct ChatLayoutTests {
         let clock = CGRect(x: 336, y: 118, width: 64, height: 20)
         let stamp = CGRect(x: 336, y: 118, width: 65, height: 21)
         let edge = CGRect(x: 336, y: 0, width: 65, height: 9)
-        let letters = (0..<10).map { CGRect(x: 69 + 26 * $0, y: 0, width: 25, height: 12) }
         let title = CGRect(x: 69, y: 0, width: 259, height: 11)
 
         // Only one intact contact survives. The avatar contour extends
         // downwards, so project from the text rows, not the avatar bottom.
         func check(_ extra: [CGRect], _ labels: [CGRect], _ dividers: [CGFloat],
-                   knownTime: Bool = false, cover: Bool = false) {
+                   knownTime: Bool = false, cover: Bool = false, letterHeight: Int = 12) {
+            let letters = (0..<10).map { CGRect(x: 69 + 26 * $0, y: 0, width: 25, height: letterHeight) }
             let layout = ChatLayout(width: 1529, components: [icon, peer] + letters + extra,
                                     lines: labels, dividers: dividers, times: knownTime ? [clock] : [], height: 253)
             let masks = layout.regions()
@@ -387,6 +387,8 @@ struct ChatLayoutTests {
         }
         let labels = [preview, name, body, clock]
         check([stamp, edge], labels, [433], cover: true)
+        // Without the clock the short strokes do not match the projected height.
+        check([stamp, edge], labels, [433], letterHeight: 7)
         check([edge], labels, [433], knownTime: true, cover: true)
         check([stamp, edge], labels, [])
         check([edge], labels, [433])
@@ -414,6 +416,17 @@ struct ChatLayoutTests {
         #expect(!normal.contains { $0.intersects(word) })
         #expect(!masks(peers, y: 20).contains { $0.intersects(title) })
         #expect(!masks([peers[0], peers[0]], y: 25).contains { $0.intersects(title) })
+
+        // The preview extends under the clock. OCR split the lower times
+        // from their names, and the cropped clock left two groups of digits.
+        let longPreview = CGRect(x: 69, y: 25, width: 290, height: 20)
+        let longName = (0..<10).map { CGRect(x: 69 + 26 * $0, y: 0, width: 25, height: 7) }
+        let clocks = peers.map { CGRect(x: 336, y: $0.minY + 7, width: 64, height: 20) }
+        let digits = [CGRect(x: 336, y: 0, width: 28, height: 5), CGRect(x: 372, y: 0, width: 29, height: 5)]
+        let result = ChatLayout(width: 1529, components: [top] + peers + longName + digits,
+                                lines: [longPreview] + names + previews, dividers: [433], times: clocks, height: 367).regions()
+        #expect(result.contains { $0.contains(CGRect(x: 69, y: 0, width: 259, height: 7)) })
+        #expect(!result.contains { $0.intersects(digits[0].union(digits[1])) })
     }
 
     @Test func verticallyCroppedContactsKeepNamesSeparateFromPreviews() throws {

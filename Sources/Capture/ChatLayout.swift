@@ -425,10 +425,11 @@ struct ChatLayout {
 
     // When a crop only keeps the bottoms of the first few glyphs, use
     // the preview baselines of intact rows to locate the missing text.
-    private func projectedTime(name: CGRect, preview: CGRect, otherPreview: CGRect,
-                               shift: CGFloat, edge: CGFloat) -> CGRect? {
+    private func projectedTime(in clocks: [CGRect], name: CGRect, shift: CGFloat, edge: CGFloat) -> CGRect? {
         let tolerance = name.height * 0.15
-        for clock in lines where clock.minX > max(preview.maxX, otherPreview.maxX) {
+        // A preview can extend beneath the clock. A time suffix separated
+        // from its OCR line is available only in times.
+        for clock in clocks where clock.minX > name.maxX {
             guard (0...name.height * 1.6).contains(edge - clock.maxX),
                   abs(clock.midY - name.midY) < name.height * 0.35,
                   (0.6...1.05).contains(clock.height / name.height),
@@ -442,9 +443,15 @@ struct ChatLayout {
             guard times.contains(clock) || (edge < width && components.contains(where: {
                 aligned($0) && abs($0.midY - clock.midY) < tolerance && abs($0.height - clock.height) < tolerance
             })) else { continue }
-            if let time = components.first(where: {
-                $0.minY == 0 && aligned($0) && abs($0.maxY - (clock.maxY - shift)) < tolerance
-            }) { return time }
+            // The clipped digits can leave separate strokes at the top edge.
+            var stamp = CGRect.null
+            for piece in components where piece.minY == 0 && piece.minX >= clock.minX - tolerance
+                && piece.maxX <= clock.maxX + tolerance {
+                stamp = stamp.union(piece)
+            }
+            if !stamp.isNull, aligned(stamp), abs(stamp.maxY - (clock.maxY - shift)) < tolerance {
+                return stamp
+            }
         }
         return nil
     }
@@ -456,15 +463,9 @@ struct ChatLayout {
         }) else { return nil }
         let edge = top.maxX + margin(top, rightward: false, ignoringOutline: true)
         guard preview.maxX < edge else { return nil }
-        let bottom = min(preview.minY - side * 0.12, side * 0.25)
-        func title(before limit: CGFloat) -> CGRect {
-            extendName(.null, beside: top, rightward: true, bottom: bottom, croppedAt: limit)
-        }
-        var ink = title(before: edge)
-        guard !ink.isNull, abs(ink.minX - preview.minX) < side * 0.2 else { return nil }
-        var first: CGRect?
-        var second = false
-        var clock: CGRect?
+        let clocks = times + lines
+        var limit = edge
+        var rows: [(peer: CGRect, bottom: CGFloat, tolerance: CGFloat, clock: Bool)] = []
         for peer in contacts {
             guard peer.minY > top.maxY, (0.50...0.85).contains(side / peer.height),
                   abs(peer.midX - top.midX) < peer.width * 0.12,
@@ -477,21 +478,21 @@ struct ChatLayout {
                     && abs($0.height - preview.height) < name.height * 0.2
             }) else { continue }
             let shift = body.midY - preview.midY
-            guard name.minY < shift, abs(name.maxY - shift - ink.maxY) < name.height * 0.15 else { continue }
-            if let first {
-                if !first.intersects(peer) { second = true }
-            } else {
-                first = peer
-            }
-            if let stamp = projectedTime(name: name, preview: preview, otherPreview: body, shift: shift, edge: edge) {
-                clock = stamp
-                break
-            }
+            guard name.minY < shift else { continue }
+            let clock = projectedTime(in: clocks, name: name, shift: shift, edge: edge)
+            if let clock { limit = min(limit, clock.minX) }
+            rows.append((peer, name.maxY - shift, name.height * 0.15, clock != nil))
         }
+        // Separate the clock before measuring the remaining name. Otherwise
+        // the taller time fragment can make unrelated strokes look aligned.
+        guard !rows.isEmpty else { return nil }
+        let bottom = min(preview.minY - side * 0.12, side * 0.25)
+        let ink = extendName(.null, beside: top, rightward: true, bottom: bottom, croppedAt: limit)
+        guard !ink.isNull, abs(ink.minX - preview.minX) < side * 0.2 else { return nil }
+        let matches = rows.filter { abs($0.bottom - ink.maxY) < $0.tolerance }
         // One complete row is enough only if both time marks line up.
-        guard second || clock != nil else { return nil }
-        if let clock, ink.maxX >= clock.minX { ink = title(before: clock.minX) }
-        guard !ink.isNull, ink.maxX < edge,
+        guard let first = matches.first,
+              matches.contains(where: { $0.clock || !first.peer.intersects($0.peer) }),
               !times.contains(where: { $0.intersects(ink.insetBy(dx: -side * 0.10, dy: -side * 0.05)) }),
               !components.contains(where: { $0.height > ink.height && $0.contains(ink) }) else { return nil }
         let pieces = components.filter { $0.minY == 0 && $0.height >= side * 0.12 && ink.contains($0) }
