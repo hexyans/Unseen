@@ -3,6 +3,95 @@ import Testing
 @testable import Unseen
 
 struct ChatAvatarTests {
+    @Test(arguments: [true, false], [1, 2])
+    func wideSingleLineReply(incoming: Bool, scale: Int) throws {
+        let width = 832, height = 64
+        let f = CGFloat(scale)
+        let pixels = CGAffineTransform(scaleX: f, y: f)
+        func box(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> CGRect {
+            CGRect(x: incoming ? x : width - x - w, y: y, width: w, height: h)
+        }
+        let avatar = box(16, 10, 44, 44)
+        let words = [box(79, 24, 16, 16), box(101, 24, 68, 16),
+                     box(364, 24, 86, 16), box(677, 24, 110, 16)]
+        func scan(_ length: Int, ink: [CGRect], avatarVisible: Bool = true,
+                  nested: [CGRect] = [], clock: CGRect? = nil, window: CGRect? = nil, expected: CGRect? = nil) throws {
+            let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(height * scale))
+            c.scaleBy(x: f, y: -f)
+            c.setFillColor(gray: 0.14, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            if let window {
+                c.setFillColor(gray: 0.33, alpha: 1)
+                c.fill(window)
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            if avatarVisible { c.fill(avatar) }
+            c.setFillColor(gray: 0.58, alpha: 1)
+            c.fill(box(65, 10, length, 44))
+            if !nested.isEmpty {
+                c.setFillColor(gray: 0.4, alpha: 1)
+                c.fill(nested)
+            }
+            c.setFillColor(gray: 0.06, alpha: 1)
+            c.fill(ink)
+            let image = try #require(c.makeImage())
+            let body = ink.map { $0.applying(pixels) }
+            var inputs: [(lines: [CGRect], times: [CGRect])] = [([], [])]
+            if !body.isEmpty { inputs.append((body, [])) }
+            if incoming, scale == 1, length == 747 {
+                inputs.append((body.map { $0.insetBy(dx: 1, dy: 1) }, []))
+            }
+            if let clock, let tile = nested.first {
+                // A timestamp can identify the sender even if OCR misreads the portrait.
+                let time = clock.applying(pixels)
+                inputs.append((body + [tile.insetBy(dx: 2, dy: 2).applying(pixels), time], [time]))
+            }
+            for (lines, times) in inputs {
+                let regions = PrivacyScan.chatRegions(image, lines: lines, times: times)
+                let sample = "width=\(length), ink=\(ink.count), lines=\(lines.count), times=\(times.count)"
+                if let expected {
+                    let target = expected.applying(pixels).insetBy(dx: 1, dy: 1)
+                    #expect(regions.count == 1 && regions.first?.contains(target) == true, "\(sample)")
+                } else {
+                    #expect(regions.isEmpty, "\(sample)")
+                }
+                #expect(!regions.contains { mask in body.contains { $0.intersects(mask) } }, "\(sample)")
+            }
+        }
+
+        // At 1× the width cutoff falls between 746 and 747 points, at 2× one point later.
+        let cutoff = scale == 1 ? 747 : 748
+        for length in [cutoff - 1, cutoff] { try scan(length, ink: words, expected: avatar) }
+        let labels = [box(79, 24, 90, 16)] + words.suffix(2)
+        try scan(751, ink: labels, window: box(5, 5, 822, 54), expected: avatar)
+
+        guard incoming && scale == 1 else { return }
+        try scan(160, ink: [box(79, 24, 110, 16)], expected: avatar)
+        // Empty search field, labels at the ends, sparse toolbar and progress bar.
+        try scan(751, ink: [])
+        try scan(751, ink: [box(79, 24, 90, 16), box(780, 24, 16, 16)])
+        try scan(751, ink: [box(79, 24, 90, 16), box(677, 24, 110, 16)])
+        try scan(751, ink: [79, 343, 687].map { box($0, 24, 43, 16) })
+        try scan(751, ink: [box(78, 28, 699, 8)])
+        try scan(751, ink: labels, avatarVisible: false)
+        // A containing window must enclose both shapes.
+        try scan(751, ink: labels, window: box(62, 6, 760, 52))
+        // A window can enclose its own smaller sender and message.
+        let inner = box(75, 15, 34, 34)
+        try scan(751, ink: [box(126, 24, 80, 16)] + words.suffix(2),
+                 nested: [inner, box(115, 15, 243, 34)], expected: inner)
+        // A small embedded row can be as short as text, even with the reply offset.
+        let small = box(75, 21, 15, 15)
+        try scan(751, ink: [box(126, 29, 80, 7)] + words.suffix(2),
+                 nested: [small, box(100, 25, 243, 15)], expected: small)
+        let sender = box(75, 22, 18, 18)
+        try scan(751, ink: [box(105, 29, 8, 8)] + words.suffix(2),
+                 nested: [sender, box(100, 24, 18, 18)], clock: box(123, 35, 18, 7), expected: sender)
+    }
+
     @Test(arguments: [false, true], [1, 2])
     func desktopChatWithMediaAndNoMessageText(dark: Bool, scale: Int) throws {
         // Exercise both a near-full-height frame and one separated only by its
