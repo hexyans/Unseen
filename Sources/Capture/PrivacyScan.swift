@@ -1149,6 +1149,7 @@ enum PrivacyScan {
         }
         var cut: CGRect?
         var boxes: [CGRect] = []
+        var wide: [CGRect] = []
         var stack: [Int] = []
         for start in active.indices where active[start] {
             if Task.isCancelled { return ([], []) }
@@ -1182,7 +1183,7 @@ enum PrivacyScan {
                 if x0 > w / 2 { restoreSide(&x1, from: &y0, to: &y1) }
             }
             let dx = x1-x0+1, dy = y1-y0+1
-            guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }
+            guard dx >= 2, dy >= 3, count >= 8, dy < componentHeightLimit else { continue }
             // A scroll thumb fades at both ends. Allow one level of
             // rounding in alpha and the corresponding premultiplied color.
             func reachesCut(_ y: Int, aligned: Bool) -> Bool {
@@ -1203,6 +1204,14 @@ enum PrivacyScan {
             }
             let box = CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
                              width: CGFloat(dx) / scale, height: CGFloat(dy) / scale)
+            if dx >= w * 9 / 10 {
+                // A single message can fill a short crop. Set aside interior frames
+                // until the sender and the text inside them can be checked together.
+                if x0 > 0, x1 < w - 1, y0 > 0, y1 < h - 1, dy > visibleHeight / 2 {
+                    wide.append(box)
+                }
+                continue
+            }
             boxes.append(box)
             guard clippedRow, dx > 2, dx < dy else { continue }
             // The leading run skips both horizontal edges. On the right
@@ -1230,6 +1239,11 @@ enum PrivacyScan {
                 return shift <= cut.width / 3
             }
         }
-        return (boxes, dividers.map { CGFloat($0) / scale })
+        let columns = dividers.map { CGFloat($0) / scale }
+        if !wide.isEmpty {
+            let layout = ChatLayout(width: CGFloat(image.width), components: boxes, lines: lines, dividers: columns)
+            boxes += wide.filter { layout.isWideReply($0, among: wide) }
+        }
+        return (boxes, columns)
     }
 }

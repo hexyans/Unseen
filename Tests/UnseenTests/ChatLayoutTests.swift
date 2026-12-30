@@ -3,6 +3,24 @@ import Testing
 @testable import Unseen
 
 struct ChatLayoutTests {
+    @Test func wideReplyNeedsOneLineAndNoInteriorDivider() {
+        let sender = CGRect(x: 16, y: 10, width: 44, height: 44)
+        let bubble = CGRect(x: 65, y: 10, width: 751, height: 44)
+        let left = CGRect(x: 79, y: 24, width: 90, height: 16)
+        let center = CGRect(x: 364, y: 24, width: 86, height: 16)
+        let right = CGRect(x: 677, y: 24, width: 110, height: 16)
+        let line = [left, center, right]
+        func matches(_ ink: [CGRect], dividers: [CGFloat] = []) -> Bool {
+            let layout = ChatLayout(width: 832, components: [sender] + ink, lines: line, dividers: dividers)
+            return layout.isWideReply(bubble, among: [bubble])
+        }
+        #expect(matches(line, dividers: [65, 816]))
+        #expect(!matches(line, dividers: [350]))
+        #expect(!matches([left, right]))
+        #expect(!matches([left, center.offsetBy(dx: 0, dy: 12), right]))
+        #expect(!matches([]))
+    }
+
     @Test(arguments: [true, false])
     func conversationTitleBelongsToTheMessagePane(incoming: Bool) {
         let contact = CGRect(x: 18, y: 94, width: 60, height: 60)

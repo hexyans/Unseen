@@ -222,6 +222,24 @@ struct ChatLayout {
             && (0...side * 0.8).contains(gap(from: box, to: reply, rightward: rightward))
     }
 
+    func isWideReply(_ bubble: CGRect, among wide: [CGRect]) -> Bool {
+        // Other wide frames may enclose the whole row, never just the message.
+        let interior = bubble.insetBy(dx: bubble.height * 0.04, dy: 0)
+        guard let sender = components.first(where: {
+            isSquare($0) && isAlignedReply(bubble, beside: $0, rightward: $0.midX < bubble.midX)
+        }), wide.allSatisfy({ $0 == bubble || $0.contains(sender.union(bubble)) }),
+           !dividers.contains(where: { $0 > interior.minX && $0 < interior.maxX }) else { return false }
+
+        // The two ends of a search field can be far apart even when its center is blank.
+        let text = components.filter { bubble.contains($0) && $0.height > bubble.height * 0.22 }
+        let ink = text.reduce(CGRect.null) { $0.union($1) }
+        let middle = bubble.insetBy(dx: bubble.width / 3, dy: 0)
+        return text.count > 1 && ink.height < bubble.height * 0.5 && ink.width > bubble.width * 0.6
+            && abs(ink.midY - bubble.midY) < bubble.height * 0.24
+            && text.contains(where: { middle.intersects($0) })
+            && text.reduce(0) { $0 + $1.width } > bubble.width * 0.2
+    }
+
     private func isEmbedded(_ box: CGRect) -> Bool {
         components.contains { $0 != box && $0.contains(box) }
     }
