@@ -835,7 +835,7 @@ struct ChatAvatarTests {
         checkContactMasks(in: try #require(c.makeImage()), faces: [face])
     }
 
-    @Test func opaqueSidebarBesideTransparentPadding() throws {
+    @Test func sidebarBesideTransparentPadding() throws {
         // The panel stops short of the image ends. Its outer divider
         // stays visible, one pixel away from the portrait.
         let c = try gradientPane(width: 320, height: 320) { _, _ in 0 }
@@ -848,8 +848,12 @@ struct ChatAvatarTests {
         c.fill([face, CGRect(x: 61, y: 143, width: 84, height: 14),
                 CGRect(x: 61, y: 170, width: 110, height: 12)])
         checkContactMasks(in: try #require(c.makeImage()), faces: [face])
-        // A horizontal band can interrupt the divider in the middle.
-        c.setFillColor(gray: 0.3, alpha: 1)
+        // A translucent sidebar interrupted by a matching horizontal band
+        // still has a visible divider in the transparent end margins.
+        c.setFillColor(gray: 0.3, alpha: 32.0 / 255)
+        c.fill(CGRect(x: 0, y: 0, width: 1, height: 320))
+        c.setFillColor(gray: 0.3, alpha: 36.0 / 255)
+        c.fill(CGRect(x: 1, y: 0, width: 1, height: 320))
         c.fill(CGRect(x: 2, y: 95, width: 318, height: 16))
         checkContactMasks(in: try #require(c.makeImage()), faces: [face])
     }
