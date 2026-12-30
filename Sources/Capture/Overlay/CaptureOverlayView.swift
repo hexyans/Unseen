@@ -120,7 +120,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Last pointer position in view coordinates. The loupe follows it, and
     /// the freeze/unfreeze paths reuse it so the loupe cannot be left behind.
     private var lastPointerPoint: CGPoint? {
-        didSet { updatePointerPresentation() }
+        didSet {
+            if recordingMode { windowSelection.picks.trackRecordingPointer(in: self, at: lastPointerPoint) }
+            updatePointerPresentation()
+        }
     }
     /// Keep the selected region and compact toolbar available throughout capture.
     private var scrollMode: Bool
@@ -230,6 +233,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private var usesInjectedHoverPicker = false
     private var hoverTask: Task<Void, Never>?
     private var pendingHoverPoint: CGPoint?
+    private var needsFreshHover = false
     private var hoveredWindowID: CGWindowID?
     /// Window-pick candidates in this view's coordinates, front-most first.
     private var windowPickCandidates: [WindowCandidate] = []
@@ -238,6 +242,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// The self test injects a deterministic stack; production must refresh it
     /// from the window server at click time instead.
     private var usesInjectedWindowCandidates = false
+    private var clickProbeForTesting: WindowPickQueue.Measure?
+    var clickStackForTesting: (() -> OverlayWindowStack?)?
     /// Region overlay only: the window the first click selected. A second
     /// click on the *same* window captures it; a click anywhere else (or a
     /// drag, or Esc) drops back to normal region drawing.
@@ -259,6 +265,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// iShot's "tap Control to hide the toolbar" state.
     private var toolbarSuppressed = false
     private var toolbarControlTap = ControlShortcutRecording()
+    // AppKit may try an unhandled key again as a key equivalent. Neither
+    // pass through a buffered key should interrupt a newer Control press.
+    private var replayedKey: NSEvent?
     enum PointerCursorMode {
         case overlay, crosshair, arrow, iBeam
     }
@@ -291,7 +300,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Per-tool style overrides from the annotation style panel. Missing tools
     /// fall back to `AnnotationStyle.defaultStyle(for:)`.
     private var toolStyles: [AnnotationTool: AnnotationStyle] = [:]
-    /// A Shift-click on a window consumed the mouse cycle (multi-select).
+    /// A successful Shift selection or an invalidated pick consumed the gesture.
     private var suppressMouseUp = false
     /// Mouse-down origin for the click-vs-drag decision.
     private var pressOrigin: CGPoint?
@@ -299,10 +308,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// The selection as it was at mouse-down, so mouse-up can tell a real
     /// gesture (which may freeze the crosshair) from a bare click.
     private var pressSelectionRect: CGRect = .zero
-    /// Whether a selection already existed when the mouse went down. A click
-    /// outside an existing box starts a new box, but it must not also be read
-    /// as "capture the window under the pointer".
-    private var pressHadSelection = false
+    /// A click dismissing a box or continuing a missed pick may still
+    /// start a new region, but may not pick a window on release.
+    private var pickOnRelease = false
+    private var confirmationTarget: WindowPick?
+    private var confirmationIntent: WindowPickQueue.Intent { .confirmation(ObjectIdentifier(self)) }
     var windowSelection = MultiWindowSelection()
     private var lastWindowRefresh: TimeInterval = 0
     private var trackingArea: NSTrackingArea?
@@ -658,6 +668,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // Shift-selected windows: the set owns the highlight and no rectangle
         // exists yet. Enter composites, Esc clears the set first.
         if !windowSelection.windows.isEmpty {
+            // A hidden preview is no longer the window the next click can see.
+            hoveredPick = nil
+            hoverPoint = nil
             dimming.selectionRect = .zero
             annotationCanvas.selectionRect = .zero
             toolbar.isHidden = true
@@ -878,6 +891,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// chosen.
     func beginRecordingUI() {
         guard recordingMode, !isRecordingLive else { return }
+        windowSelection.picks.cancel()
         cancelRegionHover()
         isRecordingLive = true
 
@@ -1006,6 +1020,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     func beginScrollSession() {
         guard scrollMode, committedRect != nil else { return }
+        windowSelection.picks.cancel()
         cancelRegionHover()
         // The cross only helps while framing. Once the box is settled it is in
         // the way of the thing the user is actually looking at — the page they
@@ -1339,18 +1354,22 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     /// Keep the arm while the pointer is on the window or on the chrome that
     /// belongs to it; anywhere else drops back to plain crosshair hunting.
-    private func isInsideArmedRegion(_ point: CGPoint, armed: WindowPick) -> Bool {
-        if armed.rect.insetBy(dx: -Self.armedLeaveSlop, dy: -Self.armedLeaveSlop)
-            .contains(point) {
-            return true
+    private func isInsideArmedRegion(_ point: CGPoint, through maximum: CGPoint? = nil, armed: WindowPick) -> Bool {
+        let frame = armed.rect.insetBy(dx: -Self.armedLeaveSlop, dy: -Self.armedLeaveSlop)
+        let chip = indicator.frame.insetBy(dx: -8, dy: -8)
+        func covered(_ p: CGPoint) -> Bool {
+            frame.contains(p) || isPointOnToolbar(p, padding: 8) || (!indicator.isHidden && chip.contains(p))
         }
-        if isPointOnToolbar(point, padding: 8) {
-            return true
-        }
-        if !indicator.isHidden, indicator.frame.insetBy(dx: -8, dy: -8).contains(point) {
-            return true
-        }
-        return false
+        guard let maximum, maximum != point else { return covered(point) }
+        if frame.contains(point), frame.contains(maximum) { return true }
+
+        // A box can cross from the window to its overlapping toolbar.
+        // With half-open rectangles, coverage can be lost only at a max
+        // edge or be absent at the start, even for a zero-width path.
+        let regions = [frame, toolbar.frame.insetBy(dx: -8, dy: -8), chip]
+        let xs = [point.x] + regions.map(\.maxX).filter { $0 > point.x && $0 <= maximum.x }
+        let ys = [point.y] + regions.map(\.maxY).filter { $0 > point.y && $0 <= maximum.y }
+        return xs.allSatisfy { x in ys.allSatisfy { y in covered(CGPoint(x: x, y: y)) } }
     }
 
     // MARK: - Crosshair freeze
@@ -1473,15 +1492,88 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         return convert(event.locationInWindow, from: nil)
     }
 
+    private struct ShiftPress {
+        var request: WindowPickQueue.Request?
+        var eligible: [WindowCandidate] = []
+        var underPointer: [WindowCandidate] = []
+        var removedMarker: WindowCandidate?
+    }
+
+    private func shiftPress(at point: CGPoint) -> ShiftPress {
+        // Hover may reuse its stack, but even a very recent list can have the
+        // wrong frontmost window at the instant of this Shift press.
+        let marked = windowSelection.windows
+        let previous = windowPickCandidates
+        guard refreshClickStack() else { return ShiftPress() }
+        let current = windowPickCandidates.filter { $0.bounds.contains(point) }
+        var stop: Int?
+        var marker: WindowCandidate?
+        if marked.count != windowSelection.windows.count {
+            let remaining = Set(windowSelection.windows.map { Int($0.id) })
+            let global = CGPoint(x: point.x + screenFrame.minX, y: point.y + screenFrame.minY)
+            let removed = Set(marked.filter { $0.frame.contains(global) }.map { Int($0.id) })
+                .subtracting(remaining)
+            let missing = removed.subtracting(current.map(\.windowNumber))
+            if !missing.isEmpty {
+                // A closed or displaced mark has no position in the new
+                // stack. Only windows known to have been in front of that
+                // mark may still receive this press.
+                guard let index = previous.firstIndex(where: {
+                    $0.bounds.contains(point) && missing.contains($0.windowNumber)
+                }) else { return ShiftPress() }
+                marker = previous[index]
+                var above = [Int: WindowCandidate]()
+                for window in previous[..<index] where window.bounds.contains(point) {
+                    above[window.windowNumber] = window
+                }
+                stop = current.first { candidate in
+                    above[candidate.windowNumber]?.matchesPlacement(of: candidate) != true
+                }?.windowNumber
+            }
+            // Keep the earlier boundary if several marks changed together.
+            if let changed = current.prefix(while: { $0.windowNumber != stop }).first(where: {
+                removed.contains($0.windowNumber)
+            }) {
+                marker = changed
+                stop = changed.windowNumber
+            }
+        }
+        return ShiftPress(request: windowRequest(at: point, stoppingBefore: stop), eligible: candidateWindows,
+                          underPointer: current, removedMarker: marker)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard privacyReview == nil else { return }
+        guard privacyReview == nil, !isRecordingLive else { return }
         interruptToolbarControlTap()
-        cancelRegionHover()
-        // The panels are click-through for a live recording; if an event does
-        // arrive (test seam, a synthetic click), the rectangle is frozen.
-        guard !isRecordingLive else { return }
+        let picks = windowSelection.picks
         let point = localPoint(for: event)
-        lastPointerPoint = point
+        // Even a queued press owns the live pointer immediately. Replaying
+        // it later must not pull the guides back from a newer drag or exit.
+        trackPointer(at: point)
+        if picks.intent != nil { picks.forgetPointer(in: self) }
+        if picks.intent == .shift, event.modifierFlags.contains(.shift) {
+            // Freeze the stack now. Only the order of the toggles depends on
+            // the first result, not which window was under this press.
+            let shift = shiftPress(at: point)
+            picks.enqueue(from: self) { [weak self] in self?.beginPress(event, at: point, shift: shift) }
+            return
+        }
+        if case let .selection(panel, origin) = picks.intent, panel == ObjectIdentifier(self),
+           event.clickCount >= 2, Self.isWindowPickTap(from: origin, to: point) {
+            // The first click owns the search. If it misses, the second
+            // press can still draw a box, but cannot pick a new arrival.
+            picks.enqueue(from: self) { [weak self] in self?.beginPress(event, at: point, allowWindowTap: false) }
+            return
+        }
+        // A new plain gesture supersedes any unresolved click, even on another panel.
+        if picks.intent != nil { picks.cancel() }
+        beginPress(event, at: point)
+    }
+
+    private func beginPress(_ event: NSEvent, at point: CGPoint, shift: ShiftPress? = nil, allowWindowTap: Bool = true) {
+        guard privacyReview == nil, !isRecordingLive else { return }
+        suppressMouseUp = false
+        cancelRegionHover()
 
         // The size chip owns its own click grammar and is checked before every
         // other branch: without this, a click on the chip would start a new
@@ -1523,12 +1615,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         if windowConfirmationOnly {
             pressOrigin = point
-            // The pointer is already on a window when the overlay opens; if
-            // not, resolve now so the first click has a target.
-            if !usesInjectedWindowCandidates { refreshCandidateWindows() }
-            hoveredPick = pickWindowUnderPoint(point).pick
-            hoverPoint = point
-            layoutSelection()
+            confirmationTarget = nil
+            // One search drives both the pressed preview and its release.
+            pickWindowFresh(at: point, for: confirmationIntent, previewing: true) { [weak self] target in
+                guard let self else { return }
+                confirmationTarget = target
+                if pressOrigin != nil { updateRegionHover(target, at: point) }
+            }
             return
         }
 
@@ -1543,22 +1636,52 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // iShot: hold Shift and click windows to build a multi-window set.
         // This branch must land before every region drag branch.
-        if allowsWindowPick, !recordingMode,
+        if allowWindowTap, allowsWindowPick, !recordingMode,
            event.modifierFlags.contains(.shift),
            !selectionBorder.hasSelection {
-            if !usesInjectedWindowCandidates { refreshCandidateWindowsIfStale() }
-            let target = pickWindowUnderPoint(point).pick?.candidate
-            // The composer only accepts isolated windows, just like multi-window mode.
-            if let target, candidateWindows.contains(where: { $0.windowNumber == target.windowNumber }) {
-                toggleWindow(CGWindowID(target.windowNumber), localFrame: target.bounds)
-            }
-            // A Shift-drag on empty space must not create a hidden crop behind the selected windows.
-            if target != nil || !windowSelection.windows.isEmpty {
+            let press = shift ?? shiftPress(at: point)
+            guard let request = press.request else {
+                windowSelection.invalidatePendingConfirmation()
                 suppressMouseUp = true
+                clearWindowHover()
                 return
             }
+            let delayed = switch request {
+            case .ready: shift != nil
+            case .search: true
+            }
+            // Keep the press-time order, but protect the marks left by
+            // earlier queued toggles before this search can suspend.
+            let selected = Set(windowSelection.windows.map { Int($0.id) })
+            let marked = press.underPointer.filter { selected.contains($0.windowNumber) }
+            windowSelection.picks.resolve(request, for: .shift) { [weak self] outcome in
+                guard let self, !discardChangedWindow(outcome, for: .shift) else { return }
+                let target = outcome.pick?.candidate
+                // The press may have waited behind another display's pick.
+                guard !delayed || validateShift(marked: marked, outcome: outcome) else { return }
+                if let target, press.eligible.contains(where: { $0.windowNumber == target.windowNumber }) {
+                    toggleWindow(target)
+                } else if target == nil, let marker = press.removedMarker {
+                    // The refresh already removed this mark. Never measure
+                    // its replacement or let an empty bitmap hit a lower ID.
+                    windowSelection.invalidatePendingConfirmation()
+                    toggleWindow(marker, removedByRefresh: true)
+                    suppressMouseUp = true
+                    return
+                }
+                // An empty Shift-drag can start a crop only without a selected set.
+                suppressMouseUp = target != nil || !windowSelection.windows.isEmpty
+                if !suppressMouseUp {
+                    clearWindowHover()
+                    continueMouseDown(at: point, event: event, allowWindowTap: false)
+                }
+            }
+            return
         }
+        continueMouseDown(at: point, event: event, allowWindowTap: allowWindowTap)
+    }
 
+    private func continueMouseDown(at point: CGPoint, event: NSEvent, allowWindowTap: Bool = true) {
         // A click outside the field ends the current text entry first; the
         // click then continues as whatever the new tool wants to do.
         if let field = textInputField, !field.frame.contains(point) {
@@ -1567,7 +1690,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         if mode == .multiWindow {
             if let hit = candidateWindow(at: point) {
-                toggleWindow(CGWindowID(hit.windowNumber), localFrame: hit.bounds)
+                toggleWindow(hit)
             } else {
                 // A click on empty desktop clears the set rather than
                 // cancelling outright; Esc/right-click still exits.
@@ -1625,7 +1748,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // branches above return before this and must not arm window picking.
         pressOrigin = point
         draggedSelection = false
-        pressHadSelection = selectionBorder.hasSelection
+        pickOnRelease = allowWindowTap && !selectionBorder.hasSelection
         pressSelectionRect = selectionBorder.selectionRect
         // A drag is a new gesture: the cross goes back to following the pointer
         // (it freezes again on release).
@@ -1635,13 +1758,46 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         layoutSelection()
     }
 
+    // A stalled search overflowed the input queue. Discard the entire
+    // gesture, including any earlier picks that a new Return could submit.
+    func cancelBufferedGesture() {
+        pressOrigin = nil
+        pickOnRelease = false
+        suppressMouseUp = true
+        confirmationTarget = nil
+        armedPickAtPress = nil
+        clearWindowHover()
+        clearWindowSelection()
+    }
+
+    private func trackPointer(at point: CGPoint) {
+        lastPointerPoint = point
+        updateLoupe(at: point)
+    }
+
     override func mouseDragged(with event: NSEvent) {
-        guard mode == .region, !isRecordingLive else { return }
+        guard mode == .region, !isRecordingLive, !windowConfirmationOnly else { return }
+        let point = localPoint(for: event)
+        let modifiers = event.modifierFlags
+        if windowSelection.picks.intent != nil {
+            trackPointer(at: point)
+            windowSelection.picks.enqueue(from: self, drag: true) { [weak self] in
+                self?.continueDrag(at: point, modifiers: modifiers, buffered: true)
+            }
+            return
+        }
+        continueDrag(at: point, modifiers: modifiers)
+    }
+
+    private func continueDrag(at point: CGPoint, modifiers: NSEvent.ModifierFlags, buffered: Bool = false) {
+        guard !suppressMouseUp else {
+            // A rejected press can consume its gesture while the button
+            // is still down. The transparent cursor still needs live input.
+            if !buffered { trackPointer(at: point) }
+            return
+        }
         // The chip's editor swallows the gesture that opened it.
         if sizeEditActive || sizeEditConsumedClick { return }
-        // Window confirmation has no rectangle gesture.
-        if windowConfirmationOnly { return }
-        let point = localPoint(for: event)
 
         // A paint stroke must not disturb the box that defines it. In the
         // armed-window state that box *is* `armedWindowPick`, so the drop below
@@ -1650,8 +1806,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // `continueStroke`, and the whole stroke was discarded on mouse-up.
         // Painting therefore wins over the drop.
         if isPainting {
-            lastPointerPoint = point
-            updateLoupe(at: point)
+            if !buffered { trackPointer(at: point) }
             continueStroke(to: point)
             return
         }
@@ -1672,15 +1827,20 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
                 draggedSelection = true
             }
             if !draggedSelection {
-                lastPointerPoint = point
-                updateLoupe(at: point)
+                if !buffered { trackPointer(at: point) }
                 return
             }
-            selectionPoint = creationEndpoint(from: origin, to: point, modifiers: event.modifierFlags)
+            selectionPoint = creationEndpoint(from: origin, to: point, modifiers: modifiers)
         }
 
         selectionBorder.continueInteraction(to: selectionPoint)
-        lastPointerPoint = point
+        // Option hysteresis depends on every sample. Only the last one
+        // before a different input needs to lay out the crop and controls.
+        if buffered {
+            if windowSelection.picks.nextIsDrag(from: self) { return }
+        } else {
+            lastPointerPoint = point
+        }
         layoutSelection()
     }
 
@@ -1705,6 +1865,20 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         guard mode == .region, !isRecordingLive else { return }
+        if windowConfirmationOnly, pressOrigin == nil { return }
+        let point = localPoint(for: event)
+        let modifiers = event.modifierFlags
+        if !windowConfirmationOnly, windowSelection.picks.intent != nil {
+            trackPointer(at: point)
+            windowSelection.picks.enqueue(from: self) { [weak self] in
+                self?.finishPress(at: point, modifiers: modifiers, buffered: true)
+            }
+            return
+        }
+        finishPress(at: point, modifiers: modifiers)
+    }
+
+    private func finishPress(at point: CGPoint, modifiers: NSEvent.ModifierFlags, buffered: Bool = false) {
         // Every exit leaves the loupe agreeing with the crosshair state: a
         // committed box hides it, a cancelled one brings it back.
         defer { updateLoupe(at: lastPointerPoint) }
@@ -1715,19 +1889,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             return
         }
         if sizeEditActive { return }
+        if !buffered { lastPointerPoint = point }
         if suppressMouseUp {
             suppressMouseUp = false
             return
         }
-        let point = localPoint(for: event)
-        lastPointerPoint = point
 
         if windowConfirmationOnly {
-            guard let origin = pressOrigin else { return }
-            pressOrigin = nil
-            if Self.isSingleTap(from: origin, to: point, hadSelection: false) {
-                pickWindowImmediately(at: point)
-            }
+            endWindowPress(at: point)
             return
         }
 
@@ -1745,14 +1914,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // outside it is a *cancel*, not a window pick: the pointer happens to
         // be over some window, but the user's last act was dismissing their
         // selection.
-        let hadSelectionAtPress = pressHadSelection
+        let canPick = pickOnRelease
         let origin = pressOrigin
         pressOrigin = nil
-        pressHadSelection = false
+        pickOnRelease = false
         var interactionPoint = point
         let tapped = !draggedSelection && origin.map { Self.isWindowPickTap(from: $0, to: point) } == true
         if wasCreating, let origin {
-            interactionPoint = tapped ? origin : creationEndpoint(from: origin, to: point, modifiers: event.modifierFlags)
+            interactionPoint = tapped ? origin : creationEndpoint(from: origin, to: point, modifiers: modifiers)
         }
         selectionSnapping = nil
         selectionBorder.endInteraction(at: interactionPoint)
@@ -1773,7 +1942,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // Preserve window picking on a click while allowing a deliberate
         // one-pixel region drag over that same window.
-        if allowsWindowPick, wasCreating, !hadSelectionAtPress, tapped {
+        if allowsWindowPick, wasCreating, canPick, tapped {
             if Self.clickTimingEnabled, let press = pressStartedAt {
                 DebugLog.log(String(
                     format: "timing: mouseUp %.1f ms after mouseDown (press duration)",
@@ -2422,8 +2591,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             tool = AnnotationToolbarLayout.visibleTools.dropFirst(index).first
         }
         guard let tool else { return false }
-        selectTool(tool)
-        DebugLog.log("tool: \(pressed.displayString) → \(tool.rawValue)")
+        performAfterRegionPick { view in
+            view.selectTool(tool)
+            DebugLog.log("tool: \(pressed.displayString) → \(tool.rawValue)")
+        }
         return true
     }
 
@@ -2570,8 +2741,39 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // chip. Those are clickable either way; unfreezing for them was the bug.
         // Only a new gesture (drag / handle / new box) or a cleared selection
         // unfreezes it.
+        trackPointer(at: point)
+        if windowSelection.picks.intent != nil {
+            windowSelection.picks.track(self, at: point, recording: recordingMode)
+            return
+        }
+        updateWindowHover(at: point)
+    }
+
+    // Only the final pointer position can start a hover. Earlier motion
+    // matters solely for dismissing a recording target before a queued key.
+    func checkRecordingArm(along motion: WindowPickQueue.RecordingMotion) {
+        guard let armed = armedWindowPick, !sizeEditActive else { return }
+        let stayedInside = motion.allSatisfy { point, maximum in
+            isInsideArmedRegion(point, through: maximum, armed: armed)
+        }
+        if !stayedInside {
+            clearArmedWindowPick()
+        } else if let point = motion.latest, point == lastPointerPoint {
+            updateWindowHintAnchor(at: point)
+        }
+    }
+
+    func restorePointerAfterPick(at point: CGPoint?) {
+        guard !selectionBorder.hasSelection, windowSelection.windows.isEmpty, armedWindowPick == nil,
+              !windowConfirmationOnly || pressOrigin == nil,
+              privacyReview == nil, !isRecordingLive, !isScrollActive else { return }
         lastPointerPoint = point
         updateLoupe(at: point)
+        if let point { updateWindowHover(at: point) }
+        else { clearWindowHover() }
+    }
+
+    private func updateWindowHover(at point: CGPoint) {
         // While the size editor is open the pointer cannot re-arm / dismiss a
         // window or repaint the hover highlight underneath it.
         if sizeEditActive { return }
@@ -2588,10 +2790,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // and click it.
         if let armed = armedWindowPick {
             if isInsideArmedRegion(point, armed: armed) {
-                if hoverPoint != point {
-                    hoverPoint = point
-                    windowHighlight.hintAnchor = point
-                }
+                updateWindowHintAnchor(at: point)
                 return
             }
             clearArmedWindowPick()
@@ -2606,29 +2805,42 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             return
         }
 
-        if !usesInjectedHoverPicker && (usesInjectedWindowCandidates || rendersOffscreen || window == nil) {
-            updateRegionHover(pickWindowUnderPoint(point).pick, at: point)
-        } else {
-            requestRegionHover(at: point)
-        }
+        requestRegionHover(at: point)
     }
 
     private func requestRegionHover(at point: CGPoint) {
+        guard windowSelection.picks.intent == nil, windowSelection.windows.isEmpty else { return }
+        if !usesInjectedHoverPicker && usesSyntheticStack {
+            updateRegionHover(syntheticPick(at: point).pick, at: point)
+            return
+        }
         pendingHoverPoint = point
         guard hoverTask == nil else { return }
         hoverTask = Task { [weak self] in
             guard !Task.isCancelled, let self else { return }
+            var refresh = needsFreshHover
             while let point = pendingHoverPoint {
                 pendingHoverPoint = nil
                 let primaryHeight = rendersOffscreen ? screenFrame.maxY : (NSScreen.screens.first?.frame.maxY ?? 0)
                 let ownWindows = rendersOffscreen ? Set<Int>() : OwnWindowCapture.capturableWindowNumbers
                 let result = await hoverPicker.pick(at: point, screenFrame: screenFrame,
-                                                    primaryHeight: primaryHeight, ownWindows: ownWindows)
+                                                    primaryHeight: primaryHeight, ownWindows: ownWindows,
+                                                    refreshing: refresh, minimumReadAt: lastWindowRefresh)
                 guard !Task.isCancelled else { return }
-                guard !selectionBorder.hasSelection, windowSelection.windows.isEmpty, armedWindowPick == nil,
+                guard windowSelection.picks.intent == nil,
+                      !selectionBorder.hasSelection, windowSelection.windows.isEmpty, armedWindowPick == nil,
                       !isScrollActive, !isRecordingLive else { break }
-                if let result, result.readAt > lastWindowRefresh {
-                    applyWindowStack(result.stack, readAt: result.readAt)
+                if let result {
+                    if result.readAt < lastWindowRefresh {
+                        if !refresh {
+                            refresh = true
+                            pendingHoverPoint = pendingHoverPoint ?? point
+                        }
+                        continue
+                    }
+                    needsFreshHover = false
+                    refresh = false
+                    if result.readAt > lastWindowRefresh { applyWindowStack(result.stack, readAt: result.readAt) }
                 }
                 // Input may have moved during WindowServer I/O. Discard its
                 // stale highlight and consume only the newest pending point.
@@ -2644,12 +2856,15 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         pendingHoverPoint = nil
     }
 
+    private func updateWindowHintAnchor(at point: CGPoint) {
+        guard hoverPoint != point else { return }
+        hoverPoint = point
+        windowHighlight.hintAnchor = point
+    }
+
     private func updateRegionHover(_ target: WindowPick?, at point: CGPoint) {
         guard target != hoveredPick else {
-            if hoverPoint != point {
-                hoverPoint = point
-                windowHighlight.hintAnchor = point
-            }
+            updateWindowHintAnchor(at: point)
             return
         }
         hoveredPick = target
@@ -2660,6 +2875,17 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     override func mouseExited(with event: NSEvent) {
         cancelRegionHover()
         guard mode == .region else { return }
+        // Only a held press is lost on exit. A release or Return already
+        // consumed its origin and must finish even after crossing displays.
+        if windowConfirmationOnly, pressOrigin != nil {
+            pressOrigin = nil
+            confirmationTarget = nil
+            hoverPoint = nil
+            if windowSelection.picks.intent == confirmationIntent { windowSelection.picks.cancel() }
+        }
+        if windowSelection.picks.intent != nil {
+            windowSelection.picks.track(self, at: nil)
+        }
         lastPointerPoint = nil
         updateLoupe(at: nil)
         clearWindowHover()
@@ -2740,8 +2966,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func rightMouseDown(with event: NSEvent) {
         guard !isRecordingLive else { return }
+        let pendingShift = windowSelection.picks.intent == .shift
+        windowSelection.picks.cancel()
         // In a Shift-selected set, the first right-click clears the set.
-        if !windowSelection.windows.isEmpty {
+        if pendingShift || !windowSelection.windows.isEmpty {
             clearWindowSelection()
             return
         }
@@ -2807,12 +3035,29 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     // MARK: - Keyboard
 
+    private var awaitingRegionPick: Bool {
+        guard !recordingMode, case let .selection(owner, _) = windowSelection.picks.intent else { return false }
+        return owner == ObjectIdentifier(self)
+    }
+
+    // AppKit needs an immediate answer before it tries the main menu. Match
+    // the shortcut now, then apply it in input order only if the click lands.
+    private func performAfterRegionPick(_ action: @escaping (CaptureOverlayView) -> Void) {
+        guard awaitingRegionPick else { action(self); return }
+        windowSelection.picks.enqueue(from: self) { [weak self] in
+            guard let self, selectionBorder.hasSelection, !selectionBorder.isCreatingSelection,
+                  privacyReview == nil, !sizeEditActive, textInputField == nil else { return }
+            action(self)
+        }
+    }
+
     // The main menu owns ⌘1–4 unless the user assigned one to a tool.
     // Give the focused canvas the first chance to handle custom shortcuts and history.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        interruptToolbarControlTap()
+        if event !== replayedKey { interruptToolbarControlTap() }
         if event.type == .keyDown, event.modifierFlags.contains(.command),
-           window?.firstResponder === self || styleSliderHasFocus, selectionBorder.hasSelection,
+           window?.firstResponder === self || styleSliderHasFocus,
+           selectionBorder.hasSelection || awaitingRegionPick,
            !selectionBorder.isCreatingSelection, handleAnnotationShortcut(event) {
             return true
         }
@@ -2823,9 +3068,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         guard !windowConfirmationOnly, !recordingMode, !isScrollActive || isEditingLongImage,
               privacyReview == nil, !sizeEditActive, textInputField == nil else { return false }
         if let history = AnnotationHistoryShortcut(event: event) {
-            switch history {
-            case .undo: undoAnnotation()
-            case .redo: redoAnnotation()
+            performAfterRegionPick { view in
+                switch history {
+                case .undo: view.undoAnnotation()
+                case .redo: view.redoAnnotation()
+                }
             }
             return true
         }
@@ -2833,7 +3080,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
-        interruptToolbarControlTap()
+        if event !== replayedKey { interruptToolbarControlTap() }
         if let privacyReview {
             if event.keyCode == 53 { privacyReview.cancel() }
             if event.keyCode == 36 || event.keyCode == 76 { privacyReview.apply() }
@@ -2843,6 +3090,23 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // request a save. Only the recorder may tear down the live selection.
         if isRecordingLive {
             if GlobalHotKeyCenter.matchesRecordingStop(event) { onRecordingStop?() }
+            return
+        }
+        // Holding Return through a stale result is not a fresh confirmation.
+        if event.isARepeat, [36, 76, 49].contains(event.keyCode), textInputField == nil, !sizeEditActive { return }
+        if windowConfirmationOnly, let origin = pressOrigin, event.keyCode == 36 || event.keyCode == 76 {
+            endWindowPress(at: origin)
+            return
+        }
+        if let intent = windowSelection.picks.intent, event.keyCode != 53, event.keyCode != 3 {
+            if case .confirmation = intent { return }
+            let invalidations = windowSelection.invalidations
+            windowSelection.picks.enqueue(from: self) { [weak self] in
+                guard let self, windowSelection.invalidations == invalidations else { return }
+                replayedKey = event
+                defer { replayedKey = nil }
+                keyDown(with: event)
+            }
             return
         }
         // While editing, every key belongs to the chip. This is the safety net
@@ -2938,6 +3202,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
            !event.modifierFlags.contains(.command),
            !event.modifierFlags.contains(.control) {
             guard !selectionBorder.hasSelection else { return }
+            windowSelection.picks.cancel()
             windowSelection.clear()
             updateWindowHighlights()
             selectionBorder.setSelection(bounds)
@@ -2968,19 +3233,26 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         switch event.keyCode {
         case 53:  // esc
+            let pendingShift = windowSelection.picks.intent == .shift
+            let pendingRecording = recordingMode && windowSelection.picks.canDisarmRecordingPick(in: self)
+            windowSelection.picks.cancel()
+            if pendingRecording {
+                // The first Escape drops this click just like an armed recording window.
+                clearWindowHover()
+                return
+            }
             if armedWindowPick != nil || armedPickAtPress != nil {
                 clearArmedWindowPick()
                 armedPickAtPress = nil
                 return
             }
-            if !windowSelection.windows.isEmpty {
+            if pendingShift || !windowSelection.windows.isEmpty {
                 clearWindowSelection()
                 return
             }
             requestCancel("escape")
         case 36, 76:  // return / keypad enter
             if windowConfirmationOnly {
-                cancelRegionHover()
                 if let point = lastPointerPoint ?? hoverPoint {
                     pickWindowImmediately(at: point)
                 } else {
@@ -3035,13 +3307,17 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Commit only on release. A modifier change while Control stays down
     /// (including a second Control key) interrupts the whole gesture.
     override func flagsChanged(with event: NSEvent) {
-        guard selectionBorder.hasSelection, !isRecordingLive, privacyReview == nil,
+        guard selectionBorder.hasSelection || awaitingRegionPick, !isRecordingLive, privacyReview == nil,
               window?.ignoresMouseEvents != true, !sizeEditActive, textInputField == nil,
               rendersOffscreen || NSEvent.pressedMouseButtons == 0 else {
             interruptToolbarControlTap()
             return
         }
         guard toolbarControlTap.releasedAlone(keyCode: event.keyCode, flags: event.modifierFlags) else { return }
+        performAfterRegionPick { $0.toggleToolbar() }
+    }
+
+    private func toggleToolbar() {
         toolbarSuppressed.toggle()
         if !toolbarSuppressed {
             cancelToolbarReveal()
@@ -3053,6 +3329,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// One funnel for the five ways the overlay can be dismissed, so a trace
     /// can tell which one fired.
     private func requestCancel(_ reason: String) {
+        windowSelection.picks.cancel()
         cancelRegionHover()
         DebugLog.log("overlay: cancel from \(reason)")
         onCancel?()
@@ -3165,6 +3442,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // emoji grid.
         if window == nil {
             lastPointerPoint = nil
+            pressOrigin = nil
+            windowSelection.picks.cancel()
             cancelRegionHover()
             cancelToolbarReveal()
             finishSizeEditing()
@@ -3184,7 +3463,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             resyncPointerAfterActivation()
             return
         }
+        windowSelection.picks.cancel()
         cancelRegionHover()
+        pressOrigin = nil
         lastPointerPoint = nil
         updateLoupe(at: nil)
     }
@@ -3215,11 +3496,19 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// and hiding them here is what made single-click pick nothing over real
     /// apps. The picker owns the per-window decision and reports why each window
     /// lost, which `pickWindowImmediately` logs.
-    private func refreshCandidateWindows() {
-        guard !rendersOffscreen,
-              let stack = OverlayWindowStack.read(screenFrame: screenFrame, primaryHeight: NSScreen.screens.first?.frame.maxY ?? 0)
-        else { return }
+    @discardableResult
+    private func refreshCandidateWindows() -> Bool {
+        let stack: OverlayWindowStack?
+        if let clickStackForTesting {
+            stack = clickStackForTesting()
+        } else {
+            guard !rendersOffscreen else { return false }
+            stack = OverlayWindowStack.read(screenFrame: screenFrame, primaryHeight: NSScreen.screens.first?.frame.maxY ?? 0,
+                                            selectedIDs: Set(windowSelection.windows.map(\.id)))
+        }
+        guard let stack else { return false }
         applyWindowStack(stack, readAt: ProcessInfo.processInfo.systemUptime)
+        return true
     }
 
     private func applyWindowStack(_ stack: OverlayWindowStack, readAt: TimeInterval) {
@@ -3228,51 +3517,37 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         windowPickCandidates = stack.candidates
         windowPickScreenHeight = screenFrame.height
         if mode == .multiWindow || !windowSelection.windows.isEmpty {
-            // Windows close while the overlay is up; a stale id would be
-            // impossible to capture later.
-            if !windowSelection.windows.isEmpty {
-                windowSelection.keepVisible(stack.visibleIDs)
-            }
+            windowSelection.keepMatching(stack.selectedWindows)
             updateWindowHighlights()
         }
     }
 
-    /// The content probe for the overlay's screen-local candidate space.
-    ///
-    /// `WindowPicker` measures in global AppKit points (that is the space
-    /// `CGWindowListCreateImage` bounds belong to), so the candidate is lifted
-    /// back to global, probed, and the answer shifted into this view's space.
-    private func contentProbe(for candidate: WindowCandidate) -> WindowContentProbe {
-        guard !rendersOffscreen, !usesInjectedWindowCandidates, window != nil else { return .unavailable }
-        let global = WindowCandidate(
-            windowNumber: candidate.windowNumber,
-            bounds: candidate.bounds.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY),
-            layer: candidate.layer,
-            ownerPID: candidate.ownerPID,
-            ownerName: candidate.ownerName,
-            windowName: candidate.windowName,
-            isOwnedBySelf: candidate.isOwnedBySelf
-        )
-        switch ScreenCapture.windowContentProbe(for: global) {
-        case .unavailable: return .unavailable
-        case .empty: return .empty
-        case .content(let rect):
-            return .content(rect.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY))
-        }
+    private var usesSyntheticStack: Bool { usesInjectedWindowCandidates || rendersOffscreen || window == nil }
+    private func refreshClickStack() -> Bool {
+        if usesSyntheticStack, clickStackForTesting == nil { return true }
+        return refreshCandidateWindows()
     }
 
-    /// One pick at `point` in this view's coordinates, with the debug ledger.
-    private func pickWindowUnderPoint(_ point: CGPoint) -> WindowPickOutcome {
-        WindowPicker.pick(
-            at: point,
-            candidates: windowPickCandidates,
-            ownPID: ProcessInfo.processInfo.processIdentifier,
-            ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
-            screenHeight: windowPickScreenHeight,
-            probe: { [weak self] candidate in
-                self?.contentProbe(for: candidate) ?? .unavailable
-            }
-        )
+    private func syntheticPick(at point: CGPoint, stoppingBefore: Int? = nil) -> WindowPickOutcome {
+        WindowPicker.pick(at: point, candidates: windowPickCandidates, ownPID: ProcessInfo.processInfo.processIdentifier,
+                          ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
+                          screenHeight: windowPickScreenHeight, stoppingBefore: stoppingBefore)
+    }
+
+    private func windowRequest(at point: CGPoint, stoppingBefore: Int? = nil) -> WindowPickQueue.Request {
+        if usesSyntheticStack, clickProbeForTesting == nil {
+            return .ready(syntheticPick(at: point, stoppingBefore: stoppingBefore))
+        }
+        // The bitmap is mapped into the supplied bounds, already in this view's coordinates.
+        var search = WindowPicker.Search(at: point, candidates: windowPickCandidates,
+                                         ownPID: ProcessInfo.processInfo.processIdentifier,
+                                         ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
+                                         screenHeight: windowPickScreenHeight, stoppingBefore: stoppingBefore)
+        switch search.advance() {
+        case .finished(let result): return .ready(result)
+        case .measure(let candidate):
+            return .search(search, candidate.bounds, clickProbeForTesting ?? ScreenCapture.makeWindowProbe())
+        }
     }
 
     /// Full window selections can use the window's actual alpha contour.
@@ -3312,9 +3587,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     /// Shift-click in the region overlay: add/remove one window without
     /// leaving the overlay, exactly like iShot's multi-window modifier.
-    private func toggleWindow(_ id: CGWindowID, localFrame: CGRect) {
+    private func toggleWindow(_ candidate: WindowCandidate, removedByRefresh: Bool = false) {
+        let id = CGWindowID(candidate.windowNumber)
+        let localFrame = candidate.bounds
         let global = localFrame.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
-        let selected = windowSelection.toggle(id, frame: global)
+        let selected = !removedByRefresh
+            && windowSelection.toggle(id, frame: global, ownerPID: candidate.ownerPID, layer: candidate.layer)
         hoveredWindowID = nil
         windowSelectionDidChange()
         onWindowToggled?(id, localFrame, selected)
@@ -3357,14 +3635,18 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func confirmMultiWindow() {
-        guard !windowSelection.windows.isEmpty else {
+        let invalidations = windowSelection.invalidations
+        guard !windowSelection.windows.isEmpty, refreshClickStack(),
+              windowSelection.invalidations == invalidations else {
             NSSound.beep()
             return
         }
-        onWindowsConfirmed?(windowSelection.windows)
+        onWindowsConfirmed?(windowSelection.windows.map { ($0.id, $0.frame) })
     }
 
     private func clearWindowSelection() {
+        // A cancelled Shift search won't replay the move past its preview.
+        if hoverPoint != lastPointerPoint { clearWindowHover() }
         windowSelection.clear()
         hoveredWindowID = nil
         windowSelectionDidChange()
@@ -3432,57 +3714,134 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     private func resolveWindowTap(at point: CGPoint, armedAtPress: WindowPick?) {
         // The recording entry keeps the selected window until the user starts recording.
         if recordingMode, armedAtPress != nil { return }
+        let intent = WindowPickQueue.Intent.selection(ObjectIdentifier(self), point)
         // First click: the window under the pointer is already highlighted and
         // already on screen. Promoting that preview is both faster and more
-        // honest than querying the stack again — the user clicked the window
-        // they could see, and nothing has to be torn down and rebuilt.
+        // honest than measuring another bitmap. Only recheck its identity.
         if let preview = hoveredPick, hoverPoint == point,
            preview.rect.insetBy(dx: -1, dy: -1).contains(point) {
+            guard validateWindow(preview.candidate, for: intent) else { return }
             armWindow(preview, at: point)
             return
         }
 
-        let outcome = pickWindowFresh(at: point)
-        guard let target = outcome.pick else {
-            // Empty desktop with nothing armed: no capture and no state change.
-            // The overlay stays open so the user can drag a region next.
-            NSSound.beep()
-            DebugLog.log(
-                "window-pick: no window under \(NSStringFromPoint(point)) "
-                + "(\(windowPickCandidates.count) candidates); overlay stays open"
-            )
-            return
+        pickWindowFresh(at: point, for: intent) { [weak self] target in
+            self?.armWindow(target, at: point)
         }
-        armWindow(target, at: point)
     }
 
-    /// Refresh the window stack, pick at `point`, and write the debug ledger.
-    /// Production refreshes at click time: the overlay may have been up for a
-    /// while and windows move/close underneath it.
-    private func pickWindowFresh(at point: CGPoint) -> WindowPickOutcome {
+    // A recycled ID invalidates an earlier selection as well as the current
+    // press. Its release, second click or queued Return must not select the
+    // replacement or confirm a partial set without another explicit action.
+    private func discardChangedWindow(_ outcome: WindowPickOutcome, for intent: WindowPickQueue.Intent) -> Bool {
+        guard let number = outcome.changedWindowNumber else { return false }
+        invalidateWindow(number, for: intent)
+        return true
+    }
+
+    // A bitmap or preview can outlive its window. Keep the original click's
+    // target and z-order, but never hand off a moved, closed or recycled ID.
+    private func validateWindow(_ candidate: WindowCandidate, for intent: WindowPickQueue.Intent) -> Bool {
+        guard refreshClickStack(), windowPickCandidates.contains(where: candidate.matchesPlacement) else {
+            invalidateWindow(candidate.windowNumber, for: intent)
+            return false
+        }
+        return true
+    }
+
+    // Empty content can expose the next window, but losing a marked
+    // window during that measurement must never toggle a lower one.
+    private func validateShift(marked: [WindowCandidate], outcome: WindowPickOutcome) -> Bool {
+        let target = outcome.pick?.candidate
+        let skipped = Set(outcome.rows.compactMap { row in
+            row.reject == .emptyContent || row.reject == .contentElsewhere ? row.windowNumber : nil
+        })
+        let passed = marked.filter { skipped.contains($0.windowNumber) }
+        guard !passed.isEmpty else {
+            return target.map { validateWindow($0, for: .shift) } ?? true
+        }
+        guard refreshClickStack() else {
+            windowSelection.invalidatePendingConfirmation()
+            suppressMouseUp = true
+            clearWindowHover()
+            return false
+        }
+        if let lost = passed.first(where: { !windowPickCandidates.contains(where: $0.matchesPlacement) }) {
+            windowSelection.invalidatePendingConfirmation()
+            toggleWindow(lost, removedByRefresh: true)
+            suppressMouseUp = true
+            return false
+        }
+        if let target, !windowPickCandidates.contains(where: target.matchesPlacement) {
+            invalidateWindow(target.windowNumber, for: .shift)
+            return false
+        }
+        return true
+    }
+
+    private func invalidateWindow(_ number: Int, for intent: WindowPickQueue.Intent) {
+        // A stale Shift press consumes its own release and invalidates any
+        // queued confirmation, but later Shift presses have their own stacks.
+        if intent == .shift { windowSelection.invalidatePendingConfirmation() }
+        else { windowSelection.picks.discardBufferedGesture() }
+        needsFreshHover = true
+        lastWindowRefresh = 0
+        pressOrigin = nil
+        confirmationTarget = nil
+        suppressMouseUp = true
+        armedPickAtPress = nil
+        clearWindowHover()
+        clearArmedWindowPick()
+        if let id = CGWindowID(exactly: number) { windowSelection.remove(id) }
+    }
+
+    /// Freeze the candidate order and point at click time. A layered window
+    /// may need a bitmap before the search can select it or proceed below it.
+    private func pickWindowFresh(at point: CGPoint, for intent: WindowPickQueue.Intent,
+                                 previewing: Bool = false,
+                                 completion: @escaping (WindowPick) -> Void) {
+        cancelRegionHover()
         let startedAt = CFAbsoluteTimeGetCurrent()
-        if window != nil, !usesInjectedWindowCandidates { refreshCandidateWindows() }
+        guard refreshClickStack() else {
+            clearWindowHover()
+            return
+        }
         let afterRefresh = CFAbsoluteTimeGetCurrent()
-        let outcome = pickWindowUnderPoint(point)
-        let afterPick = CFAbsoluteTimeGetCurrent()
-        if Self.clickTimingEnabled {
-            DebugLog.log(String(
-                format: "timing: refresh %.1f ms, pick %.1f ms, candidates=%d",
-                (afterRefresh - startedAt) * 1000,
-                (afterPick - afterRefresh) * 1000,
-                windowPickCandidates.count
-            ))
+        let request = windowRequest(at: point)
+        windowSelection.picks.resolve(request, for: intent) { [weak self] outcome in
+            guard let self, !discardChangedWindow(outcome, for: intent) else { return }
+            let afterPick = CFAbsoluteTimeGetCurrent()
+            if Self.clickTimingEnabled {
+                DebugLog.log(String(
+                    format: "timing: refresh %.1f ms, pick %.1f ms, candidates=%d",
+                    (afterRefresh - startedAt) * 1000,
+                    (afterPick - afterRefresh) * 1000,
+                    windowPickCandidates.count
+                ))
+            }
+            for row in outcome.rows {
+                DebugLog.log(
+                    "window-pick:   #\(row.windowNumber) "
+                    + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "
+                    + "layer=\(row.layer) "
+                    + "bounds=\(NSStringFromRect(row.bounds)) "
+                    + "→ \(row.reject?.rawValue ?? "SELECTED")"
+                )
+            }
+            guard let target = outcome.pick else {
+                clearWindowHover()
+                if !previewing { NSSound.beep() }
+                DebugLog.log(
+                    "window-pick: no window under \(NSStringFromPoint(point)) "
+                    + "(\(windowPickCandidates.count) candidates); overlay stays open"
+                )
+                return
+            }
+            // Only an asynchronous search can outlive the stack above.
+            // A press preview is checked separately when it is released.
+            if !previewing, case .search = request, !validateWindow(target.candidate, for: intent) { return }
+            completion(target)
         }
-        for row in outcome.rows {
-            DebugLog.log(
-                "window-pick:   #\(row.windowNumber) "
-                + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "
-                + "layer=\(row.layer) "
-                + "bounds=\(NSStringFromRect(row.bounds)) "
-                + "→ \(row.reject?.rawValue ?? "SELECTED")"
-            )
-        }
-        return outcome
     }
 
     /// Make `target` the armed window and put its highlighted pixels on screen
@@ -3505,6 +3864,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         let armedAt = CFAbsoluteTimeGetCurrent()
         // Recording is confined to this display, even if the window's centre is on another one.
+        // Escape can reveal the preview again. Keep it only for the window we selected.
+        if hoveredPick != target { hoveredPick = nil }
         armedWindowPick = WindowPick(candidate: target.candidate, rect: rect, trimmed: target.trimmed)
         hoverPoint = point
         if Self.clickTimingEnabled, let press = pressStartedAt {
@@ -3542,34 +3903,48 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         )
     }
 
+    // Consume the gesture now, even while measuring. Replaying the mouse-up
+    // after a newer move would put the pointer back on the old window.
+    private func endWindowPress(at point: CGPoint) {
+        guard let origin = pressOrigin else { return }
+        pressOrigin = nil
+        guard Self.isSingleTap(from: origin, to: point, hadSelection: false) else {
+            windowSelection.picks.cancel()
+            confirmationTarget = nil
+            requestRegionHover(at: point)
+            return
+        }
+        if windowSelection.picks.intent == confirmationIntent {
+            windowSelection.picks.enqueue(from: self) { [weak self] in self?.confirmPressedWindow(at: point) }
+        } else {
+            confirmPressedWindow(at: point)
+        }
+    }
+
+    private func confirmPressedWindow(at point: CGPoint) {
+        defer { confirmationTarget = nil }
+        guard let target = confirmationTarget, target.rect.contains(point) else {
+            NSSound.beep()
+            if let lastPointerPoint { requestRegionHover(at: lastPointerPoint) }
+            return
+        }
+        guard validateWindow(target.candidate, for: confirmationIntent) else { return }
+        deliverWindow(target)
+    }
+
     /// Resolve the window under `point` and report it **before** the controller
     /// hides the panels. The overlay's own panels are already filtered out by
     /// owner PID, and resolving first keeps the z-order the user clicked on.
     private func pickWindowImmediately(at point: CGPoint) {
-        // Production refreshes the stack at click time: the overlay may have
-        // been up for a while and windows move/close underneath it. Offscreen
-        // tests inject candidates and have no window.
-        if window != nil, !usesInjectedWindowCandidates { refreshCandidateWindows() }
-        let outcome = pickWindowUnderPoint(point)
-        for row in outcome.rows {
-            DebugLog.log(
-                "window-pick:   #\(row.windowNumber) "
-                + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "
-                + "layer=\(row.layer) "
-                + "bounds=\(NSStringFromRect(row.bounds)) "
-                + "→ \(row.reject?.rawValue ?? "SELECTED")"
-            )
+        pressOrigin = nil
+        pickWindowFresh(at: point, for: confirmationIntent) { [weak self] target in
+            self?.deliverWindow(target)
         }
-        guard let target = outcome.pick else {
-            // Empty desktop: no capture and no state change. The overlay stays
-            // open so the user can drag a region next.
-            NSSound.beep()
-            DebugLog.log(
-                "window-pick: no window under \(NSStringFromPoint(point)) "
-                + "(\(windowPickCandidates.count) candidates); overlay stays open"
-            )
-            return
-        }
+    }
+
+    private func deliverWindow(_ target: WindowPick) {
+        // On successful delivery no panel should start another hover.
+        windowSelection.picks.cancel()
         DebugLog.log(
             "window-pick: single tap → window \(target.candidate.windowNumber) "
             + "owner=\(target.candidate.ownerName) "
@@ -3948,6 +4323,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         screenFrame = bounds
     }
     var hoverTaskForTesting: Task<Void, Never>? { hoverTask }
+    func resignActiveForTesting() {
+        applicationActivityChanged(Notification(name: NSApplication.didResignActiveNotification))
+    }
+    func setClickProbeForTesting(_ measure: @escaping WindowPickQueue.Measure) {
+        clickProbeForTesting = measure
+    }
 
     /// Feed the picker a synthetic window stack in view coordinates. Production
     /// builds the same values from `CGWindowListCopyWindowInfo`.
@@ -3955,6 +4336,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         windowPickCandidates = candidates
         candidateWindows = multiWindowCandidates(in: candidates)
         usesInjectedWindowCandidates = true
+        windowSelection.keepMatching(candidates, on: screenFrame.isEmpty ? bounds : screenFrame)
     }
 
 }

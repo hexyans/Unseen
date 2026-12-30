@@ -311,12 +311,21 @@ enum ScreenCapture {
 
     // MARK: - Window
 
+    static func ownerChanged(from expected: pid_t?, to current: pid_t?) -> Bool {
+        // Quartz can omit the owner (represented by zero in the instant
+        // picker), and ScreenCaptureKit has no owning app for some windows.
+        guard let expected, expected != 0, let current else { return false }
+        return current != expected
+    }
+
     static func captureWindow(
         _ windowID: CGWindowID,
+        expectedOwnerPID: pid_t? = nil,
         includeCursor: Bool = false
     ) async throws -> CapturedScreenshot {
         let content = try await shareableContent()
-        guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
+        guard let window = content.windows.first(where: { $0.windowID == windowID }),
+              !ownerChanged(from: expectedOwnerPID, to: window.owningApplication?.processID) else {
             throw CaptureError.windowNotFound
         }
         return try await captureWindow(window, includeCursor: includeCursor)
@@ -413,11 +422,21 @@ enum ScreenCapture {
         @MainActor
         func pick(
             ownCapturableWindowNumbers: Set<Int> = OwnWindowCapture.capturableWindowNumbers,
-            probe: (WindowCandidate) -> WindowContentProbe = { ScreenCapture.windowContentProbe(for: $0) }
+            probe: (WindowCandidate) -> WindowContentProbe
         ) -> WindowPickOutcome {
             WindowPicker.pick(at: hitPoint, candidates: candidates, ownPID: ownPID,
                               ownCapturableWindowNumbers: ownCapturableWindowNumbers,
                               screenHeight: screenHeight, probe: probe)
+        }
+
+        @MainActor
+        func pick(ownCapturableWindowNumbers: Set<Int> = OwnWindowCapture.capturableWindowNumbers) async
+            -> WindowPickOutcome {
+            let search = WindowPicker.Search(at: hitPoint, candidates: candidates, ownPID: ownPID,
+                                             ownCapturableWindowNumbers: ownCapturableWindowNumbers,
+                                             screenHeight: screenHeight)
+            return await search.resolve(using: ScreenCapture.makeWindowProbe())
+                ?? WindowPickOutcome(pick: nil, rows: [])
         }
     }
 
@@ -469,61 +488,64 @@ enum ScreenCapture {
         )
     }
 
-    /// Memoised `windowContentProbe` results.
-    ///
-    /// The probe renders the whole window, and the hover path asks on every
-    /// mouse move. A 0.25 s memo (invalidated by a bounds change) keeps a
-    /// full-screen window such as the Dock's from being re-rasterised 60 times
-    /// a second while the pointer crosses the desktop.
-    private struct ProbeMemo {
-        let bounds: CGRect
-        let at: TimeInterval
-        let probe: WindowContentProbe
+    /// Start a fresh identity check for each click or instant capture.
+    static func makeWindowProbe() -> @MainActor (WindowCandidate) async -> WindowContentProbe {
+        let probe = WindowProbe()
+        return { await probe.measure($0) }
     }
-    private static var probeMemo: [Int: ProbeMemo] = [:]
 
-    /// iShot's content probe for one window: render it, then measure the opaque
-    /// area. `.unavailable` when the window server refuses the bitmap, which
-    /// keeps the window pickable (only a *measured* empty window is dropped).
+    /// One sequential search shares one lazily loaded snapshot. No SCK window
+    /// or owner survives into the next search, even if Quartz reuses its ID.
     @MainActor
-    static func windowContentProbe(
-        for candidate: WindowCandidate,
-        maxAge: TimeInterval = 0.25
-    ) -> WindowContentProbe {
-        let now = ProcessInfo.processInfo.systemUptime
-        if let memo = probeMemo[candidate.windowNumber],
-           memo.bounds == candidate.bounds,
-           now - memo.at < maxAge {
-            return memo.probe
+    final class WindowProbe {
+        struct Window {
+            let ownerPID: pid_t?
+            let size: CGSize
+            let image: @MainActor () async -> CGImage?
         }
-        let probe = measureWindowContent(for: candidate)
-        if probeMemo.count > 64 { probeMemo.removeAll(keepingCapacity: true) }
-        probeMemo[candidate.windowNumber] = ProbeMemo(
-            bounds: candidate.bounds,
-            at: now,
-            probe: probe
-        )
-        return probe
+
+        private var windows: [CGWindowID: Window]?
+
+        nonisolated init() {}
+
+        nonisolated func measure(_ candidate: WindowCandidate) async -> WindowContentProbe {
+            guard !Task.isCancelled, CGPreflightScreenCaptureAccess() else { return .unavailable }
+            return await probe(candidate, load: Self.availableWindows)
+        }
+
+        func probe(_ candidate: WindowCandidate, load: @MainActor () async -> [CGWindowID: Window]) async
+            -> WindowContentProbe {
+            guard let id = CGWindowID(exactly: candidate.windowNumber), id > 0, !Task.isCancelled else {
+                return .unavailable
+            }
+            if windows == nil { windows = await load() }
+            guard !Task.isCancelled, let window = windows?[id] else { return .unavailable }
+            if ScreenCapture.ownerChanged(from: candidate.ownerPID, to: window.ownerPID) {
+                return .identityChanged
+            }
+            // SCK and the picker use different origins. Compare only sizes.
+            guard abs(window.size.width - candidate.bounds.width) <= 1,
+                  abs(window.size.height - candidate.bounds.height) <= 1 else { return .sizeChanged }
+            return await probeResult(for: candidate, image: window.image())
+        }
+
+        private static func availableWindows() async -> [CGWindowID: Window] {
+            // Do not use shareableContent() here. A hover must never request access.
+            guard !Task.isCancelled,
+                  let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                  !Task.isCancelled else { return [:] }
+            var windows: [CGWindowID: Window] = [:]
+            for window in content.windows {
+                windows[window.windowID] = Window(ownerPID: window.owningApplication?.processID, size: window.frame.size) {
+                    try? await captureWindow(window, includeCursor: false).image
+                }
+            }
+            return windows
+        }
     }
 
-    nonisolated static func measureWindowContent(
-        for candidate: WindowCandidate
-    ) -> WindowContentProbe {
-        guard CGPreflightScreenCaptureAccess() else { return .unavailable }
-        let id = CGWindowID(candidate.windowNumber)
-        // `CGWindowListCreateImage` is deprecated in favour of ScreenCaptureKit,
-        // but SCK is async and screen-wide; iShot's rule is evaluated per window
-        // inside the picker, so the synchronous window image is the honest port.
-        guard id > 0,
-              let image = CGWindowListCreateImage(
-                  .null,
-                  .optionIncludingWindow,
-                  id,
-                  [.boundsIgnoreFraming]
-              )
-        else {
-            return .unavailable
-        }
+    nonisolated static func probeResult(for candidate: WindowCandidate, image: CGImage?) async -> WindowContentProbe {
+        guard !Task.isCancelled, let image else { return .unavailable }
         let rect = WindowContentMeasure.contentRect(of: image, in: candidate.bounds)
         guard rect.width >= 1, rect.height >= 1 else { return .empty }
         return .content(rect)

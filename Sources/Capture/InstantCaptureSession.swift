@@ -17,7 +17,7 @@ struct InstantCaptureSession {
         // If the history panel was just hidden by the caller, give the window
         // server one frame so it cannot be sampled into the shot. 60 ms is well
         // below perceptible latency and only happens on this path.
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        try await Task.sleep(nanoseconds: 60_000_000)
 
         var windowNumber: Int?
         var windowFrame: CGRect?
@@ -26,7 +26,8 @@ struct InstantCaptureSession {
         switch kind {
         case .window:
             let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates)
-            let outcome = stack.pick()
+            let outcome = await stack.pick()
+            try Task.checkCancellation()
 
             DebugLog.log(
                 "instant: \(stack.candidates.count) on-screen windows, "
@@ -57,7 +58,8 @@ struct InstantCaptureSession {
                 + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
             )
             if let id = target.isolatedWindowID {
-                shot = try await ScreenCapture.captureWindow(id, includeCursor: preferences.cursor)
+                shot = try await ScreenCapture.captureWindow(id, expectedOwnerPID: target.candidate.ownerPID,
+                                                             includeCursor: preferences.cursor)
             } else {
                 guard let screen = Self.screen(under: point) else { throw CaptureError.noDisplay }
                 shot = try await ScreenCapture.captureArea(target.rect, on: screen, includeCursor: preferences.cursor)

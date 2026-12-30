@@ -88,7 +88,7 @@ enum OverlaySelfTest {
 
         let focused = environment["UNSEEN_OVERLAY_TEST_FOCUS"]
         if focused == "hotkey-recorder-offscreen" {
-            runHotKeyRecorderOffscreenTests()
+            await runHotKeyRecorderOffscreenTests()
             check("hotkey slot: the recorder stayed offscreen",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
             return result()
@@ -97,7 +97,7 @@ enum OverlaySelfTest {
             await runPrivacyPanelTests()
             await runWallpaperGalleryTests(into: outputDirectory)
             runShortcutProfileTests()
-            runHotKeyRecorderOffscreenTests()
+            await runHotKeyRecorderOffscreenTests()
             runToolbarDigitTests()
             runStatusMenuShortcutTests(into: outputDirectory)
             await runSettingsArchitectureTests(into: outputDirectory)
@@ -1706,6 +1706,1243 @@ enum OverlaySelfTest {
         }
     }
 
+    private static func runDelayedWindowPickTests(left: WindowCandidate, right: WindowCandidate) async {
+        let a = CGPoint(x: left.bounds.midX, y: left.bounds.midY)
+        let b = CGPoint(x: right.bounds.midX, y: right.bounds.midY)
+        func panel(dedicated: Bool = false, recording: Bool = false) -> CaptureOverlayView {
+            let view = CaptureOverlayView(frame: left.bounds.union(right.bounds), mode: .region,
+                                          showCrosshair: true, rendersOffscreen: true,
+                                          startsInWindowPick: dedicated, recordingMode: recording)
+            view.setWindowPickCandidatesForTesting([left, right])
+            view.setClickProbeForTesting { .content($0.bounds) }
+            return view
+        }
+        func shift(_ view: CaptureOverlayView, _ point: CGPoint) {
+            view.mouseDown(with: event(.leftMouseDown, at: point, modifiers: .shift))
+            view.mouseUp(with: event(.leftMouseUp, at: point, modifiers: .shift))
+        }
+        let dedicated = panel(dedicated: true)
+        var confirmed: [CGWindowID] = []
+        dedicated.onWindowPicked = { id, _ in confirmed.append(id) }
+        click(dedicated, at: a)
+        let original = dedicated.windowSelection.picks.task
+        click(dedicated, at: b)
+        dedicated.pressReturnForTesting()
+        dedicated.mouseMoved(with: event(.mouseMoved, at: a))
+        await original?.value
+        await dedicated.windowSelection.picks.task?.value
+        check("window: replacement press wins, duplicate Return and movement cannot retarget it",
+              original?.isCancelled == true && confirmed == [72])
+
+        enum EscapePick: CaseIterable { case preview, completed, pending, replaced, movedBack, missed, region, dedicated }
+        for pick in EscapePick.allCases {
+            let view = panel(dedicated: pick == .dedicated, recording: pick != .region && pick != .dedicated)
+            var cancels = 0, delivered = 0, probes = 0
+            view.onCancel = { cancels += 1 }
+            view.onConfirm = { _, _, _ in delivered += 1 }
+            view.onWindowPicked = { _, _ in delivered += 1 }
+            let (entered, signal) = AsyncStream<Void>.makeStream()
+            let (waiting, release) = AsyncStream<Void>.makeStream()
+            view.setClickProbeForTesting { candidate in
+                probes += 1
+                signal.finish()
+                for await _ in waiting {}
+                return pick == .missed ? .identityChanged : .content(candidate.bounds)
+            }
+            if pick == .preview || pick == .pending || pick == .completed {
+                view.mouseMoved(with: event(.mouseMoved, at: pick == .preview ? a : b))
+            }
+            if pick == .replaced {
+                click(view, at: b)
+                view.mouseMoved(with: event(.mouseMoved, at: a))
+            }
+            click(view, at: a)
+            let queue = view.windowSelection.picks
+            let task = queue.task
+            if task != nil { for await _ in entered {} }
+            if pick == .completed || pick == .missed { release.finish(); await task?.value }
+            if pick == .movedBack { view.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: 294, y: 145))) }
+            if pick == .pending || pick == .movedBack {
+                view.mouseMoved(with: event(.mouseMoved, at: a))
+                view.pressReturnForTesting()
+            }
+            let armed = view.hasArmedWindowForTesting
+            let priorTarget = view.armedWindowIDForTesting
+            view.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+            if pick == .completed {
+                check("window: Escape after selecting a different recording window cannot restore the old preview",
+                      priorTarget == 71 && view.windowHighlightRectForTesting == nil && view.hoverTaskForTesting == nil)
+            }
+            let first = cancels
+            let cleared = !view.hasArmedWindowForTesting && queue.task == nil && queue.bufferedInputCountForTesting == 0
+            if first == 0 { view.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+            release.finish()
+            await task?.value
+            let disarms = pick == .preview || pick == .completed || pick == .pending || pick == .replaced
+            check("window: Esc cancels only the current recording pick before exiting (\(pick))",
+                  armed == (pick == .preview || pick == .completed) && cleared
+                    && first == (disarms ? 0 : 1) && cancels == 1 && delivered == 0
+                    && probes == (pick == .preview ? 0 : 1) && queue.task == nil && view.hoverTaskForTesting == nil
+                    && !view.hasArmedWindowForTesting && (pick != .pending || view.hoveredWindowIDForTesting == nil)
+                    && (armed || pick == .missed || task?.isCancelled == true),
+                  "first=\(first) cancels=\(cancels) delivered=\(delivered) probes=\(probes)")
+        }
+
+        for measured in [false, true] {
+            let view = panel(dedicated: true)
+            var delivered = false
+            view.onWindowPicked = { _, _ in delivered = true }
+            view.mouseDown(with: event(.leftMouseDown, at: a))
+            let probe = view.windowSelection.picks.task
+            if measured { await probe?.value }
+            view.mouseExited(with: event(.mouseMoved, at: a))
+            await probe?.value
+            if measured { view.mouseUp(with: event(.leftMouseUp, at: a)) }
+            view.pressReturnForTesting()
+            await view.windowSelection.picks.task?.value
+            check("window: exiting during a press drops the preview and confirmation (measured=\(measured))",
+                  probe?.isCancelled == !measured && view.hoveredWindowIDForTesting == nil && !delivered)
+        }
+
+        let lost = panel(dedicated: true)
+        lost.onWindowPicked = { id, _ in confirmed.append(id) }
+        lost.mouseDown(with: event(.leftMouseDown, at: a))
+        lost.resignActiveForTesting()
+        lost.mouseUp(with: event(.leftMouseUp, at: a))
+        await lost.windowSelection.picks.task?.value
+        check("window: releasing an interrupted press cannot restart confirmation", confirmed == [72])
+
+        let trimmed = left.bounds.insetBy(dx: 30, dy: 30)
+        let upper = CGPoint(x: trimmed.maxX - 0.5, y: trimmed.maxY - 0.5)
+        let slop = CaptureOverlayView.armedLeaveSlop
+        for delayed in [false, true] {
+            for (start, delta) in [(a, 1), (a, slop + 1), (trimmed.origin, -slop), (upper, slop)] {
+                let view = panel(recording: true)
+                view.setClickProbeForTesting { _ in .content(trimmed) }
+                var cancels = 0
+                view.onCancel = { cancels += 1 }
+                click(view, at: start)
+                let task = view.windowSelection.picks.task
+                if !delayed { await task?.value }
+                let next = CGPoint(x: start.x + delta, y: start.y + delta)
+                view.mouseMoved(with: event(.mouseMoved, at: next))
+                view.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+                let first = cancels
+                await task?.value
+                if first == 0 { view.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                check("window: Esc after small recording motion (pending=\(delayed), delta=\(delta))",
+                      task?.isCancelled == delayed && first == 0 && cancels == 1 && !view.hasArmedWindowForTesting)
+            }
+            let far = CGPoint(x: 294, y: 145)
+            let near = CGPoint(x: a.x + 1, y: a.y + 1)
+            for (end, returns) in [(far, false), (far, true), (near, true)] {
+                let probe = panel(recording: true)
+                var count = 0
+                var starts = 0
+                probe.onCancel = { count += 1 }
+                probe.onConfirm = { _, _, _ in starts += 1 }
+                click(probe, at: a)
+                let waiting = probe.windowSelection.picks.task
+                if !delayed { await waiting?.value }
+                probe.mouseDown(with: event(.leftMouseDown, at: a, clickCount: 2))
+                probe.mouseDragged(with: event(.leftMouseDragged, at: end))
+                if returns { probe.mouseDragged(with: event(.leftMouseDragged, at: a)) }
+                probe.mouseUp(with: event(.leftMouseUp, at: returns ? a : end, clickCount: 2))
+                probe.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+                await waiting?.value
+                check("window: Esc after a recording double-click drag (pending=\(delayed), end=\(end), returned=\(returns))",
+                      count == 1 && starts == 0 && !probe.hasArmedWindowForTesting,
+                      "cancels=\(count) starts=\(starts)")
+            }
+        }
+
+        for closed in [true, false] {
+            let view = panel(dedicated: true)
+            view.onWindowPicked = { id, _ in confirmed.append(id) }
+            view.onConfirm = { _, _, _ in confirmed.append(0) }
+            view.setClickProbeForTesting { [weak view] candidate in
+                if !closed { return .identityChanged }
+                view?.setWindowPickCandidatesForTesting([right])
+                return .content(candidate.bounds)
+            }
+            click(view, at: a)
+            view.mouseMoved(with: event(.mouseMoved, at: b))
+            await view.windowSelection.picks.task?.value
+            await view.hoverTaskForTesting?.value
+            check("window: a stale dedicated pick restores the new hover without confirming (closed=\(closed))",
+                  view.windowHighlightRectForTesting == right.bounds && confirmed == [72])
+        }
+
+        let replaced = panel()
+        var probes = 0
+        replaced.setClickProbeForTesting { candidate in
+            probes += 1
+            return probes == 1 ? .identityChanged : .content(candidate.bounds)
+        }
+        var submitted = false
+        replaced.onConfirm = { _, _, _ in submitted = true }
+        replaced.onWindowsConfirmed = { _ in submitted = true }
+        shift(replaced, a)
+        replaced.pressReturnForTesting()
+        while let pending = replaced.windowSelection.picks.task { await pending.value }
+        check("window: a stale Shift press cannot become a second pick on release",
+              probes == 1 && !submitted && replaced.selectionRectForTesting.isEmpty)
+
+        let stale = panel()
+        shift(stale, a)
+        shift(stale, b)
+        while let pending = stale.windowSelection.picks.task { await pending.value }
+        var composed: [CGWindowID] = []
+        stale.onWindowsConfirmed = { composed = $0.map(\.0) }
+        stale.setClickProbeForTesting { _ in .identityChanged }
+        shift(stale, a)
+        stale.pressReturnForTesting()
+        await stale.windowSelection.picks.task?.value
+        check("window: a changed owner invalidates its earlier Shift pick and queued Return",
+              stale.selectedWindowIDsForTesting == [72] && composed.isEmpty)
+        stale.keyDown(with: keyEvent(keyCode: 36, modifiers: [], characters: "\r", isRepeat: true))
+        check("window: holding Return cannot submit the partial set", composed.isEmpty)
+        stale.pressReturnForTesting()
+        check("window: the remaining Shift pick is still usable", composed == [72])
+
+        let staleDouble = panel()
+        var doubleProbes = 0
+        staleDouble.setClickProbeForTesting { candidate in
+            doubleProbes += 1
+            return doubleProbes == 1 ? .identityChanged : .content(candidate.bounds)
+        }
+        click(staleDouble, at: a)
+        staleDouble.mouseDown(with: event(.leftMouseDown, at: a, clickCount: 2))
+        staleDouble.mouseUp(with: event(.leftMouseUp, at: a, clickCount: 2))
+        while let pending = staleDouble.windowSelection.picks.task { await pending.value }
+        check("window: queued double click cannot reuse the replacement window",
+              doubleProbes == 1 && staleDouble.selectionRectForTesting.isEmpty)
+
+        let missed = panel()
+        missed.setWindowPickCandidatesForTesting([left])
+        var attempts = 0
+        var saved: [CGRect] = []
+        missed.setClickProbeForTesting { candidate in
+            attempts += 1
+            return attempts == 1 ? .empty : .content(candidate.bounds)
+        }
+        missed.onConfirm = { rect, _, _ in saved.append(rect) }
+        click(missed, at: a)
+        missed.mouseDown(with: event(.leftMouseDown, at: a, clickCount: 2))
+        missed.mouseUp(with: event(.leftMouseUp, at: a, clickCount: 2))
+        missed.pressReturnForTesting()
+        let arrival = WindowCandidate(windowNumber: 73, bounds: left.bounds, layer: 1, ownerPID: 7,
+                                      ownerName: "Arrival", isOwnedBySelf: false)
+        missed.setWindowPickCandidatesForTesting([arrival])
+        while let pending = missed.windowSelection.picks.task { await pending.value }
+        check("window: a queued double click and Return cannot retarget a measured blank",
+              attempts == 1 && saved.isEmpty && missed.selectionRectForTesting.isEmpty)
+        click(missed, at: a)
+        missed.pressReturnForTesting()
+        while let pending = missed.windowSelection.picks.task { await pending.value }
+        check("window: a fresh press after a missed double click can select the new arrival",
+              attempts == 2 && saved == [arrival.bounds])
+
+        for delayed in [false, true] {
+            let drag = panel()
+            var reads = 0
+            drag.setClickProbeForTesting { _ in reads += 1; return .empty }
+            click(drag, at: a)
+            if !delayed { await drag.windowSelection.picks.task?.value }
+            drag.mouseDown(with: event(.leftMouseDown, at: a, clickCount: 2))
+            let end = CGPoint(x: 112, y: 124)
+            drag.mouseDragged(with: event(.leftMouseDragged, at: end))
+            drag.mouseUp(with: event(.leftMouseUp, at: end, clickCount: 2))
+            while let pending = drag.windowSelection.picks.task { await pending.value }
+            check("window: a drag on the second press survives a blank first pick (delayed=\(delayed))",
+                  reads == 1 && drag.selectionRectForTesting == CGRect(x: 75, y: 80, width: 37, height: 44),
+                  format(drag.selectionRectForTesting))
+        }
+
+        for preview in [false, true] {
+            let blank = panel()
+            var calls = 0
+            var saved = false
+            blank.onConfirm = { _, _, _ in saved = true }
+            blank.setClickProbeForTesting { candidate in
+                calls += 1
+                return calls == 1 ? .empty : .content(candidate.bounds)
+            }
+            if preview { blank.mouseMoved(with: event(.mouseMoved, at: a)) }
+            shift(blank, a)
+            blank.pressReturnForTesting()
+            while let pending = blank.windowSelection.picks.task { await pending.value }
+            check("window: blank Shift tap never reuses a hover or retries on release (\(preview))",
+                  calls == 1 && !saved && blank.selectionRectForTesting.isEmpty && blank.windowHighlightRectForTesting == nil)
+        }
+
+        let cached = panel()
+        let stack = OverlayWindowStack(candidates: [left])
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        cached.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in
+            reads.withLock { $0 += 1 }
+            return stack
+        }, measure: { .content($0.bounds) }, clock: { 1 }))
+        cached.mouseMoved(with: event(.mouseMoved, at: a))
+        await cached.hoverTaskForTesting?.value
+        cached.setClickProbeForTesting { _ in .identityChanged }
+        shift(cached, a)
+        await cached.windowSelection.picks.task?.value
+        cached.mouseMoved(with: event(.mouseMoved, at: a))
+        await cached.hoverTaskForTesting?.value
+        check("window: a rejected owner forces the next hover to refresh the stack", reads.withLock { $0 } == 2)
+
+        let reused = WindowCandidate(windowNumber: left.windowNumber, bounds: left.bounds, layer: left.layer,
+                                     ownerPID: left.ownerPID + 1, ownerName: "Other", isOwnedBySelf: false)
+        for changedOwner in [false, true] {
+            let held = panel(dedicated: true)
+            var result: [CGWindowID] = []
+            var measurements = 0
+            held.setClickProbeForTesting { candidate in measurements += 1; return .content(candidate.bounds) }
+            held.onWindowPicked = { id, _ in result.append(id) }
+            held.mouseDown(with: event(.leftMouseDown, at: a))
+            await held.windowSelection.picks.task?.value
+            if changedOwner { held.setWindowPickCandidatesForTesting([reused]) }
+            held.mouseUp(with: event(.leftMouseUp, at: a))
+            await held.windowSelection.picks.task?.value
+            check("window: one measurement covers a held click, but never a changed owner (\(changedOwner))",
+                  measurements == 1 && result == (changedOwner ? [] : [71]))
+        }
+
+        let keyboard = panel(dedicated: true)
+        var keySubmitted = false
+        keyboard.onWindowPicked = { _, _ in keySubmitted = true }
+        keyboard.mouseMoved(with: event(.mouseMoved, at: a))
+        keyboard.pressReturnForTesting()
+        let pendingKey = keyboard.windowSelection.picks.task
+        keyboard.setWindowPickCandidatesForTesting([reused])
+        await pendingKey?.value
+        check("window: Return from a hover rejects an owner change during measurement",
+              pendingKey != nil && !keySubmitted && keyboard.windowHighlightRectForTesting == nil)
+
+        for preview in [false, true] {
+            let region = panel()
+            if preview {
+                region.mouseMoved(with: event(.mouseMoved, at: a))
+                region.setWindowPickCandidatesForTesting([reused])
+            }
+            click(region, at: a)
+            if !preview { region.setWindowPickCandidatesForTesting([reused]) }
+            await region.windowSelection.picks.task?.value
+            check("window: neither a stale measurement nor a stale preview arms a recycled ID (\(preview))",
+                  region.selectionRectForTesting.isEmpty && region.windowHighlightRectForTesting == nil)
+        }
+
+        let shifted = panel()
+        var confirmedSet = false
+        shifted.onWindowsConfirmed = { _ in confirmedSet = true }
+        shift(shifted, a)
+        shifted.pressReturnForTesting()
+        shifted.setWindowPickCandidatesForTesting([reused])
+        await shifted.windowSelection.picks.task?.value
+        check("window: a stale Shift result cancels the queued confirmation",
+              shifted.selectedWindowIDsForTesting.isEmpty && !confirmedSet)
+
+        let multi = panel()
+        let hoverReads = OSAllocatedUnfairLock(initialState: 0)
+        multi.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in
+            hoverReads.withLock { $0 += 1 }
+            return stack
+        }, measure: { .content($0.bounds) }))
+        shift(multi, a)
+        await multi.windowSelection.picks.task?.value
+        multi.mouseMoved(with: event(.mouseMoved, at: b))
+        await multi.hoverTaskForTesting?.value
+        check("window: an active Shift set skips unused hover measurements",
+              multi.selectedWindowIDsForTesting == [71] && hoverReads.withLock { $0 } == 0)
+
+        let moved = panel(dedicated: true)
+        var afterMove: [CGWindowID] = []
+        moved.onWindowPicked = { id, _ in afterMove.append(id) }
+        moved.mouseDown(with: event(.leftMouseDown, at: a))
+        moved.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: a.x + 10, y: a.y)))
+        moved.mouseMoved(with: event(.mouseMoved, at: b))
+        await moved.windowSelection.picks.task?.value
+        moved.pressReturnForTesting()
+        await moved.windowSelection.picks.task?.value
+        check("window: a discarded drag cannot move the pointer back before Return", afterMove == [72])
+
+        let boundary = panel(dedicated: true)
+        boundary.setWindowPickCandidatesForTesting([left])
+        var outside = false
+        boundary.onWindowPicked = { _, _ in outside = true }
+        boundary.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: left.bounds.maxX - 1, y: a.y)))
+        boundary.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: left.bounds.maxX + 1, y: a.y)))
+        await boundary.windowSelection.picks.task?.value
+        check("window: a small movement off the target cannot confirm it", !outside)
+
+        for ready in [false, true] {
+            let key = panel(dedicated: true)
+            var deliveries: [CGWindowID] = []
+            var count = 0
+            key.setClickProbeForTesting { candidate in count += 1; return .content(candidate.bounds) }
+            key.onWindowPicked = { id, _ in deliveries.append(id) }
+            key.mouseDown(with: event(.leftMouseDown, at: a))
+            if ready { await key.windowSelection.picks.task?.value }
+            key.pressReturnForTesting()
+            await key.windowSelection.picks.task?.value
+            check("window: Return during a press confirms the original search once (\(ready))",
+                  deliveries == [71] && count == 1)
+            key.mouseUp(with: event(.leftMouseUp, at: a))
+            await key.windowSelection.picks.task?.value
+            check("window: releasing after Return does not confirm twice (\(ready))", deliveries == [71])
+        }
+
+        // The first window can disappear during either search. Losing it
+        // invalidates queued Return, but not the second independent press.
+        enum ShiftChange { case stable, firstOwner, firstClosed, blank, cancelled, closed, reused, moved }
+        let translated = WindowCandidate(windowNumber: left.windowNumber, bounds: left.bounds.offsetBy(dx: 2, dy: 0),
+                                         layer: left.layer, ownerPID: left.ownerPID, ownerName: left.ownerName,
+                                         isOwnedBySelf: false)
+        let changes: [ShiftChange] = [.stable, .firstOwner, .firstClosed, .closed, .reused, .moved]
+        for crossScreen in [false, true] {
+            for change in changes + (crossScreen ? [.blank, .cancelled] : []) {
+                let first = panel()
+                let next = crossScreen ? panel() : first
+                if crossScreen {
+                    first.screenFrame = first.bounds.offsetBy(dx: -first.bounds.width, dy: -40)
+                    next.screenFrame = next.bounds
+                    next.windowSelection = first.windowSelection
+                    first.setWindowPickCandidatesForTesting([left])
+                    next.setWindowPickCandidatesForTesting([right])
+                }
+                let measure: WindowPickQueue.Measure = { [weak first] candidate in
+                    if candidate.windowNumber == left.windowNumber {
+                        if change == .firstOwner { return .identityChanged }
+                        if change == .blank { return .empty }
+                    } else if candidate.windowNumber == right.windowNumber {
+                        let current: [WindowCandidate]? = switch change {
+                        case .stable: [left]
+                        case .closed: []
+                        case .reused: [reused]
+                        case .moved: [translated]
+                        default: nil
+                        }
+                        if let current { first?.setWindowPickCandidatesForTesting(current + (crossScreen ? [] : [right])) }
+                    }
+                    return .content(candidate.bounds)
+                }
+                first.setClickProbeForTesting(measure)
+                if crossScreen { next.setClickProbeForTesting(measure) }
+                var deliveries: [[CGWindowID]] = []
+                next.onWindowsConfirmed = { deliveries.append($0.map(\.0)) }
+                shift(first, a)
+                let pending = first.windowSelection.picks.task
+                shift(next, b)
+                next.pressReturnForTesting()
+                if change == .firstClosed { first.setWindowPickCandidatesForTesting(crossScreen ? [] : [right]) }
+                if change == .cancelled { next.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                await pending?.value
+                while let remaining = next.windowSelection.picks.task { await remaining.value }
+                let label = "\(change), cross-screen=\(crossScreen)"
+                let expected: [CGWindowID] = change == .stable ? [71, 72] : (change == .cancelled ? [] : [72])
+                let canConfirm = change == .stable || change == .blank
+                check("window: queued Return requires all surviving Shift targets in press order (\(label))",
+                      pending != nil && next.selectedWindowIDsForTesting == expected
+                        && deliveries == (canConfirm ? [expected] : []),
+                      "selected=\(next.selectedWindowIDsForTesting) delivered=\(deliveries)")
+                if !canConfirm && change != .cancelled {
+                    next.pressReturnForTesting()
+                    check("window: a fresh Return confirms the surviving Shift press (\(label))", deliveries == [[72]])
+                }
+            }
+        }
+
+        let directPreview = panel()
+        var newProbes = 0
+        directPreview.setClickProbeForTesting { candidate in newProbes += 1; return .content(candidate.bounds) }
+        directPreview.mouseMoved(with: event(.mouseMoved, at: a))
+        click(directPreview, at: a)
+        check("window: an exact visible preview still commits immediately without a second probe",
+              directPreview.windowSelection.picks.task == nil && newProbes == 0
+                && directPreview.selectionRectForTesting == left.bounds)
+
+        let preview = panel()
+        preview.mouseMoved(with: event(.mouseMoved, at: a))
+        let visible = preview.hoveredWindowIDForTesting
+        let newFront = WindowCandidate(windowNumber: 74, bounds: left.bounds.insetBy(dx: 12, dy: 9),
+                                       layer: 1, ownerPID: 4, ownerName: "New", isOwnedBySelf: false)
+        preview.setWindowPickCandidatesForTesting([newFront, left])
+        shift(preview, a)
+        await preview.windowSelection.picks.task?.value
+        let chosen = preview.selectedWindowIDsForTesting
+        click(preview, at: a)
+        await preview.windowSelection.picks.task?.value
+        check("window: clearing a Shift set cannot promote the preview hidden behind it",
+              visible == 71 && chosen == [74] && preview.selectionRectForTesting == newFront.bounds,
+              "preview=\(String(describing: visible)) shift=\(chosen) crop=\(format(preview.selectionRectForTesting))")
+
+        for replacement in [reused, newFront] {
+            let marked = panel()
+            var toggles: [Bool] = []
+            marked.onWindowToggled = { _, _, selected in toggles.append(selected) }
+            var stack = OverlayWindowStack(candidates: [left], selectedWindows: [left])
+            marked.clickStackForTesting = { stack }
+            shift(marked, a)
+            await marked.windowSelection.picks.task?.value
+            let original = marked.selectedWindowIDsForTesting
+            let sameID = replacement.windowNumber == left.windowNumber
+            let updated = sameID ? [replacement] : [replacement, left]
+            stack = OverlayWindowStack(candidates: updated, selectedWindows: updated)
+            var measured: [Int] = []
+            marked.setClickProbeForTesting { candidate in
+                measured.append(candidate.windowNumber)
+                return .content(candidate.bounds)
+            }
+            shift(marked, a)
+            await marked.windowSelection.picks.task?.value
+            check("window: Shift on a recycled marked frame removes it but a new foreground ID is selectable (\(sameID))",
+                  original == [71] && marked.selectedWindowIDsForTesting == (sameID ? [] : [71, 74]),
+                  "selected=\(marked.selectedWindowIDsForTesting)")
+            check("window: Shift reports the change to the marked frame once (\(sameID))",
+                  toggles == [true, !sameID], "toggles=\(toggles)")
+            check("window: a known recycled marker needs no bitmap (\(sameID))",
+                  measured == (sameID ? [] : [74]), "probes=\(measured)")
+            if sameID {
+                shift(marked, a)
+                await marked.windowSelection.picks.task?.value
+                check("window: an explicit new press can select the now unmarked replacement",
+                      marked.selectedWindowIDsForTesting == [71] && marked.windowSelection.windows.first?.ownerPID == reused.ownerPID)
+                toggles = []
+                shift(marked, a)
+                shift(marked, a)
+                while let pending = marked.windowSelection.picks.task { await pending.value }
+                check("window: two quick Shift presses on an unchanged mark toggle it twice",
+                      toggles == [false, true] && marked.selectedWindowIDsForTesting == [71], "toggles=\(toggles)")
+            }
+        }
+
+        await runShiftRefreshTests(left: left, reused: reused, front: newFront)
+
+        let toggled = panel()
+        var toggledSet: [CGWindowID] = []
+        toggled.onWindowsConfirmed = { toggledSet = $0.map(\.0) }
+        shift(toggled, a)
+        shift(toggled, b)
+        shift(toggled, a)
+        toggled.pressReturnForTesting()
+        while let pending = toggled.windowSelection.picks.task { await pending.value }
+        check("window: intentionally toggling off an earlier Shift target keeps queued Return",
+              toggledSet == [72] && toggled.selectedWindowIDsForTesting == toggledSet)
+
+        let before = panel()
+        let after = panel()
+        after.windowSelection = before.windowSelection
+        let replacement = WindowCandidate(windowNumber: 73, bounds: right.bounds, layer: 1, ownerPID: 7,
+                                          ownerName: "Replacement", isOwnedBySelf: false)
+        shift(before, a)
+        shift(after, b)
+        after.setWindowPickCandidatesForTesting([replacement, right])
+        while let pending = before.windowSelection.picks.task { await pending.value }
+        check("window: queued Shift uses the stack visible at the second press",
+              before.selectedWindowIDsForTesting == [71, 72])
+
+        let closed = panel()
+        shift(closed, a)
+        shift(closed, b)
+        closed.setWindowPickCandidatesForTesting([left, replacement])
+        while let pending = closed.windowSelection.picks.task { await pending.value }
+        check("window: queued Shift never selects a closed window or its replacement",
+              closed.selectedWindowIDsForTesting == [71])
+
+        for confirmFirst in [false, true] {
+            let record = panel(recording: true)
+            var attempts: [CGRect] = []
+            record.onConfirm = { rect, _, kind in if kind == .record { attempts.append(rect) } }
+            click(record, at: a)
+            if confirmFirst { record.pressReturnForTesting() }
+            record.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: 294, y: 145)))
+            if !confirmFirst { record.pressReturnForTesting() }
+            await record.windowSelection.picks.task?.value
+            check("window: recorder honors the order of leaving the target and Return (\(confirmFirst))",
+                  attempts == (confirmFirst ? [left.bounds] : []))
+        }
+
+        let double = panel()
+        var copied: [CGRect] = []
+        double.onConfirm = { rect, _, action in if action == .copyClosing { copied.append(rect) } }
+        click(double, at: a)
+        double.mouseDown(with: event(.leftMouseDown, at: a, clickCount: 2))
+        double.mouseUp(with: event(.leftMouseUp, at: a, clickCount: 2))
+        while let pending = double.windowSelection.picks.task { await pending.value }
+        check("window: rapid double-click copies the resolved selection once", copied == [left.bounds])
+
+        let handle = CGPoint(x: left.bounds.maxX - 1, y: a.y)
+        let adjusted = CGPoint(x: left.bounds.maxX - 20, y: a.y)
+        for delayed in [false, true] {
+            let edge = CaptureOverlayView(frame: left.bounds.union(right.bounds), mode: .region,
+                                          showCrosshair: true, rendersOffscreen: true)
+            edge.setWindowPickCandidatesForTesting([left, right])
+            if delayed { edge.setClickProbeForTesting { .content($0.bounds) } }
+            var copies = 0
+            edge.onConfirm = { _, _, _ in copies += 1 }
+            click(edge, at: handle)
+            edge.mouseDown(with: event(.leftMouseDown, at: handle, clickCount: 2))
+            edge.mouseDragged(with: event(.leftMouseDragged, at: adjusted))
+            edge.mouseUp(with: event(.leftMouseUp, at: adjusted, clickCount: 2))
+            while let pending = edge.windowSelection.picks.task { await pending.value }
+            let expected = left.bounds.maxX + (adjusted.x - handle.x)
+            check("window: a second press at a handle keeps the grab offset without copying (\(delayed))",
+                  copies == 0 && edge.selectionRectForTesting.minX == left.bounds.minX
+                    && edge.selectionRectForTesting.maxX == expected, format(edge.selectionRectForTesting))
+        }
+
+        let keys = panel()
+        var order: [CGWindowID] = []
+        keys.onWindowsConfirmed = { order = $0.map(\.0) }
+        shift(keys, a)
+        keys.keyDown(with: keyEvent(keyCode: 49, modifiers: []))
+        keys.pressReturnForTesting()
+        await keys.windowSelection.picks.task?.value
+        check("window: Space cannot swallow Return following a Shift press", order == [71])
+
+        let full = panel()
+        click(full, at: a)
+        let prior = full.windowSelection.picks.task
+        full.keyDown(with: keyEvent(keyCode: 3, modifiers: []))
+        await prior?.value
+        check("window: full-screen selection supersedes a pending region click",
+              prior?.isCancelled == true && full.selectionRectForTesting == full.bounds)
+
+        for (key, action) in [(36, CaptureToolbarAction.save), (49, .copyClosing), (31, .ocr), (36, .record)] {
+            let view = panel(recording: action == .record)
+            let content = left.bounds.insetBy(dx: 9, dy: 12)
+            view.setClickProbeForTesting { _ in .content(content) }
+            var delivered: [(CGRect, CaptureToolbarAction)] = []
+            view.onConfirm = { rect, _, kind in delivered.append((rect, kind)) }
+            click(view, at: a)
+            view.keyDown(with: keyEvent(keyCode: UInt16(key), modifiers: []))
+            await view.windowSelection.picks.task?.value
+            check("window: \(action) waits for the measured region",
+                  delivered.count == 1 && delivered.first?.0 == content && delivered.first?.1 == action)
+        }
+    }
+
+    private static func runShiftRefreshTests(left: WindowCandidate, reused: WindowCandidate, front: WindowCandidate) async {
+        let point = CGPoint(x: left.bounds.midX, y: left.bounds.midY)
+        let back = WindowCandidate(windowNumber: 72, bounds: left.bounds, layer: 1, ownerPID: 3,
+                                   ownerName: "Back", isOwnedBySelf: false)
+        func toggle(_ view: CaptureOverlayView) {
+            view.mouseDown(with: event(.leftMouseDown, at: point, modifiers: .shift))
+            view.mouseUp(with: event(.leftMouseUp, at: point, modifiers: .shift))
+        }
+        func moved(_ window: WindowCandidate, dx: CGFloat, layer: Int? = nil) -> WindowCandidate {
+            WindowCandidate(windowNumber: window.windowNumber, bounds: window.bounds.offsetBy(dx: dx, dy: 0),
+                            layer: layer ?? window.layer, ownerPID: window.ownerPID,
+                            ownerName: window.ownerName, isOwnedBySelf: false)
+        }
+
+        // The first queued toggle decides whether a disappearing front mark
+        // still protects the rear window when the second probe returns blank.
+        for marks: [Int] in [[], [71], [72], [71, 72]] {
+            let view = CaptureOverlayView(frame: left.bounds, mode: .region, showCrosshair: true, rendersOffscreen: true)
+            var stack = [left, back]
+            view.clickStackForTesting = { OverlayWindowStack(candidates: stack, selectedWindows: stack) }
+            for candidate in stack where marks.contains(candidate.windowNumber) {
+                view.windowSelection.toggle(CGWindowID(candidate.windowNumber), frame: candidate.bounds,
+                                            ownerPID: candidate.ownerPID, layer: candidate.layer)
+            }
+            var probes: [Int] = []
+            var toggles: [Int] = []
+            var delivered: [[CGWindowID]] = []
+            view.onWindowsConfirmed = { delivered.append($0.map(\.0)) }
+            view.onWindowToggled = { id, _, added in toggles.append(added ? Int(id) : -Int(id)) }
+            view.setClickProbeForTesting { candidate in
+                probes.append(candidate.windowNumber)
+                if candidate == left, probes.count == 2 {
+                    stack = [back]
+                    return .empty
+                }
+                return .content(candidate.bounds)
+            }
+            toggle(view)
+            toggle(view)
+            view.pressReturnForTesting()
+            while let pending = view.windowSelection.picks.task { await pending.value }
+            let markedFront = marks.contains(71), markedBehind = marks.contains(72)
+            let expected: [CGWindowID] = markedFront != markedBehind ? [72] : []
+            let changes = markedFront ? [-71, markedBehind ? -72 : 72] : [71, -71]
+            check("window: Shift protects only marks left by the preceding press (\(marks))",
+                  probes == [71, 71, 72] && toggles == changes && view.selectedWindowIDsForTesting == expected
+                    && delivered == (markedFront && !markedBehind ? [[72]] : []),
+                  "probes=\(probes) toggles=\(toggles) selected=\(view.selectedWindowIDsForTesting) sent=\(delivered)")
+            if !markedFront {
+                view.pressReturnForTesting()
+                check("window: fresh Return only delivers the surviving rear mark (\(marks))",
+                      delivered == (markedBehind ? [[72]] : []), "sent=\(delivered)")
+            }
+        }
+
+        enum Change: CaseIterable {
+            case owner, moved, movedAway, closed, layer, emptyCover, newFront, unchangedBlank
+            case backClosed, backMovedAway, backClosedEmptyFront, lostWhileProbing, multipleChanges, twoPresses
+        }
+        let requiresRearMark: [Change] = [.backClosed, .backMovedAway, .multipleChanges, .twoPresses]
+        for change in Change.allCases {
+            for markedBehind in [false, true] {
+                if !markedBehind && requiresRearMark.contains(change) { continue }
+                let view = CaptureOverlayView(frame: left.bounds, mode: .region, showCrosshair: true, rendersOffscreen: true)
+                var stack = [back]
+                view.clickStackForTesting = { OverlayWindowStack(candidates: stack, selectedWindows: stack) }
+                view.setClickProbeForTesting { .content($0.bounds) }
+                if markedBehind {
+                    toggle(view)
+                    await view.windowSelection.picks.task?.value
+                }
+                stack = change == .multipleChanges ? [left, front, back] : (markedBehind ? [left, back] : [left])
+                toggle(view)
+                await view.windowSelection.picks.task?.value
+                let before = view.selectedWindowIDsForTesting
+                switch change {
+                case .owner: stack = [reused, back]
+                case .closed: stack = [back]
+                case .moved: stack = [moved(left, dx: 1), back]
+                case .movedAway: stack = [moved(left, dx: left.bounds.width), back]
+                case .layer: stack = [moved(left, dx: 0, layer: 2), back]
+                case .emptyCover, .newFront: stack = [front, reused, back]
+                case .unchangedBlank, .lostWhileProbing: stack = [left, back]
+                case .backClosed, .backClosedEmptyFront: stack = [left, front]
+                case .twoPresses:
+                    toggle(view)
+                    stack = [left]
+                case .multipleChanges: stack = [front, moved(back, dx: 1)]
+                case .backMovedAway: stack = [left, moved(back, dx: back.bounds.width), front]
+                }
+                var probes: [Int] = []
+                var toggles: [Int] = []
+                var delivered: [[CGWindowID]] = []
+                view.onWindowsConfirmed = { delivered.append($0.map(\.0)) }
+                view.onWindowToggled = { id, _, added in toggles.append(added ? Int(id) : -Int(id)) }
+                view.setClickProbeForTesting { candidate in
+                    probes.append(candidate.windowNumber)
+                    if candidate == left && change == .lostWhileProbing {
+                        stack = [back]
+                        return .empty
+                    }
+                    if candidate == reused || (candidate == left && (change == .unchangedBlank || change == .backClosedEmptyFront))
+                        || (candidate == front && change == .emptyCover) { return .empty }
+                    return .content(candidate.bounds)
+                }
+                toggle(view)
+                if view.windowSelection.picks.task != nil || !markedBehind { view.pressReturnForTesting() }
+                while let pending = view.windowSelection.picks.task { await pending.value }
+                let label = "\(change), marked behind=\(markedBehind)"
+                let detail = "probes=\(probes) toggles=\(toggles) selected=\(view.selectedWindowIDsForTesting) sent=\(delivered)"
+                if change == .newFront {
+                    check("window: a new foreground window precedes a stale Shift marker (\(label))",
+                          probes == [74] && toggles == [74] && delivered == (markedBehind ? [[72, 74]] : [[74]]), detail)
+                } else if change == .backClosed || change == .backMovedAway {
+                    check("window: a stale rear mark still allows the front toggle (\(label))",
+                          probes == [71] && toggles == [-71] && view.selectedWindowIDsForTesting.isEmpty
+                            && delivered.isEmpty, detail)
+                } else if change == .backClosedEmptyFront {
+                    check("window: probing a blank front stops at the stale rear mark (\(label))",
+                          probes == (markedBehind ? [71] : [71, 74]) && toggles == (markedBehind ? [-72] : [74])
+                            && delivered == (markedBehind ? [] : [[71, 74]]), detail)
+                } else if change == .multipleChanges {
+                    check("window: a closed front marker takes precedence over a moved rear marker",
+                          probes.isEmpty && toggles == [-71] && view.selectedWindowIDsForTesting.isEmpty
+                            && delivered.isEmpty, detail)
+                } else if change == .twoPresses {
+                    check("window: two queued presses on the front window still toggle twice",
+                          toggles == [-71, 71] && delivered == [[71]], detail)
+                } else if change == .lostWhileProbing {
+                    check("window: losing a mark during the search cannot toggle a lower window (\(label))",
+                          toggles == [-71] && view.selectedWindowIDsForTesting == (markedBehind ? [72] : [])
+                            && delivered.isEmpty, detail)
+                } else if change == .unchangedBlank {
+                    check("window: an unchanged blank still gives way to the next Shift target (\(label))",
+                          probes == [71, 72] && toggles == (markedBehind ? [-72] : [72])
+                            && delivered == (markedBehind ? [[71]] : [[71, 72]]), detail)
+                } else {
+                    check("window: clearing a stale Shift marker never hits the window behind it (\(label))",
+                          before == (markedBehind ? [71, 72] : [71]) && probes == (change == .emptyCover ? [74] : [])
+                            && toggles == [-71] && view.selectedWindowIDsForTesting == (markedBehind ? [72] : [])
+                            && delivered.isEmpty, detail)
+                    if markedBehind {
+                        view.pressReturnForTesting()
+                        check("window: a fresh Return confirms only the surviving mark (\(label))",
+                              delivered == [[72]], "sent=\(delivered)")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func runPendingInputBoundsTests() async {
+        let frame = CGRect(x: 0, y: 0, width: 940, height: 760)
+        let rect = CGRect(x: 240, y: 246, width: 300, height: 240)
+        let window = WindowCandidate(windowNumber: 71, bounds: rect, layer: 1, ownerPID: 1,
+                                     ownerName: "Fixture", isOwnedBySelf: false)
+        let start = CGPoint(x: rect.midX, y: rect.midY)
+        func panel(recording: Bool) -> CaptureOverlayView {
+            let view = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: true, rendersOffscreen: true,
+                                          recordingMode: recording)
+            view.setWindowPickCandidatesForTesting([window])
+            return view
+        }
+        func replay(_ label: String, _ path: [CGPoint], stays: Bool = true, delayed: Bool = true) async {
+            let view = panel(recording: true)
+            var starts = 0
+            view.onConfirm = { _, _, action in if action == .record { starts += 1 } }
+            if delayed { view.setClickProbeForTesting { .content($0.bounds) } }
+            click(view, at: start)
+            for point in path { view.mouseMoved(with: event(.mouseMoved, at: point)) }
+            let count = view.windowSelection.picks.bufferedInputCountForTesting
+            view.pressReturnForTesting()
+            await view.windowSelection.picks.task?.value
+            check("pointer: recording follows the sampled path (\(label))",
+                  starts == (stays ? 1 : 0) && (delayed ? (1..<256).contains(count) : count == 0),
+                  "moves=\(path.count) buffered=\(count) starts=\(starts)")
+        }
+
+        // y=222 belongs to the window, x=311 to its toolbar. Only the
+        // actual sample (310, 221) travels through the uncovered corner.
+        let outside = CGPoint(x: 310, y: 221)
+        let turn = [CGPoint(x: 310, y: 222), CGPoint(x: 311, y: 222), CGPoint(x: 311, y: 221)]
+        let moves = (0..<2048).map { CGPoint(x: 250 + ($0 % 270), y: 256 + ($0 % 220)) }
+        let alongEdge = stride(from: 440, through: 312, by: -2).map { CGPoint(x: $0, y: 222) } + turn
+        await replay("direct turn", alongEdge, delayed: false)
+        await replay("queued turn", alongEdge)
+        await replay("turn before compaction", turn + moves)
+        await replay("outside before compaction", [outside] + turn + moves, stays: false)
+
+        let diagonal = (0..<9).map { CGPoint(x: 310 + $0, y: 222 - $0) }
+        var grid = diagonal + [CGPoint(x: 311, y: 221)]
+        for i in 0..<247 {
+            grid.append(CGPoint(x: 250 + 16 * (i % 17), y: 256 + 16 * ((i / 17) % 12)))
+        }
+        await replay("257-point diagonal", grid)
+        var dense = diagonal
+        for i in 0..<760 {
+            let k = i / 16, j = 2 * (i % 16)
+            dense.append(CGPoint(x: 256 + 32 * (k % 8) + j, y: 256 + 32 * (k / 8) + j))
+        }
+        await replay("769-point diagonal", dense)
+
+        var returning: [CGPoint] = [], scattered: [CGPoint] = [], toolbarPath: [CGPoint] = []
+        for i in 0..<2048 {
+            let t = CGFloat(abs(i % 512 - 256)) * 0.5
+            returning.append(CGPoint(x: 250 + t, y: 256 + t))
+            let x = CGFloat(i * 113 % 127) / 127, y = CGFloat(i * 109 % 131) / 131
+            scattered.append(CGPoint(x: 250 + 270 * x, y: 256 + 220 * y))
+            toolbarPath.append(CGPoint(x: 322 + 100 * x, y: 202 + 18 * y))
+        }
+        for crosses in [false, true] {
+            let middle = crosses ? diagonal + [outside] : diagonal
+            await replay("half-point return, outside=\(crosses)", returning + middle + returning, stays: !crosses)
+            await replay("irregular, outside=\(crosses)", scattered + middle + toolbarPath + scattered, stays: !crosses)
+        }
+
+        let reference = panel(recording: true)
+        click(reference, at: start)
+        let toolbar = reference.toolbarFrameForTesting
+        let chip = reference.indicatorFrameForTesting
+        let slop = CaptureOverlayView.armedLeaveSlop
+        for (label, point, inside) in [
+            ("window", start, true),
+            ("minX", CGPoint(x: rect.minX - slop, y: start.y), true),
+            ("maxX", CGPoint(x: rect.maxX + slop, y: start.y), false),
+            ("toolbar", CGPoint(x: toolbar.midX, y: toolbar.midY), true),
+            ("size", CGPoint(x: chip.midX, y: chip.midY), true)
+        ] {
+            var path = moves
+            for i in stride(from: 23, to: path.count, by: 128) { path[i] = point }
+            if label == "toolbar" {
+                let bridge = stride(from: rect.minY + 8, through: toolbar.midY, by: -2)
+                path = bridge.map { CGPoint(x: toolbar.midX, y: $0) } + path
+            }
+            await replay(label, path + [start], stays: inside)
+        }
+
+        for selected in [false, true] {
+            let drag = panel(recording: false)
+            if selected {
+                drag.mouseDown(with: event(.leftMouseDown, at: start, modifiers: .shift))
+                drag.mouseUp(with: event(.leftMouseUp, at: start, modifiers: .shift))
+            }
+            let initial = drag.selectedWindowIDsForTesting
+            var submitted = false
+            drag.onWindowsConfirmed = { _ in submitted = true }
+            drag.onConfirm = { _, _, _ in submitted = true }
+            drag.setClickProbeForTesting { _ in .empty }
+            let flags: NSEvent.ModifierFlags = [.shift, .option]
+            drag.mouseDown(with: event(.leftMouseDown, at: start, modifiers: flags))
+            let pending = drag.windowSelection.picks.task
+            drag.pressReturnForTesting()
+            for i in 0..<2048 {
+                let point = CGPoint(x: 535 + (i % 18), y: 410 + (i % 20))
+                drag.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: flags))
+            }
+            let latest = CGPoint(x: 581, y: 460)
+            drag.mouseDragged(with: event(.leftMouseDragged, at: latest, modifiers: flags))
+            check("pointer: cancelling a stalled drag still tracks the cursor (selected=\(selected))",
+                  drag.crosshairPointForTesting == latest, "cross=\(String(describing: drag.crosshairPointForTesting))")
+            let buffered = drag.windowSelection.picks.bufferedInputCountForTesting
+            let cancelled = pending?.isCancelled == true
+            if !cancelled { drag.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+            let releasePoint = CGPoint(x: 550, y: 415)
+            drag.mouseUp(with: event(.leftMouseUp, at: releasePoint, modifiers: flags))
+            await pending?.value
+            check("pointer: releasing a cancelled drag follows the last event (selected=\(selected))",
+                  drag.crosshairPointForTesting == releasePoint)
+            drag.pressReturnForTesting()
+            check("pointer: excessive queued Option-drag input leaves no partial selection (selected=\(selected))",
+                  initial == (selected ? [71] : []) && buffered == 0 && cancelled && !submitted
+                    && drag.selectionRectForTesting.isEmpty && drag.selectedWindowIDsForTesting.isEmpty,
+                  "buffered=\(buffered)")
+            drag.setClickProbeForTesting { .content($0.bounds) }
+            click(drag, at: start)
+            await drag.windowSelection.picks.task?.value
+            check("pointer: a new gesture works after pending input overflow (selected=\(selected))",
+                  drag.selectionRectForTesting == rect)
+        }
+    }
+
+    private static func runPendingPointerTests(left: WindowCandidate, right: WindowCandidate) async {
+        let a = CGPoint(x: left.bounds.midX, y: left.bounds.midY)
+        let b = CGPoint(x: right.bounds.midX, y: right.bounds.midY)
+        let frame = left.bounds.union(right.bounds)
+        let stack = OverlayWindowStack(candidates: [left, right], selectedWindows: [left, right])
+        func panel(recording: Bool = false) -> CaptureOverlayView {
+            let view = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: true, rendersOffscreen: true,
+                                          recordingMode: recording)
+            view.setWindowPickCandidatesForTesting(stack.candidates)
+            return view
+        }
+        func tap(_ view: CaptureOverlayView, at point: CGPoint, shift: Bool = true) {
+            let flags: NSEvent.ModifierFlags = shift ? .shift : []
+            view.mouseDown(with: event(.leftMouseDown, at: point, modifiers: flags))
+            view.mouseUp(with: event(.leftMouseUp, at: point, modifiers: flags))
+        }
+
+        func suspendPick(
+            _ view: CaptureOverlayView, result: @escaping @MainActor (WindowCandidate) -> WindowContentProbe
+        ) -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
+            let (started, signal) = AsyncStream<Void>.makeStream()
+            let (waiting, release) = AsyncStream<Void>.makeStream()
+            view.setClickProbeForTesting { candidate in
+                signal.finish()
+                for await _ in waiting {}
+                return result(candidate)
+            }
+            return (started, release)
+        }
+
+        for (option, releaseFirst) in [(false, false), (true, false), (true, true)] {
+            let view = panel()
+            view.setLoupeImageForTesting(makeSolidImage(color: .gray, width: 300, height: 160),
+                                         scale: CGSize(width: 1, height: 1))
+            let (started, release) = suspendPick(view) { _ in .empty }
+            let flags: NSEvent.ModifierFlags = option ? [.shift, .option] : .shift
+            view.mouseDown(with: event(.leftMouseDown, at: a, modifiers: flags))
+            let pending = view.windowSelection.picks.task
+            if pending != nil { for await _ in started {} }
+            let end = CGPoint(x: 158, y: 124)
+            for point in [CGPoint(x: 147, y: 124), end] {
+                view.mouseDragged(with: event(.leftMouseDragged, at: point, modifiers: flags))
+                check("pointer: Shift-drag tracks each point before resolving (Option=\(option), \(point))",
+                      pending != nil && view.crosshairPointForTesting == point && view.loupePointForTesting == point
+                        && view.selectionRectForTesting.isEmpty,
+                      "cross=\(String(describing: view.crosshairPointForTesting)) loupe=\(String(describing: view.loupePointForTesting))")
+            }
+            let up = event(.leftMouseUp, at: end, modifiers: flags)
+            if releaseFirst { view.mouseUp(with: up) }
+            release.finish()
+            await pending?.value
+            let corner = CGPoint(x: option ? 150 : 158, y: 124)
+            if !releaseFirst {
+                check("pointer: a delayed blank Shift press uses the whole path (Option=\(option))",
+                      view.crosshairPointForTesting == corner && view.selectionRectForTesting.maxX == corner.x)
+                view.mouseUp(with: up)
+            }
+            check("pointer: a delayed Shift crop freezes the correct corner (Option=\(option), released=\(releaseFirst))",
+                  view.isCrosshairFrozenForTesting && view.crosshairPointForTesting == corner
+                    && view.selectedWindowIDsForTesting.isEmpty
+                    && view.selectionRectForTesting == CGRect(x: 75, y: 80, width: corner.x - 75, height: 44))
+        }
+
+        let queued = panel()
+        let (secondStarted, startedSecond) = AsyncStream<Void>.makeStream()
+        let (secondWait, releaseSecond) = AsyncStream<Void>.makeStream()
+        queued.setClickProbeForTesting { candidate in
+            if candidate == left { return .empty }
+            startedSecond.finish()
+            for await _ in secondWait {}
+            return .content(candidate.bounds)
+        }
+        tap(queued, at: a)
+        let first = queued.windowSelection.picks.task
+        queued.mouseDown(with: event(.leftMouseDown, at: b, modifiers: .shift))
+        let current = CGPoint(x: 195, y: 130)
+        queued.mouseDragged(with: event(.leftMouseDragged, at: current, modifiers: .shift))
+        await first?.value
+        let second = queued.windowSelection.picks.task
+        if second != nil { for await _ in secondStarted {} }
+        check("pointer: replaying an earlier Shift press never rewinds the next drag",
+              second != nil && queued.crosshairPointForTesting == current,
+              "cross=\(String(describing: queued.crosshairPointForTesting))")
+        queued.mouseUp(with: event(.leftMouseUp, at: current, modifiers: .shift))
+        releaseSecond.finish()
+        await second?.value
+        check("pointer: a hit consumes its queued drag without drawing a crop",
+              queued.selectedWindowIDsForTesting == [72] && queued.selectionRectForTesting.isEmpty)
+
+        let staleDrag = panel()
+        staleDrag.setClickProbeForTesting { _ in .identityChanged }
+        staleDrag.mouseDown(with: event(.leftMouseDown, at: a, modifiers: .shift))
+        staleDrag.mouseDragged(with: event(.leftMouseDragged, at: current, modifiers: .shift))
+        await staleDrag.windowSelection.picks.task?.value
+        staleDrag.mouseDragged(with: event(.leftMouseDragged, at: b, modifiers: .shift))
+        check("pointer: rejecting a stale Shift hit still tracks the cursor",
+              staleDrag.crosshairPointForTesting == b, "cross=\(String(describing: staleDrag.crosshairPointForTesting))")
+        staleDrag.mouseUp(with: event(.leftMouseUp, at: b, modifiers: .shift))
+        check("pointer: rejecting a stale Shift hit consumes only its gesture",
+              staleDrag.selectedWindowIDsForTesting.isEmpty && staleDrag.selectionRectForTesting.isEmpty)
+
+        enum Motion: CaseIterable { case moved, exited, crossed, selected, changedOwner, closed }
+        for shift in [false, true] {
+            for motion in Motion.allCases {
+                let source = panel()
+                let destination = motion == .crossed ? panel() : source
+                let probes = OSAllocatedUnfairLock(initialState: [Int]())
+                destination.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in stack }, measure: { candidate in
+                    probes.withLock { $0.append(candidate.windowNumber) }
+                    return .content(candidate.bounds)
+                }))
+                if motion == .crossed {
+                    destination.windowSelection = source.windowSelection
+                    destination.screenFrame = frame.offsetBy(dx: frame.width, dy: 0)
+                }
+                let (started, release) = suspendPick(source) { [weak source] candidate in
+                    if motion == .changedOwner { return .identityChanged }
+                    if motion == .closed {
+                        source?.setWindowPickCandidatesForTesting([right])
+                        return .content(candidate.bounds)
+                    }
+                    return motion == .selected ? .content(candidate.bounds) : .empty
+                }
+                if shift { source.mouseDown(with: event(.leftMouseDown, at: a, modifiers: .shift)) }
+                else { tap(source, at: a, shift: false) }
+                let pending = source.windowSelection.picks.task
+                if pending != nil { for await _ in started {} }
+                if shift { source.mouseUp(with: event(.leftMouseUp, at: a, modifiers: .shift)) }
+                if motion == .crossed { source.mouseExited(with: event(.mouseMoved, at: a)) }
+                for x in [90, 106, 115] {
+                    destination.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: x, y: 50)))
+                }
+                destination.mouseMoved(with: event(.mouseMoved, at: b))
+                if motion == .exited { destination.mouseExited(with: event(.mouseMoved, at: b)) }
+                release.finish()
+                await pending?.value
+                await destination.hoverTaskForTesting?.value
+                let label = "Shift=\(shift), \(motion)"
+                if motion == .selected {
+                    let committed = shift ? source.selectedWindowIDsForTesting == [71] : source.selectionRectForTesting == left.bounds
+                    check("pointer: a committed pick does not restart hover (\(label))",
+                          pending != nil && committed && destination.hoveredWindowIDForTesting == nil
+                            && probes.withLock { $0.isEmpty })
+                } else {
+                    let exited = motion == .exited
+                    check("pointer: a blank or stale pick restores only the latest motion (\(label))",
+                          pending != nil && destination.crosshairPointForTesting == (exited ? nil : b)
+                            && destination.windowHighlightRectForTesting == (exited ? nil : right.bounds)
+                            && probes.withLock { $0 } == (exited ? [] : [72])
+                            && (motion != .crossed || source.crosshairPointForTesting == nil))
+                }
+            }
+        }
+
+        // This point is beyond the left window, its toolbar and its size chip.
+        let bOutside = CGPoint(x: 294, y: 145)
+        enum RecordingMotion: CaseIterable { case blank, exited, reentered, returned, confirmed, cancelled }
+        for motion in RecordingMotion.allCases {
+            let view = panel(recording: true)
+            let probes = OSAllocatedUnfairLock(initialState: [Int]())
+            view.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in stack }, measure: { candidate in
+                probes.withLock { $0.append(candidate.windowNumber) }
+                return .content(candidate.bounds)
+            }))
+            let (started, release) = suspendPick(view) { candidate in
+                return motion == .blank ? .empty : .content(candidate.bounds)
+            }
+            var starts: [CGRect] = []
+            view.onConfirm = { [weak view] rect, _, action in
+                if action == .record {
+                    starts.append(rect)
+                    view?.beginRecordingUIForTesting()
+                }
+            }
+            tap(view, at: a, shift: false)
+            let pending = view.windowSelection.picks.task
+            if pending != nil { for await _ in started {} }
+            view.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: 112, y: 80)))
+            if motion == .confirmed { view.pressReturnForTesting() }
+            view.mouseMoved(with: event(.mouseMoved, at: bOutside))
+            if motion == .exited || motion == .reentered {
+                view.mouseExited(with: event(.mouseMoved, at: bOutside))
+                if motion == .reentered { view.mouseMoved(with: event(.mouseMoved, at: bOutside)) }
+            } else if motion == .returned {
+                view.mouseMoved(with: event(.mouseMoved, at: a))
+                view.pressReturnForTesting()
+            } else if motion == .cancelled {
+                view.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+            }
+            let deferred = pending != nil && view.hoverTaskForTesting == nil && probes.withLock { $0.isEmpty }
+            release.finish()
+            await pending?.value
+            await view.hoverTaskForTesting?.value
+            let expected: [Int] = switch motion {
+            case .blank, .reentered: [72]
+            case .returned: [71]
+            default: []
+            }
+            check("pointer: recording restores only the latest hover and respects Return order (\(motion))",
+                  deferred && probes.withLock { $0 } == expected && !view.hasArmedWindowForTesting
+                    && view.hoveredWindowIDForTesting.map(Int.init) == expected.first
+                    && starts == (motion == .confirmed ? [left.bounds] : [])
+                    && (expected.isEmpty || view.crosshairPointForTesting == (motion == .returned ? a : bOutside))
+                    && (motion != .exited || view.crosshairPointForTesting == nil)
+                    && (motion != .cancelled || pending?.isCancelled == true),
+                  "probes=\(probes.withLock { $0 }) highlight=\(String(describing: view.windowHighlightRectForTesting)) starts=\(starts)")
+        }
+
+        for armed in [false, true] {
+            let source = panel(recording: true)
+            let other = panel(recording: true)
+            other.windowSelection = source.windowSelection
+            other.screenFrame = frame.offsetBy(dx: frame.width, dy: 0)
+            if armed { tap(other, at: a, shift: false) }
+            source.setClickProbeForTesting { _ in .empty }
+            tap(source, at: a, shift: false)
+            let pending = source.windowSelection.picks.task
+            source.mouseExited(with: event(.mouseMoved, at: a))
+            other.mouseMoved(with: event(.mouseMoved, at: bOutside))
+            await pending?.value
+            check("pointer: another recording panel restores hover without disturbing its selection (armed=\(armed))",
+                  pending != nil && source.windowHighlightRectForTesting == nil && other.hasArmedWindowForTesting == armed
+                    && other.windowHighlightRectForTesting == (armed ? left.bounds : right.bounds))
+        }
+
+        let next = panel()
+        next.setClickProbeForTesting { _ in .empty }
+        tap(next, at: a)
+        next.mouseMoved(with: event(.mouseMoved, at: b))
+        tap(next, at: a)
+        while let pending = next.windowSelection.picks.task { await pending.value }
+        check("pointer: a newer Shift gesture supersedes earlier queued motion",
+              next.crosshairPointForTesting == a && next.hoveredWindowIDForTesting == nil)
+
+        let direct = panel()
+        let ordinary = WindowCandidate(windowNumber: 71, bounds: left.bounds, layer: 0, ownerPID: 1,
+                                       ownerName: "Fixture", isOwnedBySelf: false)
+        var directReads = 0
+        direct.clickStackForTesting = { directReads += 1; return OverlayWindowStack(candidates: [ordinary]) }
+        tap(direct, at: a)
+        check("window: synchronous Shift picks read the window stack once",
+              directReads == 1 && direct.selectedWindowIDsForTesting == [71])
+
+        for pressed in [false, true] {
+            let window = CaptureOverlayView(frame: frame, mode: .region, showCrosshair: true,
+                                            rendersOffscreen: true, startsInWindowPick: true)
+            window.setWindowPickCandidatesForTesting([ordinary])
+            window.mouseMoved(with: event(.mouseMoved, at: a))
+            var reads = 0
+            var delivered = 0
+            window.clickStackForTesting = { reads += 1; return OverlayWindowStack(candidates: [ordinary]) }
+            window.onWindowPicked = { _, _ in delivered += 1 }
+            if pressed { tap(window, at: a, shift: false) } else { window.pressReturnForTesting() }
+            check("window: only a separate release revalidates a synchronous hit (press=\(pressed))",
+                  reads == (pressed ? 2 : 1) && delivered == 1, "reads=\(reads) delivered=\(delivered)")
+        }
+
+        for escape in [false, true] {
+            let view = panel()
+            var cancelled = 0
+            view.onCancel = { cancelled += 1 }
+            let (started, release) = suspendPick(view) { .content($0.bounds) }
+            func dismiss() {
+                if escape { view.keyDown(with: keyEvent(keyCode: 53, modifiers: [])) }
+                else { view.rightMouseDown(with: event(.rightMouseDown, at: b)) }
+            }
+            view.mouseMoved(with: event(.mouseMoved, at: a))
+            let initial = view.windowHoverFramesForTesting
+            tap(view, at: a)
+            let pending = view.windowSelection.picks.task
+            if pending != nil { for await _ in started {} }
+            view.mouseMoved(with: event(.mouseMoved, at: b))
+            dismiss()
+            let immediate = view.windowHoverFramesForTesting
+            release.finish()
+            await pending?.value
+            await view.hoverTaskForTesting?.value
+            let settled = view.windowHoverFramesForTesting
+            check("pointer: cancelling Shift after moving cannot revive the old preview (Esc=\(escape))",
+                  initial == [left.bounds] && view.crosshairPointForTesting == b
+                    && (immediate.isEmpty || immediate == [right.bounds]) && (settled.isEmpty || settled == [right.bounds]),
+                  "initial=\(initial) immediate=\(immediate) settled=\(settled)")
+            check("window: first cancellation discards the pending Shift set (Esc=\(escape))",
+                  pending?.isCancelled == true && cancelled == 0 && view.selectedWindowIDsForTesting.isEmpty)
+            dismiss()
+            check("window: the next cancellation closes the overlay (Esc=\(escape))", cancelled == 1)
+        }
+
+        let cover = WindowCandidate(windowNumber: 73, bounds: right.bounds, layer: 1, ownerPID: 7,
+                                    ownerName: "Cover", isOwnedBySelf: false)
+        let covered = OverlayWindowStack(candidates: [left, cover, right], selectedWindows: [left, cover, right])
+        enum Change: CaseIterable { case beforePress, afterPress, unavailable }
+        for change in Change.allCases {
+            let view = panel()
+            var windows: OverlayWindowStack? = stack
+            var measured: [Int] = []
+            view.clickStackForTesting = { windows }
+            view.setClickProbeForTesting { candidate in
+                measured.append(candidate.windowNumber)
+                return .content(candidate.bounds)
+            }
+            tap(view, at: a)
+            await view.windowSelection.picks.task?.value
+            if change == .beforePress { windows = covered }
+            if change == .unavailable { windows = nil }
+            tap(view, at: b)
+            windows = covered
+            await view.windowSelection.picks.task?.value
+            let expected: [Int] = switch change {
+            case .beforePress: [71, 73]
+            case .afterPress: [71, 72]
+            case .unavailable: [71]
+            }
+            check("window: each Shift press freezes a fresh inventory (\(change))",
+                  measured == expected && view.selectedWindowIDsForTesting.map(Int.init) == expected)
+        }
+
+        let view = panel()
+        let probes = OSAllocatedUnfairLock(initialState: [Int]())
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        view.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in
+            reads.withLock { $0 += 1; return $0 == 1 ? stack : covered }
+        }, measure: { candidate in
+            probes.withLock { $0.append(candidate.windowNumber) }
+            return .content(candidate.bounds)
+        }))
+        view.clickStackForTesting = { covered }
+        view.setClickProbeForTesting { .content($0.bounds) }
+        view.mouseMoved(with: event(.mouseMoved, at: a))
+        await view.hoverTaskForTesting?.value
+        tap(view, at: a)
+        await view.windowSelection.picks.task?.value
+        view.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+        view.mouseMoved(with: event(.mouseMoved, at: b))
+        await view.hoverTaskForTesting?.value
+        check("pointer: a newer Shift inventory skips measuring the stale hover target",
+              view.hoveredWindowIDForTesting == 73 && probes.withLock { $0 } == [71, 73] && reads.withLock { $0 } == 2)
+    }
+
     private static func runPointerTrackingTests() async {
         let frame = CGRect(x: 0, y: 0, width: 3456, height: 2234)
         runCrosshairLayerTests()
@@ -1715,7 +2952,10 @@ enum OverlaySelfTest {
                                    layer: 1, ownerPID: 1, ownerName: "Fixture", isOwnedBySelf: false)
         let right = WindowCandidate(windowNumber: 72, bounds: left.bounds.offsetBy(dx: 150, dy: 0),
                                     layer: 1, ownerPID: 1, ownerName: "Fixture", isOwnedBySelf: false)
-        let stack = OverlayWindowStack(candidates: [left, right], visibleIDs: [71, 72])
+        let stack = OverlayWindowStack(candidates: [left, right])
+        await runDelayedWindowPickTests(left: left, right: right)
+        await runPendingInputBoundsTests()
+        await runPendingPointerTests(left: left, right: right)
         let leftPoint = CGPoint(x: left.bounds.midX, y: left.bounds.midY)
         let rightPoint = CGPoint(x: right.bounds.midX, y: right.bounds.midY)
         enum Transition: CaseIterable { case move, exit, press, selection, cancel, record }
@@ -1730,7 +2970,7 @@ enum OverlaySelfTest {
                 return stack
             }, measure: { candidate in
                 probes.withLock { $0.append(candidate.windowNumber) }
-                return Thread.isMainThread ? .empty : .content(candidate.bounds)
+                return pthread_main_np() != 0 ? .empty : .content(candidate.bounds)
             }, clock: { 1 })
             let view = CaptureOverlayView(frame: left.bounds.union(right.bounds), mode: .region,
                                           showCrosshair: true, rendersOffscreen: true, recordingMode: transition == .record)
@@ -17535,7 +18775,7 @@ enum OverlaySelfTest {
 
     /// Exercise AppKit's key-equivalent path without ordering a panel, posting
     /// an event, or invoking an action on the application's real main menu.
-    private static func runAnnotationMenuShortcutTests() {
+    private static func runAnnotationMenuShortcutTests() async {
         let suite = "UnseenAnnotationMenu-\(UUID())"
         guard let defaults = UserDefaults(suiteName: suite) else {
             check("annotation menu: isolated defaults", false)
@@ -17562,7 +18802,7 @@ enum OverlaySelfTest {
         func route(_ event: NSEvent) -> Bool {
             if panel.performKeyEquivalent(with: event) { return true }
             if menu.performKeyEquivalent(with: event) { return false }
-            overlay.keyDown(with: event)
+            panel.contentView?.keyDown(with: event)
             return true
         }
 
@@ -17679,6 +18919,33 @@ enum OverlaySelfTest {
                       panel.performKeyEquivalent(with: commandDigit(3)) && other.currentToolForTesting == .rectangle)
             }
         }
+
+        let delayed = makeOverlay(settings: settings)
+        panel.installOverlay(delayed)
+        delayed.setWindowPickCandidatesForTesting([
+            WindowCandidate(windowNumber: 71, bounds: rect, layer: 1, ownerPID: 1,
+                            ownerName: "Fixture", isOwnedBySelf: false)
+        ])
+        delayed.setClickProbeForTesting { .content($0.bounds) }
+        target.visits.removeAll()
+        let point = CGPoint(x: rect.midX, y: rect.midY)
+        let end = CGPoint(x: point.x + 50, y: point.y + 50)
+        click(delayed, at: point)
+        let pick = delayed.windowSelection.picks.task
+        delayed.keyDown(with: digitEvent(1))
+        let handled = route(commandDigit(3))
+        delayed.mouseDown(with: event(.leftMouseDown, at: point, clickCount: 2))
+        delayed.mouseDragged(with: event(.leftMouseDragged, at: end))
+        delayed.mouseUp(with: event(.leftMouseUp, at: end, clickCount: 2))
+        let undo = panel.performKeyEquivalent(with: keyEvent(keyCode: 6, modifiers: .command))
+        panel.sendEvent(flagsEvent(.control))
+        await pick?.value
+        panel.sendEvent(flagsEvent([]))
+        check("annotation menu: a delayed pick keeps the tool shortcut ahead of the stroke and undo",
+              pick != nil && handled && target.visits.isEmpty && delayed.committedRect == rect
+                && delayed.currentToolForTesting == .rectangle && undo
+                && delayed.annotationCountForTesting == 0 && delayed.isRedoEnabledForTesting)
+        check("annotation menu: replay preserves the later Control tap", delayed.isToolbarSuppressedForTesting)
         check("annotation menu: panel and menu stay detached",
               !panel.isVisible && !panel.isKeyWindow && menu !== NSApp.mainMenu)
         panel.contentView = nil
@@ -17953,8 +19220,8 @@ enum OverlaySelfTest {
 
     /// Drive the recorder and the overlay directly with synthetic events.
     /// No windows are ordered and no events are posted to the application.
-    private static func runHotKeyRecorderOffscreenTests() {
-        runAnnotationMenuShortcutTests()
+    private static func runHotKeyRecorderOffscreenTests() async {
+        await runAnnotationMenuShortcutTests()
         runToolbarControlShortcutTests()
         runAnnotationShortcutRecordingTests()
         runAnnotationHistoryTests()
@@ -18724,19 +19991,11 @@ enum OverlaySelfTest {
             _ label: String,
             at point: CGPoint,
             candidates: [WindowCandidate]? = nil
-        ) -> WindowPickOutcome {
-            let stack = ScreenCapture.instantWindowStack()
-            let pool = candidates ?? stack.candidates
-            let outcome = WindowPicker.pick(
-                at: point,
-                candidates: pool,
-                ownPID: ProcessInfo.processInfo.processIdentifier,
-                ownCapturableWindowNumbers: OwnWindowCapture.capturableWindowNumbers,
-                screenHeight: stack.screenHeight,
-                probe: { ScreenCapture.windowContentProbe(for: $0) }
-            )
+        ) async -> WindowPickOutcome {
+            let stack = ScreenCapture.instantWindowStack(at: point, candidates: candidates)
+            let outcome = await stack.pick()
             print("[own-window] \(label) point=\(NSStringFromPoint(point)) "
-                + "candidates=\(pool.count) "
+                + "candidates=\(stack.candidates.count) "
                 + "capturable=\(OwnWindowCapture.capturableWindowNumbers.sorted())")
             for row in outcome.rows {
                 print("[own-window]   #\(row.windowNumber) "
@@ -18813,7 +20072,7 @@ enum OverlaySelfTest {
         defer { chrome.orderOut(nil); chrome.close() }
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        let chromeOutcome = ledger(
+        let chromeOutcome = await ledger(
             "chrome",
             at: CGPoint(x: chrome.frame.midX, y: chrome.frame.midY),
             candidates: ownCandidates()
@@ -18886,7 +20145,7 @@ enum OverlaySelfTest {
         defer { clipboardPanel.orderOut(nil); clipboardPanel.close() }
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        let panelOutcome = ledger(
+        let panelOutcome = await ledger(
             "panel",
             at: CGPoint(x: clipboardPanel.frame.midX, y: clipboardPanel.frame.midY),
             candidates: ownCandidates()
@@ -18926,7 +20185,7 @@ enum OverlaySelfTest {
         defer { pinPanel.orderOut(nil); pinPanel.close() }
         try? await Task.sleep(nanoseconds: 250_000_000)
 
-        let pinOutcome = ledger(
+        let pinOutcome = await ledger(
             "pin",
             at: CGPoint(x: pinPanel.frame.midX, y: pinPanel.frame.midY),
             candidates: ownCandidates()
@@ -18975,7 +20234,7 @@ enum OverlaySelfTest {
                 + "overlay=\(overlayNumbers.sorted())"
         )
 
-        let overlayOutcome = ledger(
+        let overlayOutcome = await ledger(
             "overlay",
             at: CGPoint(x: mainWindow.frame.midX, y: mainWindow.frame.midY)
         )
@@ -18994,7 +20253,7 @@ enum OverlaySelfTest {
             },
             "rows=\(rowSummary(overlayOutcome))"
         )
-        let overlayOwnOutcome = ledger(
+        let overlayOwnOutcome = await ledger(
             "overlay/own",
             at: CGPoint(x: mainWindow.frame.midX, y: mainWindow.frame.midY),
             candidates: ownCandidates()

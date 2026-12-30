@@ -56,10 +56,11 @@ extension AppDelegate {
                 }
                 point = CGPoint(x: parts[0], y: parts[1])
             }
-            MainActor.assumeIsolated {
-                _ = printWindowPickLedger(at: point, label: "pick-probe")
+            Task { @MainActor in
+                _ = await self.printWindowPickLedger(at: point, label: "pick-probe")
+                exit(0)
             }
-            exit(0)
+            return true
         }
 
         // Support hook: run the real zero-UI window capture at a point (or at
@@ -241,7 +242,7 @@ extension AppDelegate {
             print("own-probe  : main window #\(window.windowNumber) "
                 + "frame=\(NSStringFromRect(window.frame)) "
                 + "capturable=\(OwnWindowCapture.capturableWindowNumbers.sorted())")
-            let outcome = printWindowPickLedger(at: point, label: "own-probe")
+            let outcome = await self.printWindowPickLedger(at: point, label: "own-probe")
             guard let pick = outcome.pick else {
                 print("own-probe  : NO PICK on the app's own main window")
                 exit(1)
@@ -251,7 +252,7 @@ extension AppDelegate {
                 + "rect=\(NSStringFromRect(pick.rect)) trimmed=\(pick.trimmed)")
             do {
                 let shot = try await ScreenCapture.captureWindow(
-                    CGWindowID(pick.candidate.windowNumber)
+                    CGWindowID(pick.candidate.windowNumber), expectedOwnerPID: pick.candidate.ownerPID
                 )
                 let expectedWidth = Int((pick.rect.width * shot.scale).rounded())
                 let expectedHeight = Int((pick.rect.height * shot.scale).rounded())
@@ -275,7 +276,7 @@ extension AppDelegate {
                panel.isVisible {
                 print("own-probe  : clipboard panel #\(panel.windowNumber) "
                     + "frame=\(NSStringFromRect(panel.frame))")
-                _ = printWindowPickLedger(
+                _ = await self.printWindowPickLedger(
                     at: CGPoint(x: panel.frame.midX, y: panel.frame.midY),
                     label: "own-probe/panel"
                 )
@@ -297,7 +298,7 @@ extension AppDelegate {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 print("own-probe  : pin #\(panel.windowNumber) "
                     + "frame=\(NSStringFromRect(panel.frame))")
-                _ = printWindowPickLedger(
+                _ = await self.printWindowPickLedger(
                     at: CGPoint(x: panel.frame.midX, y: panel.frame.midY),
                     label: "own-probe/pin"
                 )
@@ -316,7 +317,7 @@ extension AppDelegate {
                 .map { "#\($0.windowNumber)" }
             print("own-probe  : overlay panels="
                 + (overlayNumbers.isEmpty ? "none" : overlayNumbers.joined(separator: ",")))
-            _ = printWindowPickLedger(at: point, label: "own-probe/overlay")
+            _ = await self.printWindowPickLedger(at: point, label: "own-probe/overlay")
             app.capture.cancel()
             try? await Task.sleep(nanoseconds: 300_000_000)
             print("own-probe  : done")
@@ -327,14 +328,14 @@ extension AppDelegate {
     /// The window picker's per-candidate ledger for one point, printed for the
     /// support probes. Returns the outcome so a caller can act on the pick.
     @discardableResult
-    private func printWindowPickLedger(at point: CGPoint, label: String) -> WindowPickOutcome {
+    private func printWindowPickLedger(at point: CGPoint, label: String) async -> WindowPickOutcome {
         let stack = ScreenCapture.instantWindowStack(at: point)
         let capturable = OwnWindowCapture.capturableWindowNumbers
         print("\(label): point=\(NSStringFromPoint(point)) "
             + "screenHeight=\(Int(stack.screenHeight)) "
             + "candidates=\(stack.candidates.count) "
             + "ownCapturable=\(capturable.sorted())")
-        let outcome = stack.pick(ownCapturableWindowNumbers: capturable)
+        let outcome = await stack.pick(ownCapturableWindowNumbers: capturable)
         for row in outcome.rows {
             print("\(label):   #\(row.windowNumber) "
                 + "\(row.ownerName.isEmpty ? "?" : row.ownerName) "

@@ -20,6 +20,11 @@ struct WindowCandidate: Equatable, Sendable {
     var windowName: String = ""
     let isOwnedBySelf: Bool
 
+    func matchesPlacement(of other: WindowCandidate) -> Bool {
+        windowNumber == other.windowNumber && ownerPID == other.ownerPID
+            && bounds == other.bounds && layer == other.layer
+    }
+
     /// The system bar can have an empty title. Its window contains only the
     /// foreground glyphs, so the backdrop must come from the display.
     var isMenuBar: Bool {
@@ -34,6 +39,11 @@ struct WindowCandidate: Equatable, Sendable {
 /// the window and walks its pixels; a window whose opaque content collapses to
 /// nothing is discarded instead of being captured as a ghost rectangle.
 enum WindowContentProbe: Equatable, Sendable {
+    /// The window ID now belongs to a different process. Never select it
+    /// or a window underneath the user's intended target.
+    case identityChanged
+    /// The window was resized between hit testing and measurement.
+    case sizeChanged
     /// No bitmap could be rendered for the window (no screen-recording grant,
     /// window gone, offscreen). iShot keeps the window in this case: it only
     /// drops a window when the probe returned an image whose content was empty.
@@ -50,6 +60,10 @@ enum WindowContentProbe: Equatable, Sendable {
 /// ledger; "the picker found nothing" then names the failing condition instead
 /// of being guessed at.
 enum WindowReject: String, Sendable {
+    /// A different process now owns the candidate's window ID.
+    case identityChanged
+    /// The window was resized between hit testing and measurement.
+    case sizeChanged
     /// A window this process owns that is capture chrome — the overlay, the
     /// clipboard panel, a pin, the recording indicator, a HUD, the cue. The
     /// app's own main window is **not** rejected: it is ordinary content the
@@ -104,6 +118,10 @@ struct WindowPickOutcome: Equatable, Sendable {
     var pick: WindowPick?
     var rows: [WindowPickRow]
 
+    var changedWindowNumber: Int? {
+        guard let last = rows.last, last.reject == .identityChanged || last.reject == .sizeChanged else { return nil }
+        return last.windowNumber
+    }
 }
 
 /// Own-process windows the window picker may still select.
@@ -218,12 +236,87 @@ enum WindowPicker {
         ownPID: pid_t,
         ownCapturableWindowNumbers: Set<Int> = [],
         screenHeight: CGFloat = 0,
+        stoppingBefore: Int? = nil,
         probe: (WindowCandidate) -> WindowContentProbe = { _ in .unavailable }
     ) -> WindowPickOutcome {
-        var rows: [WindowPickRow] = []
+        var search = Search(at: point, candidates: candidates, ownPID: ownPID,
+                            ownCapturableWindowNumbers: ownCapturableWindowNumbers, screenHeight: screenHeight,
+                            stoppingBefore: stoppingBefore)
+        var measured: WindowContentProbe?
+        while true {
+            switch search.advance(measured) {
+            case .measure(let candidate): measured = probe(candidate)
+            case .finished(let outcome): return outcome
+            }
+        }
+    }
 
-        func reject(_ candidate: WindowCandidate, _ reason: WindowReject) {
-            rows.append(
+    /// A front-to-back search can pause at a layered window without evaluating
+    /// the preceding windows again. Only settled candidates have ledger rows.
+    struct Search: Sendable {
+        enum Step: Equatable, Sendable {
+            case measure(WindowCandidate)
+            case finished(WindowPickOutcome)
+        }
+
+        private let point: CGPoint
+        private let candidates: [WindowCandidate]
+        private let ownPID: pid_t
+        private let ownCapturableWindowNumbers: Set<Int>
+        private let screenHeight: CGFloat
+        private let stoppingBefore: Int?
+        private var pending: WindowCandidate?
+        private var outcome = WindowPickOutcome(pick: nil, rows: [])
+
+        init(at point: CGPoint, candidates: [WindowCandidate], ownPID: pid_t,
+             ownCapturableWindowNumbers: Set<Int> = [], screenHeight: CGFloat = 0, stoppingBefore: Int? = nil) {
+            self.point = point
+            self.candidates = candidates
+            self.ownPID = ownPID
+            self.ownCapturableWindowNumbers = ownCapturableWindowNumbers
+            self.screenHeight = screenHeight
+            self.stoppingBefore = stoppingBefore
+        }
+
+        func resolve(isolation: isolated (any Actor)? = #isolation,
+                     using measure: (WindowCandidate) async -> WindowContentProbe) async -> WindowPickOutcome? {
+            var search = self
+            var measured: WindowContentProbe?
+            while !Task.isCancelled {
+                switch search.advance(measured) {
+                case .measure(let candidate): measured = await measure(candidate)
+                case .finished(let outcome): return outcome
+                }
+            }
+            return nil
+        }
+
+        mutating func advance(_ measured: WindowContentProbe? = nil) -> Step {
+            if let pending {
+                guard let measured else { return .measure(pending) }
+                self.pending = nil
+                consider(pending, measured)
+            }
+            while outcome.pick == nil, outcome.changedWindowNumber == nil,
+                  outcome.rows.count < candidates.count {
+                let candidate = candidates[outcome.rows.count]
+                // A removed Shift marker consumes the press at its stack
+                // position. Keep the full list for earlier menu-bar checks.
+                if candidate.windowNumber == stoppingBefore { break }
+                if let reason = rejectionBeforeMeasurement(candidate) {
+                    record(candidate, reason)
+                } else if candidate.layer >= 1, candidate.layer != 24 {
+                    pending = candidate
+                    return .measure(candidate)
+                } else {
+                    consider(candidate, .unavailable)
+                }
+            }
+            return .finished(outcome)
+        }
+
+        private mutating func record(_ candidate: WindowCandidate, _ reason: WindowReject?) {
+            outcome.rows.append(
                 WindowPickRow(
                     windowNumber: candidate.windowNumber,
                     ownerName: candidate.ownerName,
@@ -235,7 +328,7 @@ enum WindowPicker {
             )
         }
 
-        for candidate in candidates {
+        private func rejectionBeforeMeasurement(_ candidate: WindowCandidate) -> WindowReject? {
             // Own windows are capture chrome (overlay, panel, pins, HUDs) and
             // are dropped; the app's main window is content and falls through
             // to the ordinary rules below like any other application window.
@@ -243,82 +336,62 @@ enum WindowPicker {
                 || (ownPID != 0 && candidate.ownerPID == ownPID)
             if ownedBySelf,
                !ownCapturableWindowNumbers.contains(candidate.windowNumber) {
-                reject(candidate, .ownWindow)
-                continue
+                return .ownWindow
             }
 
             if isHelperOverlay(candidate, screenHeight: screenHeight) {
-                reject(candidate, .helperOverlay)
-                continue
+                return .helperOverlay
             }
 
             if candidate.layer < 0, !isWallpaper(candidate) {
-                reject(candidate, .desktopNotWallpaper)
-                continue
+                return .desktopNotWallpaper
             }
 
             // Cheap hit test first: trimming only ever shrinks the rectangle,
             // so a pointer outside the frame cannot be inside the content.
             // This keeps the expensive bitmap probe off the mouse-move path.
             guard candidate.bounds.contains(point) else {
-                reject(candidate, .notUnderPointer)
-                continue
+                return .notUnderPointer
             }
 
             // Matching height alone also hides unrelated floating windows on
             // this or another display. Only skip an item on the actual bar.
             if candidate.layer == 25,
                candidates.contains(where: { $0.isMenuBar && $0.bounds.contains(candidate.bounds) }) {
-                reject(candidate, .cursorMirror)
-                continue
+                return .cursorMirror
             }
+            return nil
+        }
 
+        private mutating func consider(_ candidate: WindowCandidate, _ measured: WindowContentProbe) {
             var rect = candidate.bounds
             var trimmed = false
-            if candidate.layer >= 1, candidate.layer != 24 {
-                switch probe(candidate) {
-                case .unavailable:
-                    break
-                case .empty:
-                    reject(candidate, .emptyContent)
-                    continue
-                case .content(let content):
-                    // iShot: `if (w < 10 || h < 10) CFRelease; continue;`
-                    guard content.width >= 10, content.height >= 10 else {
-                        reject(candidate, .emptyContent)
-                        continue
-                    }
-                    // iShot: only adopt the trimmed rect on a >5 pt mismatch.
-                    if abs(content.width - candidate.bounds.width) > 5
-                        || abs(content.height - candidate.bounds.height) > 5 {
-                        rect = content
-                        trimmed = true
-                    }
+            switch measured {
+            case .identityChanged:
+                return record(candidate, .identityChanged)
+            case .sizeChanged:
+                return record(candidate, .sizeChanged)
+            case .unavailable:
+                break
+            case .empty:
+                return record(candidate, .emptyContent)
+            case .content(let content):
+                guard content.width >= WindowContentMeasure.minimumSide,
+                      content.height >= WindowContentMeasure.minimumSide else {
+                    return record(candidate, .emptyContent)
+                }
+                // iShot: only adopt the trimmed rect on a >5 pt mismatch.
+                if abs(content.width - candidate.bounds.width) > 5
+                    || abs(content.height - candidate.bounds.height) > 5 {
+                    guard content.contains(point) else { return record(candidate, .contentElsewhere) }
+                    rect = content
+                    trimmed = true
                 }
             }
 
-            guard rect.contains(point) else {
-                reject(candidate, trimmed ? .contentElsewhere : .notUnderPointer)
-                continue
-            }
-
-            rows.append(
-                WindowPickRow(
-                    windowNumber: candidate.windowNumber,
-                    ownerName: candidate.ownerName,
-                    windowName: candidate.windowName,
-                    layer: candidate.layer,
-                    bounds: candidate.bounds,
-                    reject: nil
-                )
-            )
-            return WindowPickOutcome(
-                pick: WindowPick(candidate: candidate, rect: rect, trimmed: trimmed),
-                rows: rows
-            )
+            record(candidate, nil)
+            outcome.pick = WindowPick(candidate: candidate, rect: rect, trimmed: trimmed)
         }
-
-        return WindowPickOutcome(pick: nil, rows: rows)
     }
 
     /// Convenience wrapper for callers that only need the candidate.
@@ -393,7 +466,7 @@ enum WindowContentMeasure {
     static let minimumSide: CGFloat = 10
 
     /// - Parameters:
-    ///   - image: the window bitmap (`CGWindowListCreateImage`).
+    ///   - image: the isolated window bitmap.
     ///   - originalRect: the window frame in bottom-left AppKit points.
     /// - Returns: the content rect, or `.zero` when the bitmap is empty.
     static func contentRect(of image: CGImage, in originalRect: CGRect) -> CGRect {
@@ -414,10 +487,15 @@ enum WindowContentMeasure {
 
         let bytesPerRow = image.bytesPerRow
         let pixelStride = bytesPerRow / 4
-        let scale = CGFloat(pixelWidth) / originalRect.width
-        guard scale > 0, pixelStride >= pixelWidth else { return .zero }
+        // SCK rounds the two dimensions independently. A small width
+        // difference can otherwise move a tall window's lower edge.
+        let scaleX = CGFloat(pixelWidth) / originalRect.width
+        let scaleY = CGFloat(pixelHeight) / originalRect.height
+        guard scaleX > 0, scaleY > 0, pixelStride >= pixelWidth,
+              let horizontal = Int(exactly: (2 * scaleX).rounded()),
+              let vertical = Int(exactly: (2 * scaleY).rounded()) else { return .zero }
 
-        let step = max(1, Int((2 * scale).rounded()))
+        let stepX = max(1, horizontal), stepY = max(1, vertical)
         var samples: CGFloat = 0
         var translucentSamples: CGFloat = 0
         var firstPixel = 0
@@ -458,9 +536,9 @@ enum WindowContentMeasure {
                         minY = min(minY, y)
                         maxY = max(maxY, y)
                     }
-                    x += step
+                    x += stepX
                 }
-                y += step
+                y += stepY
             }
         }
 
@@ -469,10 +547,10 @@ enum WindowContentMeasure {
         if translucentSamples / samples > 0.99 || (uniform && allNonOpaque) { return .zero }
         guard minX <= maxX, minY <= maxY else { return .zero }
 
-        let originX = (Int(CGFloat(minX) / scale + 0.5) - 2)
-        let originY = (Int(CGFloat(minY) / scale + 0.5) - 2)
-        let maxScaledX = Int(CGFloat(maxX) / scale + 0.5) + 2
-        let maxScaledY = Int(CGFloat(maxY) / scale + 0.5) + 2
+        let originX = (Int(CGFloat(minX) / scaleX + 0.5) - 2)
+        let originY = (Int(CGFloat(minY) / scaleY + 0.5) - 2)
+        let maxScaledX = Int(CGFloat(maxX) / scaleX + 0.5) + 2
+        let maxScaledY = Int(CGFloat(maxY) / scaleY + 0.5) + 2
         // Image rows start at the top. Flip the lower edge back to AppKit
         // coordinates and keep the two-point sample margin inside the frame.
         return CGRect(

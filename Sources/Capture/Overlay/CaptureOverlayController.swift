@@ -710,6 +710,7 @@ final class CaptureOverlayController {
 
 
     func close() {
+        windowSelection.picks.cancel()
         // Also marks the controller finished so a snapshot task that is still
         // in flight cannot build panels after an early cancel.
         didFinish = true
@@ -831,6 +832,7 @@ final class CaptureOverlayController {
         windowID: CGWindowID?
     ) {
         guard !didFinish, deliveringRegionOn == nil else { return }
+        windowSelection.picks.cancel()
         let global = Self.globalRect(localRect, on: screen)
 
         // 录制 is the one delivery action that does *not* close the overlay:
