@@ -304,6 +304,118 @@ struct ChatLayoutTests {
         #expect(masks([sender, bubble], []) == [sender])
     }
 
+    @Test(arguments: [1, 2], [false, true])
+    func topClippedContactNameKeepsOnlyTheRemainingInk(scale: Int, dark: Bool) throws {
+        // Seven points of a 24-point name remain. Test the final normalized
+        // masks, including padding, without relying on system OCR.
+        let factor = CGFloat(scale)
+        let pixels = CGAffineTransform(scaleX: factor, y: factor)
+        let icons = [0, 107, 237].map { CGRect(x: 56, y: $0, width: 49, height: $0 == 0 ? 49 : 72) }
+        let names = [0, 113, 243].map { CGRect(x: 125, y: $0, width: 102, height: $0 == 0 ? 7 : 24) }
+        let previews = [25, 155, 285].map { CGRect(x: 125, y: $0, width: 175, height: 20) }
+        enum Detail: CaseIterable { case glyphs, bar, rule, blank, onePeer, noPreview, time }
+        let details: [Detail] = scale == 2 && dark ? Detail.allCases : [.glyphs]
+        for detail in details {
+            let c = try #require(CGContext(data: nil, width: 1641 * scale, height: 561 * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(c.height))
+            c.scaleBy(x: factor, y: -factor)
+            c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: 0.25)
+            c.fill(CGRect(x: 56, y: 0, width: 433, height: 561))
+            c.setFillColor(gray: dark ? 0.92 : 0.08, alpha: 1)
+            c.fill(icons)
+            for (row, name) in names.enumerated() {
+                if row == 0 && detail == .blank { continue }
+                if row == 0 && detail == .bar { c.fill(name); continue }
+                let height = row == 0 && detail == .rule ? 2 : name.height
+                for j in 0..<4 {
+                    c.fill(CGRect(x: name.minX + CGFloat(26 * j), y: name.minY, width: 24, height: height))
+                }
+            }
+            let image = try #require(c.makeImage())
+            let points = CGAffineTransform(scaleX: 1641, y: 561)
+            for partial in detail == .glyphs ? [false, true] : [true] {
+                let words = names.dropFirst(partial ? 0 : 1) + previews.dropFirst(detail == .noPreview ? 1 : 0)
+                let fragments = words.filter { detail != .onePeer || $0.minY < 200 }.map {
+                    let rect = $0.applying(pixels)
+                    return SensitiveTextBounds.Fragment(text: "sample", frame: rect) { _ in rect }
+                }
+                let times = detail == .time ? [names[0].applying(pixels)] : []
+                let regions = try PrivacyScan.regions(in: image, fragments: fragments, times: times,
+                                                      facesAndCodes: [], reread: { [] })
+                let masks = regions.map { $0.applying(points) }
+                if detail == .glyphs {
+                    for target in icons + names {
+                        #expect(masks.contains { $0.contains(target) })
+                    }
+                } else {
+                    #expect(!masks.contains { $0.intersects(names[0]) }, "\(detail), partial=\(partial)")
+                }
+                #expect(!masks.contains { mask in previews.contains { mask.intersects($0) } })
+            }
+        }
+    }
+
+    @Test func trailingClockAndPreviewLimitACroppedName() {
+        let icon = CGRect(x: 0, y: 0, width: 50, height: 54)
+        let peer = CGRect(x: 0, y: 111, width: 50, height: 82)
+        let preview = CGRect(x: 69, y: 29, width: 175, height: 20)
+        let name = CGRect(x: 69, y: 117, width: 102, height: 24)
+        let body = CGRect(x: 69, y: 159, width: 175, height: 20)
+        let clock = CGRect(x: 336, y: 118, width: 64, height: 20)
+        let stamp = CGRect(x: 336, y: 118, width: 65, height: 21)
+        let edge = CGRect(x: 336, y: 0, width: 65, height: 9)
+        let letters = (0..<10).map { CGRect(x: 69 + 26 * $0, y: 0, width: 25, height: 12) }
+        let title = CGRect(x: 69, y: 0, width: 259, height: 11)
+
+        // Only one intact contact survives. The avatar contour extends
+        // downwards, so project from the text rows, not the avatar bottom.
+        func check(_ extra: [CGRect], _ labels: [CGRect], _ dividers: [CGFloat],
+                   knownTime: Bool = false, cover: Bool = false) {
+            let layout = ChatLayout(width: 1529, components: [icon, peer] + letters + extra,
+                                    lines: labels, dividers: dividers, times: knownTime ? [clock] : [], height: 253)
+            let masks = layout.regions()
+            if cover {
+                #expect(masks.contains { $0.contains(title) })
+            } else {
+                #expect(!masks.contains { $0.intersects(title) })
+            }
+            for keep in [preview, body, edge, clock] {
+                #expect(!masks.contains { $0.intersects(keep) })
+            }
+        }
+        let labels = [preview, name, body, clock]
+        check([stamp, edge], labels, [433], cover: true)
+        check([edge], labels, [433], knownTime: true, cover: true)
+        check([stamp, edge], labels, [])
+        check([edge], labels, [433])
+        check([stamp], labels, [433])
+        check([stamp, edge], [preview, name, body], [433])
+        check([stamp, edge.offsetBy(dx: 7, dy: 0)], labels, [433])
+        check([stamp, edge], [preview.offsetBy(dx: 0, dy: 5), name, body, clock], [433])
+    }
+
+    @Test func neighbouringLabelIsNotPartOfACroppedName() {
+        let top = CGRect(x: 0, y: 0, width: 49, height: 49)
+        let peers = [107, 237].map { CGRect(x: 0, y: $0, width: 49, height: 72) }
+        let names = peers.map { CGRect(x: 69, y: $0.minY + 6, width: 102, height: 24) }
+        let previews = peers.map { CGRect(x: 69, y: $0.minY + 48, width: 175, height: 20) }
+        let word = CGRect(x: 139, y: 0, width: 60, height: 7)
+        let letters = [69, 95].map { CGRect(x: $0, y: 0, width: 24, height: 7) }
+        let title = letters[0].union(letters[1])
+        func masks(_ rows: [CGRect], y: CGFloat) -> [CGRect] {
+            let preview = CGRect(x: 69, y: y, width: 175, height: 20)
+            return ChatLayout(width: 1529, components: [top, word] + rows + letters,
+                              lines: [preview, word] + names + previews, dividers: [433], height: 367).regions()
+        }
+        let normal = masks(peers, y: 25)
+        #expect(normal.contains(title))
+        #expect(!normal.contains { $0.intersects(word) })
+        #expect(!masks(peers, y: 20).contains { $0.intersects(title) })
+        #expect(!masks([peers[0], peers[0]], y: 25).contains { $0.intersects(title) })
+    }
+
     @Test func verticallyCroppedContactsKeepNamesSeparateFromPreviews() throws {
         let c = try #require(CGContext(data: nil, width: 440, height: 402, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
