@@ -142,6 +142,77 @@ struct ChatLayoutTests {
         #expect(masks == avatars)
     }
 
+    @Test(arguments: [(260, 1), (282, 2), (320, 1)])
+    func outgoingReplyInNarrowCrop(width: Int, scale: Int) {
+        // The crop retains a 56-point window shadow beyond the right pane edge.
+        let pixels = CGAffineTransform(scaleX: CGFloat(scale) / 2, y: CGFloat(scale) / 2)
+            .translatedBy(x: CGFloat(width - 260) * 2, y: 0)
+        let avatar = CGRect(x: 278, y: 1196, width: 130, height: 141).applying(pixels).integral
+        let artwork = CGRect(x: 306, y: 1224, width: 85, height: 85).applying(pixels).integral
+        let reply = CGRect(x: 74, y: 1208, width: 177, height: 149).applying(pixels).integral
+        let word = CGRect(x: 120, y: 1258, width: 64, height: 44).applying(pixels)
+        let clock = CGRect(x: -64, y: 1298, width: 120, height: 36).applying(pixels)
+        let times = clock.minX >= 0 ? [clock] : []
+        let masks = ChatLayout(width: CGFloat(width * scale), components: [reply, avatar, artwork],
+                               lines: [word] + times, dividers: [avatar.maxX], times: times).regions()
+        #expect(masks == [avatar])
+    }
+
+    @Test func oversizedOutgoingPortraitRequiresASeparateTextReply() {
+        let avatar = CGRect(x: 278, y: 1196, width: 130, height: 141)
+        let reply = CGRect(x: 74, y: 1208, width: 177, height: 149)
+        let word = CGRect(x: 120, y: 1258, width: 64, height: 44)
+        func masks(_ items: [CGRect], _ lines: [CGRect], dividers: [CGFloat] = [408],
+                   times: [CGRect] = []) -> [CGRect] {
+            ChatLayout(width: 520, components: items, lines: lines, dividers: dividers, times: times).regions()
+        }
+        let row = [reply, avatar]
+        #expect(masks(row, []).isEmpty)
+        #expect(masks([avatar], [word]).isEmpty)
+        #expect(masks([avatar, avatar.offsetBy(dx: -190, dy: 0)], [word]).isEmpty)
+        #expect(masks(row, [reply]).isEmpty)
+        #expect(masks(row, [word], dividers: []).isEmpty)
+        #expect(masks(row, [word], dividers: [260, 408]).isEmpty)
+        #expect(masks(row, [word, avatar]).isEmpty)
+        #expect(masks(row + [avatar.insetBy(dx: 0, dy: -22)], [word]).isEmpty)
+        #expect(masks(row + [reply.insetBy(dx: -6, dy: -18)], [word]).isEmpty)
+
+        // A row of level buttons or a label above the portrait is not a reply.
+        let wide = CGRect(x: 263, y: 1196, width: 145, height: 141)
+        #expect(masks([reply, wide], [word]).isEmpty)
+        #expect(masks([reply.offsetBy(dx: 0, dy: -12), avatar], [word]).isEmpty)
+        #expect(masks([reply.offsetBy(dx: 0, dy: -47), avatar], [word.offsetBy(dx: 0, dy: -47)]).isEmpty)
+
+        // Allow an inset monogram and a slightly shifted OCR box for the reply.
+        let initials = CGRect(x: 312, y: 1245, width: 62, height: 44)
+        let levelButton = CGRect(x: 74, y: 1208, width: 177, height: 117)
+        let buttonLabel = CGRect(x: 120, y: 1245, width: 64, height: 44)
+        #expect(masks([levelButton, avatar], [buttonLabel, initials]).isEmpty)
+        #expect(ChatLayout(width: avatar.maxX, components: row, lines: [word]).regions() == [avatar])
+        #expect(masks(row, [word.offsetBy(dx: -9, dy: 6), initials]) == [avatar])
+        #expect(masks(row, [word], times: [initials]).isEmpty)
+        #expect(masks(row, [word, initials.insetBy(dx: -11, dy: 0)]).isEmpty)
+
+        // The sides of both tiles can span most of a one-row crop.
+        let edges: [CGFloat] = [74, 250, 278, 408]
+        let clock = CGRect(x: 0, y: 1298, width: 56, height: 36)
+        #expect(masks(row, [clock, word, initials], dividers: edges) == [avatar])
+        #expect(masks(row, [clock], dividers: edges).isEmpty)
+        #expect(masks(row, [word], dividers: edges, times: [word]).isEmpty)
+        #expect(masks(row, [word], dividers: [74, 220, 250, 278, 408]).isEmpty)
+
+        // A small tab raises the right button's top while the bottoms stay level.
+        let buttons = [CGRect(x: 74, y: 1208, width: 177, height: 129), avatar]
+        let label = CGRect(x: 120, y: 1250, width: 64, height: 44)
+        #expect(masks(buttons, [label, label.offsetBy(dx: 192, dy: 0)]).isEmpty)
+
+        // One cropped pair cannot identify a title or establish a whole column.
+        let banner = CGRect(x: 128, y: 28, width: 265, height: 88)
+        let caption = CGRect(x: 180, y: 47, width: 160, height: 46)
+        #expect(masks(row + [banner], [word, caption]) == [avatar])
+        #expect(masks(row + [CGRect(x: 278, y: 0, width: 130, height: 50)], [word]) == [avatar])
+    }
+
     @Test(arguments: [false, true])
     func oversizedOCRBesideATimedReply(merged: Bool) {
         let avatar = CGRect(x: 1464, y: 542, width: 65, height: 71)
