@@ -219,7 +219,10 @@ enum PrivacyScan {
         var verticalSupport = [Int](repeating: 0, count: w)
         // Translucent panes can have the same opacity as a window shadow.
         // Look for opacity fading away from this edge, along its normal.
-        enum Edge { case interior, divider, frame, corner }
+        enum Edge {
+            case interior, divider, frame, corner, portrait
+            var isContent: Bool { self == .interior || self == .portrait }
+        }
         func isBlack(_ i: Int) -> Bool {
             bytes[4*i] == 0 && bytes[4*i + 1] == 0 && bytes[4*i + 2] == 0
         }
@@ -346,8 +349,9 @@ enum PrivacyScan {
         // A shadow gains opacity toward the window. A distinct fall in
         // opacity before the boundary can be the far side of an avatar.
         // Allow two steps of antialiasing at the alpha edge threshold.
+        let alphaTolerance = 16
         func fallsInward(_ outer: UInt8, _ inner: UInt8) -> Bool {
-            Int(outer) - Int(inner) > 16
+            Int(outer) - Int(inner) > alphaTolerance
         }
         // The middle scan can pass above or below an offset portrait.
         // Check the sides of a wide crop for repeated edges, tolerating
@@ -586,6 +590,37 @@ enum PrivacyScan {
                 }
             }
             if !horizontal {
+                // A narrow portrait can cover most of a short crop. At the
+                // measured seam, look for a rise in opacity followed by a
+                // return to the same translucent background. Start one pixel
+                // outside the seam to allow for a blended edge.
+                func crossesPortrait(depth: Int, outward: Int) -> Bool {
+                    guard depth > 0, span >= 4 else { return false }
+                    let start = (outward < 0 ? depth : length - depth - 1) + (depth > 1 ? outward : 0)
+                    let limit = min(span / 4, abs(length / 2 - start))
+                    func crosses(_ y: Int) -> Bool {
+                        let i = start + y * stride
+                        let outside = bytes[4 * (i + outward) + 3]
+                        var peak = bytes[4 * i + 3]
+                        for k in 1..<(limit + 1) {
+                            let alpha = bytes[4 * (i - k * outward) + 3]
+                            if fallsInward(peak, outside) && fallsInward(peak, alpha)
+                                && abs(Int(alpha) - Int(outside)) <= alphaTolerance { return true }
+                            if k <= cornerWidth { peak = max(peak, alpha) }
+                            if k == cornerWidth && !fallsInward(peak, outside) { return false }
+                        }
+                        return false
+                    }
+                    // Separate list rows cannot contribute to a single run.
+                    var run = 0
+                    for y in ends.leading..<(across - ends.trailing) {
+                        run = crosses(y) ? run + 1 : 0
+                        if run * 3 >= span { return true }
+                    }
+                    return false
+                }
+                lazy var leftPortrait = crossesPortrait(depth: padding.leading, outward: -1)
+                lazy var rightPortrait = crossesPortrait(depth: padding.trailing, outward: 1)
                 for offset in result.indices where result[offset] == .frame {
                     let fromStart = offset <= length / 2
                     let outward = fromStart ? -1 : 1
@@ -623,6 +658,12 @@ enum PrivacyScan {
                         guard different(4 * turn, 4 * (inside + row * stride)),
                               different(4 * turn, 4 * (center + row * stride)) else { continue }
                         if direct { top = row } else if bottom == nil { bottom = row }
+                    }
+                    if gaps > 0, abs(offset - boundary) <= 1, fromStart ? leftPortrait : rightPortrait {
+                        // Keep the side for contour recovery, without
+                        // suppressing edges as part of a window shadow.
+                        result[offset] = .portrait
+                        continue
                     }
                     // A few missing rows are common near antialiased
                     // corners. An interrupted side must still cover most
@@ -727,7 +768,7 @@ enum PrivacyScan {
                 if margin > 0 && remaining > margin && remaining < min(left.depth, right.depth) { kind = .interior }
             }
             let side = leading ? left : right
-            if step == 1 && edge != .interior && side.depth > 0 && remaining >= side.depth {
+            if step == 1 && !edge.isContent && side.depth > 0 && remaining >= side.depth {
                 guard crossing else { return false }
                 // A steep fade can reach the RGB threshold before the
                 // frame. A continuous edge needs a stronger step than a
@@ -750,7 +791,7 @@ enum PrivacyScan {
         // a cut must not extend the portrait into a full-height divider.
         func supportsBorder(_ i: Int, x: Int, suppressed: Bool) -> Bool {
             let leading = x <= w / 2
-            if frameColumns[x] == .interior {
+            if frameColumns[x].isContent {
                 return active[i] && bytes[4 * (leading ? i : i - 1) + 3] >= 8
             }
             if !suppressed { return true }
@@ -811,7 +852,7 @@ enum PrivacyScan {
         // A cropped portrait can lose its straight side and the pixels
         // along a rounded end when both look like the window frame.
         // Follow the contour through the strip suppressed at the corner.
-        func restoreSide(_ side: inout Int, opposite: Int, from top: inout Int, to bottom: inout Int) {
+        func restoreSide(_ side: inout Int, from top: inout Int, to bottom: inout Int) {
             let outward = side < w / 2 ? -1 : 1
             func vertical(_ x: Int, _ y: Int) -> Bool {
                 guard (0..<h).contains(y) else { return false }
@@ -823,22 +864,26 @@ enum PrivacyScan {
             // Include the blended pixel on either side of the measured seam.
             for distance in 1...(cornerWidth + 2) {
                 let x = side + distance * outward
-                guard x > 0, x < w, frameColumns[x] == .corner || frameColumns[x] == .frame else { break }
-                guard frameColumns[x] == .frame else { continue }
+                guard x > 0, x < w else { break }
+                if frameColumns[x] == .corner { continue }
+                guard frameColumns[x] == .frame || frameColumns[x] == .portrait else { break }
+                // A portrait edge survives the shadow pass. Only restore
+                // it across a column cut by the divider pass above.
+                if frameColumns[x] == .portrait && columnSupport[side + outward] < h * 9 / 10 { break }
                 var first = top, end = bottom
                 while top - first < cornerWidth && vertical(x, first - 1) { first -= 1 }
                 while end - bottom < cornerWidth && vertical(x, end) { end += 1 }
                 let last = min(end, h - 1)
                 let rows = top..<bottom
-                // The outer edge must stand alone on at least one row. A stroke
-                // can give it a parallel edge throughout, in which case require
-                // a sustained run at the measured margin and a local match.
-                let stroke = x == margin && verticalSupport[x] * 4 >= rows.count
-                guard !vertical(x, first - 1), !vertical(x, end), last - first + 1 < componentHeightLimit,
-                      rows.contains(where: { vertical(x, $0) && (stroke || !vertical(x - outward, $0)) }),
-                      rows.allSatisfy({ y in
-                          stride(from: x, to: opposite, by: -outward).contains { vertical($0, y) }
-                      }) else { continue }
+                let height = last - first + 1
+                // A stroke can have two parallel edges. Away from the
+                // measured margin, reject an inner line longer than the
+                // component. A horizontal stripe may interrupt both edges.
+                let stroke = verticalSupport[x] * 4 >= rows.count
+                    && (x == margin || verticalSupport[x - outward] <= height)
+                guard !vertical(x, first - 1), !vertical(x, end), height < componentHeightLimit,
+                      rows.contains(where: { vertical(x, $0) && (stroke || !vertical(x - outward, $0)) })
+                else { continue }
                 restored = (x, first, last)
             }
             if let restored { (side, top, bottom) = restored }
@@ -902,8 +947,8 @@ enum PrivacyScan {
             }
             (x1, y0) = portraitCorner(x0, y0, x1, y1)
             if x1 - x0 < y1 - y0 {
-                if x1 < w / 2 { restoreSide(&x0, opposite: x1, from: &y0, to: &y1) }
-                if x0 > w / 2 { restoreSide(&x1, opposite: x0, from: &y0, to: &y1) }
+                if x1 < w / 2 { restoreSide(&x0, from: &y0, to: &y1) }
+                if x0 > w / 2 { restoreSide(&x1, from: &y0, to: &y1) }
             }
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }
