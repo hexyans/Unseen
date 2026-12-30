@@ -158,6 +158,38 @@ struct ChatLayoutTests {
         #expect(masks == [avatar])
     }
 
+    @Test func readReplyNeedsAnIndependentSenderAndVisibleLetters() {
+        let sender = CGRect(x: 16, y: 76, width: 70, height: 70)
+        let bubble = CGRect(x: 105, y: 81, width: 172, height: 72)
+        let box = CGRect(x: 696, y: 210, width: 88, height: 74)
+        let word = CGRect(x: 719, y: 235, width: 32, height: 22)
+        let receipt = CGRect(x: 639, y: 255, width: 48, height: 18)
+        let rows = [sender, bubble, box]
+        func masks(_ marks: [CGRect], dividers: [CGFloat] = [], senderColumn: [CGRect] = [],
+                   label: CGRect = receipt, plain: Bool = true) -> [CGRect] {
+            ChatLayout(width: 800, components: rows + marks + [label] + senderColumn,
+                       lines: [word, label], dividers: dividers, height: 360, receipts: [label],
+                       plainReply: { $0 == box && $1 == label && $2.contains(word) && plain }).regions()
+        }
+        #expect(masks([word]) == [sender])
+        #expect(masks([word], plain: false).contains(box))
+        #expect(masks([word], dividers: [420]).contains(box))
+        #expect(masks([]).contains(box))
+        #expect(masks([word, CGRect(x: 709, y: 220, width: 14, height: 6)]).contains(box))
+        let name = receipt.offsetBy(dx: 0, dy: -42)
+        let named = masks([word], label: name)
+        #expect(named.contains(box) && named.contains(name))
+
+        let peer = box.offsetBy(dx: 0, dy: -112)
+        let outgoing = CGRect(x: 450, y: 104, width: 226, height: 74)
+        let confirmed = masks([word], senderColumn: [peer, outgoing])
+        #expect(confirmed.contains(peer) && confirmed.contains(box))
+        // The apparent reply still anchors an unreadable crop at the top.
+        let crop = CGRect(x: 696, y: 0, width: 88, height: 21)
+        let cropped = masks([word, crop])
+        #expect(cropped.contains(crop) && !cropped.contains(box))
+    }
+
     @Test func oversizedOutgoingPortraitRequiresASeparateTextReply() {
         let avatar = CGRect(x: 278, y: 1196, width: 130, height: 141)
         let reply = CGRect(x: 74, y: 1208, width: 177, height: 149)

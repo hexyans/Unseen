@@ -2076,6 +2076,119 @@ struct ChatAvatarTests {
         #expect(!masks.contains { $0.intersects(CGRect(x: 294, y: 257, width: 150, height: 19)) })
     }
 
+    @Test(arguments: [(1, false), (2, true)])
+    func readReceiptBesideABubbleWithoutAnAvatar(scale: Int, dark: Bool) throws {
+        let factor = CGFloat(scale)
+        let pixels = CGAffineTransform(scaleX: factor, y: factor)
+        let status = dark ? "已读" : "Read"
+        let ink: CGFloat = dark ? 0.93 : 0.07
+        let contact = CGRect(x: 18, y: 28, width: 66, height: 66)
+        let name = CGRect(x: 101, y: 30, width: 60, height: 21)
+        let preview = CGRect(x: 101, y: 72, width: 108, height: 18)
+        let sender = CGRect(x: 356, y: 76, width: 70, height: 70)
+        let title = CGRect(x: 705, y: 20, width: 70, height: 26)
+        let incoming = CGRect(x: 465, y: 104, width: 68, height: 23)
+        let email = CGRect(x: 465, y: 165, width: 176, height: 23)
+        enum Detail: String {
+            case read, time, expandedOCR, missedBody, blankBody, missedStatus, otherStatus, stripes, dot, ribbon
+            case nickname, missedName, clockAbove, face, badge, fineBorder, labelBubble
+        }
+        let scenes: [[Detail]] = [
+            [.read], [.time],
+            [.read, .expandedOCR, .missedBody, .blankBody, .missedStatus, .otherStatus, .stripes, .dot],
+            [.read, .ribbon, .nickname, .missedName, .clockAbove, .face, .badge, .fineBorder, .labelBubble]
+        ]
+        for rows in scenes {
+            let height = 196 + 117 * rows.count
+            let c = try #require(CGContext(data: nil, width: 1140 * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(c.height))
+            c.scaleBy(x: factor, y: -factor)
+            var fragments = [SensitiveTextBounds.Fragment]()
+            func fill(_ box: CGRect, _ gray: CGFloat, radius: CGFloat = 0) {
+                c.setFillColor(gray: gray, alpha: 1)
+                c.addPath(CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                c.fillPath()
+            }
+            func text(_ value: String?, _ box: CGRect, _ gray: CGFloat, count: Int = 4, pad: CGFloat = 0) {
+                let step = box.width / CGFloat(count)
+                for i in 0..<count {
+                    fill(CGRect(x: box.minX + CGFloat(i) * step + 1, y: box.minY,
+                                width: step - 3, height: box.height), gray)
+                }
+                if let value {
+                    let frame = box.insetBy(dx: -pad, dy: -pad).applying(pixels)
+                    fragments.append(.init(text: value, frame: frame) { _ in frame })
+                }
+            }
+            fill(CGRect(x: 0, y: 0, width: 1140, height: height), dark ? 0.12 : 0.95)
+            fill(CGRect(x: 0, y: 0, width: 340, height: height), dark ? 0.18 : 0.85)
+            fill(contact, 0.66, radius: 10)
+            fill(sender, ink, radius: 10)
+            fill(CGRect(x: 445, y: 81, width: 305, height: 72), ink, radius: 10)
+            // The exact receipt word can also be a contact, a name or a message.
+            for label in [name, preview, title] { text(status, label, ink) }
+            text(status, incoming, 1 - ink)
+            text("demo@example.org", email, ink)
+
+            var masked = [contact, name, sender, title, email], clear = [preview, incoming]
+            var faces = [CGRect]()
+            for (row, detail) in rows.enumerated() {
+                let box = CGRect(x: 1036, y: 200 + row * 117, width: 88, height: 74)
+                let body = CGRect(x: 1059, y: box.minY + 25, width: 32, height: 22)
+                let mark = CGRect(x: 979, y: box.minY + 45, width: 48, height: 18)
+                fill(box, 0.6, radius: 11)
+                // These details are too thin to survive the contour filter.
+                if detail == .stripes || detail == .ribbon {
+                    let inset = detail == .stripes ? box.insetBy(dx: 14, dy: 3) : box.insetBy(dx: 0, dy: 21)
+                    let stripe = CGRect(x: inset.minX, y: inset.minY, width: inset.width, height: 1 / factor)
+                    fill(stripe, 0.92)
+                    fill(stripe.offsetBy(dx: 0, dy: inset.height - stripe.height), 0.92)
+                }
+                if detail == .dot {
+                    let size = 2 / factor
+                    let dot = CGRect(x: box.maxX - size - 16, y: box.minY + 16, width: size, height: size)
+                    fill(dot, 0.92, radius: size / 2)
+                }
+                if detail == .fineBorder {
+                    // A one-pixel frame can disappear when contours are downsampled.
+                    let inset = 1 / factor
+                    fill(box.insetBy(dx: inset, dy: inset), 0.3, radius: 11 - inset)
+                }
+                if detail == .badge { fill(CGRect(x: 1113, y: box.minY + 1, width: 8, height: 8), 0.83, radius: 4) }
+                if detail == .labelBubble { fill(mark.insetBy(dx: -1, dy: -1), 0.75, radius: 5) }
+                if detail == .face { faces.append(body.applying(pixels)) }
+                let value = detail == .time ? "10:11" : status
+                let label = detail == .otherStatus ? "read" : value
+                let pad: CGFloat = [.expandedOCR, .labelBubble].contains(detail) ? 1 : 0
+                let word = detail == .blankBody ? " " : "OK"
+                text(detail == .missedBody ? nil : word, body, 1 - ink, count: 2)
+                text(detail == .missedStatus ? nil : label, mark, 0.52, pad: pad)
+                if [.nickname, .missedName, .clockAbove].contains(detail) {
+                    let upper = mark.offsetBy(dx: 0, dy: -42)
+                    let nickname = detail == .clockAbove ? "10:11" : status
+                    text(detail == .missedName ? nil : nickname, upper, ink)
+                    if detail != .clockAbove { masked.append(upper) }
+                }
+                if [.read, .time, .expandedOCR].contains(detail) {
+                    clear += [box, mark]
+                } else {
+                    masked.append(box)
+                }
+            }
+            let times = fragments.filter { PrivacyScan.chatTimeSuffix($0.text) != nil }.map(\.frame)
+            let image = try #require(c.makeImage())
+            let regions = try PrivacyScan.regions(in: image, fragments: fragments, times: times,
+                                                  facesAndCodes: faces, reread: { [] })
+            let points = CGAffineTransform(scaleX: 1140, y: CGFloat(height))
+            let masks = regions.map { $0.applying(points) }
+            let scene = rows.map(\.rawValue).joined(separator: ", ")
+            for target in masked { #expect(masks.contains { $0.contains(target) }, "\(scene) \(target)") }
+            for target in clear { #expect(!masks.contains { $0.intersects(target) }, "\(scene) \(target)") }
+        }
+    }
+
     @Test func timeDoesNotTurnAnIsolatedReplyIntoAnAvatar() {
         for value in ["01:17", "9：08", "Yesterday 20:17", "下午 1:07", "9:30 PM", "•10:35"] {
             #expect(PrivacyScan.chatTimeSuffix(value) == value.startIndex..<value.endIndex)
