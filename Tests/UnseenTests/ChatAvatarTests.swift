@@ -86,6 +86,904 @@ struct ChatAvatarTests {
         #expect(regions.first?.contains(avatar) == true)
     }
 
+    @Test(arguments: [true, false])
+    func singleRowIsNotAWindowFrame(incoming: Bool) throws {
+        // The center scan line crosses the message. Its top and bottom
+        // edges are equally far from the crop, but do not span the window.
+        func check(width: Int, bubble: Int, gap: Int = 14, inset: Int = 4, scale: Int = 1,
+                   slope: Int = 1, plateau: Int? = nil, horizontal: Bool = false, tinted: Bool = false) throws {
+            let height = 44 + 2 * inset
+            let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+            c.concatenate(pixels)
+            let avatar = CGRect(x: incoming ? 16 : width - 60, y: inset, width: 44, height: 44)
+            let start = incoming ? 60 + gap : width - 60 - gap - bubble
+            let message = CGRect(x: start, y: inset, width: bubble, height: 44)
+            for y in 0..<height {
+                let fade = slope * min(y, height - 1 - y, plateau ?? height)
+                let gray = tinted ? 0.2 + min(0.5, CGFloat(fade) / 140) : 0.3
+                c.setFillColor(gray: gray, alpha: CGFloat(50 + fade) / 255)
+                c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            }
+            if horizontal {
+                let colors = [0.0, 0.08, 0.0].map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([avatar, message])
+            let image = try #require(c.makeImage())
+            let regions = PrivacyScan.chatRegions(image, lines: [])
+            #expect(regions.count == 1, "width=\(width) bubble=\(bubble)")
+            #expect(regions.first?.contains(avatar.applying(pixels)) == true)
+            #expect(!regions.contains { $0.intersects(message.applying(pixels)) })
+        }
+        // A narrow gap, a smooth fade and a plateau at the first tile
+        // can each make the row look like an unbroken window edge.
+        try check(width: 320, bubble: 120)
+        try check(width: 320, bubble: 242, gap: 2, inset: 10, slope: 0)
+        try check(width: 320, bubble: 180, inset: 4, scale: 2, slope: 4)
+        try check(width: 320, bubble: 180, inset: 10, slope: 4, plateau: 10)
+        try check(width: 320, bubble: 230, inset: 16, scale: 2, slope: 4,
+                  plateau: 17, horizontal: true, tinted: true)
+        try check(width: 800, bubble: 670, horizontal: true)
+        try check(width: 1200, bubble: 1070, inset: 8, scale: 2, slope: 0)
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func faintRowOnAShadedBackground(incoming: Bool, scale: Int) throws {
+        // These tiles have only a few levels of opacity contrast. Their
+        // vertical edges, including the space between them, are still visible.
+        func check(inset: Int, slope: Int, opacity: CGFloat) throws {
+            let height = 44 + 2 * inset
+            let avatar = CGRect(x: incoming ? inset : 276 - inset, y: inset, width: 44, height: 44)
+            let reply = CGRect(x: incoming ? inset + 58 : inset, y: inset, width: 262 - 2 * inset, height: 44)
+            try checkShadedRow(width: 320, height: height, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.97, opacity: opacity, shade: 0.14, margin: 20) { y in
+                let fade = CGFloat(slope * min(y, height - 1 - y, inset + 1))
+                return (0.2 + min(0.5, fade / 140), (50 + fade) / 255)
+            }
+        }
+        try check(inset: 8, slope: 4, opacity: 0.1)
+        if !incoming && scale == 2 { try check(inset: 14, slope: 5, opacity: 0.05) }
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func gapOutsideTheMiddleStrip(incoming: Bool, scale: Int) throws {
+        // The space next to the avatar can be wholly outside the center
+        // strip, or straddle the cutoff with just one edge inside it.
+        func check(width: Int, inset: Int, tileWidth: Int, tileHeight: Int, gap: Int,
+                   base: Int, slope: Int, shade: CGFloat, opacity: CGFloat, radius: CGFloat = 0) throws {
+            let height = tileHeight + 2 * inset
+            let offset = tileWidth + gap
+            let avatar = CGRect(x: incoming ? inset : width - inset - tileWidth,
+                                y: inset, width: tileWidth, height: tileHeight)
+            let reply = CGRect(x: incoming ? inset + offset : inset, y: inset,
+                               width: width - inset * 2 - offset, height: tileHeight)
+            let gray: CGFloat = opacity == 1 ? 0.8 : 0.97
+            try checkShadedRow(width: width, height: height, scale: scale, avatar: avatar, reply: reply,
+                               gray: gray, opacity: opacity, shade: shade, margin: inset, radius: radius) { y in
+                let fade = slope * min(y, height - 1 - y, inset + 1)
+                return (0.3, CGFloat(base + fade) / 255)
+            }
+        }
+
+        if incoming {
+            for opacity in [1.0, 0.06, 0.08] {
+                try check(width: 240, inset: 10, tileWidth: 8, tileHeight: 44, gap: 4,
+                          base: 50, slope: 4, shade: 0.1, opacity: opacity)
+            }
+        }
+        // The edge of a rounded portrait shifts toward the message a
+        // few pixels below its top. Retain the gap in either orientation.
+        for radius: CGFloat in [0, 6, 12] {
+            try check(width: 320, inset: 38, tileWidth: 24, tileHeight: 24, gap: 2,
+                      base: 32, slope: 2, shade: 0.09, opacity: 1, radius: radius)
+        }
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func roundPortraitBesideAnOffsetReply(incoming: Bool, scale: Int) throws {
+        // The interior of a circle is not another gap. Its curved rim
+        // can cross the same column twice near the side of the crop.
+        let avatar = CGRect(x: incoming ? 4 : 292, y: 9, width: 24, height: 24)
+        let reply = CGRect(x: incoming ? 31 : 4, y: 10, width: 285, height: 24)
+        try checkShadedRow(width: 320, height: 40, scale: scale, avatar: avatar, reply: reply,
+                           gray: 0.97, opacity: 1, shade: 0.12, margin: 4, radius: 12) { _ in
+            (0.18, 50.0 / 255)
+        }
+    }
+
+    @Test(arguments: [true, false], [1, 2])
+    func neighbouringTextBesideASingleReply(incoming: Bool, scale: Int) throws {
+        // A timestamp adds a second gap. Fragments from adjacent rows
+        // can also reach the crop on either side of the relevant gap.
+        let avatar = CGRect(x: incoming ? 38 : 258, y: 38, width: 24, height: 24)
+        func check(replyWidth: Int, marks: [CGRect], otherAvatar: CGRect? = nil) throws {
+            let reply = CGRect(x: incoming ? 64 : 256 - replyWidth, y: 38, width: replyWidth, height: 24)
+            try checkShadedRow(width: 320, height: 100, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.8, opacity: 1, shade: 0.09, margin: 38, marks: marks, otherAvatar: otherAvatar) { y in
+                (0.3, CGFloat(32 + 2 * min(y, 99 - y, 39)) / 255)
+            }
+        }
+        for x in [100, incoming ? 62 : 256] {
+            for height in [3, 10, 16] {
+                let mark = CGRect(x: x, y: 0, width: 10, height: height)
+                try check(replyWidth: 218, marks: [mark, mark.offsetBy(dx: 0, dy: 100 - mark.height)])
+            }
+        }
+        // Both quarter points can hit ink at the same height without
+        // an actual horizontal line connecting the two words.
+        let fragments = [
+            CGRect(x: incoming ? 62 : 234, y: 0, width: 24, height: 10),
+            CGRect(x: incoming ? 235 : 69, y: 0, width: 16, height: 10)
+        ]
+        try check(replyWidth: 218, marks: fragments)
+        try check(replyWidth: 218, marks: fragments + fragments.map { $0.offsetBy(dx: 0, dy: 90) })
+        for height in [6, 10] {
+            let time = CGRect(x: incoming ? 266 : 38, y: 50 - height / 2, width: 16, height: height)
+            try check(replyWidth: 180, marks: [time])
+            let tail = CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 13)
+            try check(replyWidth: 150, marks: [time], otherAvatar: tail)
+        }
+    }
+
+    @Test(arguments: [1, 2])
+    func openColumnBetweenOffsetTiles(scale: Int) throws {
+        // The reply is offset one point from the visible part of the portrait.
+        // A clear column still separates them all the way across the crop.
+        let avatar = CGRect(x: 8, y: 8, width: 16, height: 32)
+        let reply = CGRect(x: 27, y: 7, width: 285, height: 32)
+        let word = reply.insetBy(dx: reply.width * 0.3, dy: reply.height * 0.3)
+        for text in [nil, word] {
+            try checkShadedRow(width: 320, height: 48, scale: scale, avatar: avatar, reply: reply,
+                               gray: 0.97, opacity: 0.2, shade: 0.05, margin: 8, text: text) { y in
+                (0.3, CGFloat(50 + 4 * min(y, 47 - y, 9)) / 255)
+            }
+        }
+    }
+
+    private func checkShadedRow(width: Int, height: Int, scale: Int, avatar: CGRect, reply: CGRect,
+                                gray: CGFloat, opacity: CGFloat, shade: CGFloat, margin: Int, radius: CGFloat = 0,
+                                text: CGRect? = nil, marks: [CGRect] = [], otherAvatar: CGRect? = nil,
+                                background: (Int) -> (gray: CGFloat, alpha: CGFloat)) throws {
+        let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+        c.concatenate(pixels)
+        for y in 0..<height {
+            let color = background(y)
+            c.setFillColor(gray: color.gray, alpha: color.alpha)
+            c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+        }
+        let colors = [0, shade, shade, 0].map { CGColor(gray: 0.3, alpha: $0) }
+        let stop = CGFloat(margin) / CGFloat(width)
+        let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray,
+                                           locations: [0, stop, 1 - stop, 1]))
+        c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+        c.setFillColor(gray: gray, alpha: opacity)
+        if radius > 0 {
+            c.addPath(CGPath(roundedRect: avatar, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            c.fillPath()
+            c.fill(reply)
+        } else {
+            c.fill([avatar, reply])
+        }
+        if !marks.isEmpty { c.fill(marks) }
+        if let otherAvatar { c.fill(otherAvatar) }
+        func imageRect(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: 0, dy: CGFloat(height) - 2 * rect.midY).applying(pixels)
+        }
+        var labels = [CGRect]()
+        if let text {
+            c.setFillColor(gray: 0.05, alpha: 0.85)
+            c.fill(text)
+            labels.append(imageRect(text))
+        }
+        let portraits = [avatar, otherAvatar].compactMap { $0 }.map(imageRect)
+        try checkPortraits(in: c, avatars: portraits, reply: imageRect(reply), lines: labels)
+    }
+
+    @Test(arguments: [1, 2])
+    func portraitBesideATallMargin(scale: Int) throws {
+        // Just beyond a quarter of the crop, top and bottom margins can
+        // both escape the center scan. The side edges stop at the row.
+        for (width, side, tile, inset) in [(240, 44, 5, 23), (320, 68, 8, 35)] {
+            let height = side + 2 * inset
+            let c = try #require(CGContext(data: nil, width: width * scale, height: height * scale,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let pixels = CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))
+            c.concatenate(pixels)
+            let avatar = CGRect(x: 16, y: inset, width: tile, height: side)
+            let start = 16 + tile + 4
+            let reply = CGRect(x: start, y: inset, width: width - start - 16, height: side)
+            for slope in [1, 3] {
+                func check(_ marks: [CGRect], beside bubble: CGRect? = nil, mirror: Bool = true) throws {
+                    let message = bubble ?? reply
+                    c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    for x in 0..<width {
+                        let fade = slope * min(16, x, width - 1 - x)
+                        c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                        c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                    }
+                    c.setFillColor(gray: 0.8, alpha: 1)
+                    let mirrored = mirror ? marks.map { $0.offsetBy(dx: 0, dy: CGFloat(height) - 2 * $0.midY) } : []
+                    c.fill([avatar, message] + marks + mirrored)
+                    try checkPortraits(in: c, avatars: [avatar.applying(pixels)], reply: message.applying(pixels))
+                }
+                try check([])
+                // A badge can cross the middle of a gap without joining
+                // the two tiles. A shorter reply on a neighbouring row
+                // can also leave a second segment of the portrait edge.
+                let widerGap = CGRect(x: reply.minX + 10, y: reply.minY,
+                                      width: reply.width - 10, height: reply.height)
+                try check([CGRect(x: avatar.maxX + 4, y: avatar.minY + 1, width: 6, height: 5)], beside: widerGap)
+                try check([CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 13),
+                           CGRect(x: widerGap.minX, y: 0, width: widerGap.width, height: 4)], beside: widerGap)
+                if tile == 5 {
+                    // A timestamp restores the opposite margin even when
+                    // the reply does not cross the middle half of the row.
+                    let short = CGRect(x: 35, y: 23, width: 105, height: 44)
+                    let stamp = CGRect(x: 212, y: 40, width: 12, height: 10)
+                    let tail = CGRect(x: 16, y: 0, width: 5, height: 13)
+                    try check([tail, stamp], beside: short)
+                    // An isolated stroke can briefly align with the far
+                    // margin. It still does not form a continuous pane.
+                    for x in [167, 218] {
+                        let stroke = CGRect(x: x, y: 10, width: 6, height: 14)
+                        try check([tail, stamp, stroke], beside: short, mirror: false)
+                    }
+                }
+                try check([CGRect(x: 100, y: 0, width: 10, height: 3)])
+                // A second word can line up with the avatar, its gap
+                // or the reply, while the first covers the middle column.
+                let middle = CGRect(x: width / 2 - 5, y: 0, width: 10, height: 12)
+                for edge in [avatar.maxX - 10, avatar.maxX, reply.minX] {
+                    try check([middle, CGRect(x: edge, y: 0, width: 10, height: 12)])
+                }
+            }
+        }
+    }
+
+    private func checkPortraits(in c: CGContext, avatars: [CGRect], reply: CGRect, lines: [CGRect] = []) throws {
+        let image = try #require(c.makeImage())
+        let regions = PrivacyScan.chatRegions(image, lines: lines)
+        #expect(regions.count == avatars.count)
+        for avatar in avatars {
+            #expect(regions.contains { $0.contains(avatar) })
+        }
+        #expect(!regions.contains { $0.intersects(reply) })
+    }
+
+    @Test(arguments: [true, false])
+    func narrowGapBesideAnOffsetBubble(incoming: Bool) throws {
+        // The edge of a tall bubble can resemble a window border. A small
+        // timestamp opposite the avatar can even suggest symmetric margins.
+        func check(height: Int, top: Int, radius: CGFloat, bubble: CGRect, stamp: Bool = false) throws {
+            let c = try #require(CGContext(data: nil, width: 1760, height: height * 2, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(height * 2))
+            c.scaleBy(x: 2, y: -2)
+            func gradient(_ alphas: [CGFloat], to end: CGPoint) throws {
+                let colors = alphas.map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: end, options: [.drawsAfterEndLocation])
+            }
+            try gradient([0.09, 0.22, 0.09], to: CGPoint(x: 0, y: height))
+            if stamp { try gradient([0, 0.06, 0], to: CGPoint(x: 880, y: 0)) }
+            let avatar = CGRect(x: incoming ? 16 : 820, y: top, width: 44, height: 44)
+            let message = incoming ? bubble : bubble.offsetBy(dx: 880 - bubble.maxX - bubble.minX, dy: 0)
+            for (box, corner, gray) in [(avatar, radius, 0.8), (message, 11, 0.58)] {
+                c.setFillColor(gray: gray, alpha: 1)
+                c.addPath(CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil))
+                c.fillPath()
+            }
+            let time = CGRect(x: incoming ? 852 : 16, y: height / 2 - 6, width: 12, height: 12)
+            if stamp {
+                c.setFillColor(gray: 0.55, alpha: 1)
+                c.fill(time)
+            }
+            let image = try #require(c.makeImage())
+            let pixels = CGAffineTransform(scaleX: 2, y: 2)
+            let word = CGRect(x: message.minX + 14, y: message.midY - 9, width: 90, height: 18)
+            for ocr in [false, true] {
+                let times = stamp && ocr ? [time.applying(pixels)] : []
+                let lines = ocr ? [word.applying(pixels)] + times : []
+                let regions = PrivacyScan.chatRegions(image, lines: lines, times: times)
+                #expect(regions.contains { $0.contains(avatar.applying(pixels).insetBy(dx: 1, dy: 1)) },
+                        "height=\(height) ocr=\(ocr)")
+                #expect(!regions.contains { $0.intersects(message.applying(pixels)) })
+                if stamp { #expect(!regions.contains { $0.intersects(time.applying(pixels)) }) }
+            }
+        }
+        try check(height: 90, top: 26, radius: 12, bubble: CGRect(x: 70, y: 20, width: 420, height: 60))
+        try check(height: 108, top: 6, radius: 12, bubble: CGRect(x: 70, y: 6, width: 420, height: 86))
+        try check(height: 68, top: 8, radius: 9, bubble: CGRect(x: 72, y: 8, width: 280, height: 52), stamp: true)
+    }
+
+    @Test(arguments: [true, false])
+    func croppedPortraitOutsideTheMiddleOfAShortRow(incoming: Bool) throws {
+        func check(width: Int, height: Int, face: CGRect, message: CGRect,
+                   horizontal: Bool = false, vertical: Bool = false, panel: CGFloat? = nil,
+                   shadow: Bool = false, opacity: CGFloat = 1) throws {
+            let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.translateBy(x: 0, y: CGFloat(height))
+            c.scaleBy(x: 1, y: -1)
+            if shadow {
+                for y in 0..<height {
+                    let fade = min(3, y, height - 1 - y)
+                    c.setFillColor(gray: 0, alpha: CGFloat(30 + fade) / 255)
+                    c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+                }
+            } else {
+                for x in 0..<width {
+                    let fade = horizontal ? min(x, width - 1 - x) / 4 : 0
+                    c.setFillColor(gray: 0.3, alpha: CGFloat(50 + fade) / 255)
+                    c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+                }
+            }
+            if vertical {
+                let colors = [0, 0.08, 0].map { CGColor(gray: 0.3, alpha: $0) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+            }
+            if let panel {
+                c.setFillColor(gray: 0.5, alpha: panel)
+                c.fill(CGRect(x: 0, y: (height - 48) / 2, width: width, height: 48))
+            }
+            func placed(_ box: CGRect) -> CGRect {
+                incoming ? box : box.offsetBy(dx: CGFloat(width) - box.maxX - box.minX, dy: 0)
+            }
+            let avatar = placed(face), bubble = placed(message)
+            c.setFillColor(gray: 0.8, alpha: opacity)
+            c.fill([avatar, bubble])
+            let image = try #require(c.makeImage())
+            let word = placed(CGRect(x: message.minX + 11, y: message.midY - 7, width: 30, height: 14))
+            for lines in [[], [word]] {
+                let masks = PrivacyScan.chatRegions(image, lines: lines)
+                #expect(masks.contains { $0.contains(avatar.insetBy(dx: 1, dy: 1)) },
+                        "avatar=\(avatar) bubble=\(bubble) lines=\(lines.count)")
+                #expect(!masks.contains { $0.intersects(bubble) })
+            }
+        }
+        // The middle scan crosses only the message, missing the portrait.
+        let shifted = CGRect(x: 16, y: 2, width: 44, height: 44)
+        try check(width: 320, height: 96, face: shifted,
+                  message: CGRect(x: 70, y: 24, width: 230, height: 48), horizontal: true)
+        try check(width: 320, height: 96, face: shifted,
+                  message: CGRect(x: 70, y: 24, width: 180, height: 48), horizontal: true, vertical: true)
+        // Only eight pixels remain. The four-pixel gap is near the crop edge.
+        for vertical in [false, true] {
+            try check(width: 240, height: 64, face: CGRect(x: 0, y: 10, width: 8, height: 44),
+                      message: CGRect(x: 12, y: 10, width: 212, height: 44), vertical: vertical)
+        }
+        try check(width: 240, height: 96, face: CGRect(x: 0, y: 2, width: 8, height: 44),
+                  message: CGRect(x: 12, y: 24, width: 212, height: 48), horizontal: true, vertical: true)
+        // A real pane can be barely taller than its contents.
+        // Keep the avatar even when the panel is translucent enough
+        // to resemble the shadow along a rounded corner.
+        for alpha: CGFloat in [0.25, 0.32, 0.36, 0.8] {
+            try check(width: 320, height: 64, face: CGRect(x: 16, y: 10, width: 44, height: 44),
+                      message: CGRect(x: 72, y: 10, width: 120, height: 44), panel: alpha)
+        }
+        try check(width: 320, height: 60, face: CGRect(x: 16, y: 7, width: 46, height: 46),
+                  message: CGRect(x: 74, y: 7, width: 120, height: 46), panel: 0.8, shadow: true)
+        // Neither the image edge nor the center ray has to cross the portrait.
+        try check(width: 240, height: 80, face: CGRect(x: 1, y: 18, width: 12, height: 44),
+                  message: CGRect(x: 17, y: 18, width: 205, height: 44))
+        try check(width: 240, height: 64, face: CGRect(x: 2, y: 10, width: 8, height: 44),
+                  message: CGRect(x: 14, y: 10, width: 212, height: 44))
+        try check(width: 480, height: 96, face: CGRect(x: 60, y: 2, width: 44, height: 44),
+                  message: CGRect(x: 110, y: 24, width: 350, height: 48), horizontal: true)
+        // With translucent content a drop in alpha still reveals the gap.
+        for y in [20, 24] {
+            try check(width: 240, height: 96, face: CGRect(x: 0, y: 0, width: 8, height: 44),
+                      message: CGRect(x: 12, y: y, width: 212, height: 48),
+                      horizontal: true, vertical: true, opacity: 0.2)
+        }
+    }
+
+    @Test func croppedPortraitOnTheFirstColumnInsideTheFrame() throws {
+        // The translucent pane has one flat column separating
+        // its sharp border from the last five pixels of the portrait.
+        let width = 800, height = 320
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        func draw(_ tiles: [CGRect], inset: Int = 16, highlight: CGRect? = nil) {
+            c.setFillColor(gray: 0.3, alpha: 82.0 / 255)
+            c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            if let highlight {
+                c.setFillColor(gray: 0.3, alpha: 140.0 / 255)
+                c.fill(highlight)
+            }
+            for d in 0..<inset {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(32 + 2 * d) / 255)
+                c.fill(CGRect(x: d, y: 0, width: 1, height: height))
+                c.fill(CGRect(x: width - 1 - d, y: 0, width: 1, height: height))
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(tiles)
+        }
+        for inset in [4, 16] {
+            let x = inset + 1
+            for incoming in [true, false] {
+                let face = CGRect(x: incoming ? x : width - x - 5, y: 20, width: 5, height: 44)
+                let reply = CGRect(x: incoming ? x + 19 : width - x - 145, y: 20, width: 126, height: 44)
+                // A selected row can differ in opacity from the pane's middle.
+                for stripe in [nil, CGRect(x: 0, y: 18, width: width, height: 48)] {
+                    draw([face, reply], inset: inset, highlight: stripe)
+                    try checkPortraits(in: c, avatars: [face], reply: reply)
+                }
+            }
+        }
+        let first = CGRect(x: 17, y: 20, width: 5, height: 44)
+        let faces = [first, first.offsetBy(dx: 0, dy: 225)]
+        draw(faces)
+        checkContactMasks(in: try #require(c.makeImage()), faces: faces)
+        // The name and preview remain visible when all three horizontal
+        // probes through the pane would hit a portrait.
+        let rows = [60, 140, 220].map { CGRect(x: 17, y: $0, width: 5, height: 44) }
+        draw(rows)
+        checkContactMasks(in: try #require(c.makeImage()), faces: rows)
+        let short = try #require(c.makeImage()?.cropping(to: CGRect(x: 0, y: 44, width: width, height: 76)))
+        checkContactMasks(in: short, faces: [rows[0].offsetBy(dx: 0, dy: -44)])
+    }
+
+    @Test func croppedContactOnAGradualFade() throws {
+        // Both margins appear equal at the portrait. A two-pixel gradient
+        // is enough to suggest a frame even without a sharp border.
+        let width = 800, height = 320
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        // Keep each individual step below the edge threshold, even
+        // when the rate changes next to the portrait.
+        for (inset, step, rise, last) in [(1, 4, 4, 4), (2, 4, 7, 3), (2, 4, 3, 7), (3, 6, 6, 6), (8, 4, 4, 4)] {
+            for x in 0..<width {
+                let depth = x < width - inset ? x : width - 1 - x
+                let alpha = 32 + step * min(depth, inset - 1)
+                    + (depth >= inset ? rise : 0) + (depth > inset ? last : 0)
+                c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
+                c.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
+            let face = CGRect(x: inset, y: 140, width: 5, height: 44)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            let image = try #require(c.makeImage())
+            // At eight pixels from the left only the short crop
+            // has enough evidence to treat the edge as a divider.
+            if inset < 8 { checkContactMasks(in: image, faces: [face]) }
+            let crop = try #require(image.cropping(to: CGRect(x: 0, y: 122, width: width, height: 80)))
+            checkContactMasks(in: crop, faces: [face.offsetBy(dx: 0, dy: -122)])
+            if inset == 2 && rise == 7 {
+                // One additional alpha level makes an isolated
+                // pixel pass the edge threshold above the portrait.
+                c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+                c.fill(CGRect(x: 2, y: 5, width: 1, height: 1))
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                // A horizontal edge alone cannot establish the two sides.
+                c.clear(CGRect(x: 2, y: 0, width: width - 4, height: 2))
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                c.clear(CGRect(x: 2, y: height - 2, width: width - 4, height: 2))
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            }
+        }
+    }
+
+    @Test func isolatedStepsDoNotEstablishAWindowCorner() throws {
+        let width = 800, height = 320
+        let face = CGRect(x: 2, y: 140, width: 5, height: 44)
+        for vertical in [false, true] {
+            let c = try gradientPane(width: width, height: height) { x, y in
+                let base = [32, 36, 43, 46][min(3, x)]
+                return base + (vertical ? 2 * min(y, 6) : 0)
+            }
+            func mark(_ x: Int, _ y: Int, _ alpha: Int) {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
+                c.fill(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+            // A sharp edge at the far side lines up with the portrait.
+            for y in 0..<height {
+                mark(width - 3, y, 46 + (vertical ? 2 * min(y, height - 1 - y, 6) : 0))
+            }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            if vertical {
+                // A local dip followed by a rise moves the detectable
+                // edge outward by one column without a horizontal frame.
+                mark(2, 6, 50)
+                mark(2, 7, 56)
+            } else {
+                // One pixel at the portrait can look like a turn.
+                mark(3, 139, 52)
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                mark(3, 139, 46)
+                // A pair of specks can make the same turn far away.
+                mark(2, 5, 44)
+                mark(3, 6, 52)
+            }
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            c.clear(CGRect(x: 2, y: 0, width: width - 4, height: 2))
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test func horizontalMarksAtApparentTurn() throws {
+        let width = 800, height = 320
+        let face = CGRect(x: 2, y: 140, width: 5, height: 44)
+        for mode in 0...3 {
+            let c = try gradientPane(width: width, height: height) { x, y in
+                [32, 36, 43, 46][min(3, x)] + (mode == 0 && y < 4 ? 12 : 0)
+            }
+            func mark(_ x: Int, _ y: Int, _ alpha: Int, width: Int = 1) {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(alpha) / 255)
+                c.fill(CGRect(x: x, y: y, width: width, height: 1))
+            }
+            for y in 0..<height { mark(width - 3, y, 46) }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            if mode == 3 {
+                // A translucent title bar can turn inward by a pixel
+                // without being connected to the portrait below.
+                mark(3, 5, 60, width: 794)
+                for y in 6..<18 { mark(2, y, 60, width: 795) }
+                checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+                continue
+            }
+            if mode == 1 { mark(5, 3, 60, width: 496) }
+            if mode == 2 {
+                mark(6, 3, 60)
+                mark(400, 1, 60)
+            }
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+            mark(2, 5, 38)
+            mark(2, 6, 44)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test(arguments: [2, 8])
+    func headerDoesNotTouchCroppedPortrait(inset: Int) throws {
+        let width = 320, height = 54, base = 32 + (inset + 1) * 4
+        let face = CGRect(x: inset, y: 10, width: 5, height: 44)
+        let fullWidth = inset == 8
+        let c = try gradientPane(width: width, height: height) { x, _ in
+            32 + min(inset + 1, x) * 4
+        }
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+        c.fill(CGRect(x: width - inset - 1, y: 0, width: 1, height: height))
+        // Two rows of background separate the header and portrait.
+        // The portrait itself runs all the way to the bottom cut.
+        if fullWidth {
+            for y in 0..<8 {
+                c.setFillColor(gray: 0.3, alpha: CGFloat(base + 6 + y) / 255)
+                c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            }
+        } else {
+            c.setFillColor(gray: 0.3, alpha: CGFloat(base + 14) / 255)
+            c.fill(CGRect(x: inset + 1, y: 0, width: width - inset * 2 - 1, height: 8))
+        }
+        if fullWidth {
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([CGRect(x: inset + 19, y: 13, width: 84, height: 14),
+                    CGRect(x: inset + 19, y: 40, width: 110, height: 12)])
+        }
+        // A rounded end shifts the vertical edge one or two pixels inward.
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+        c.fill(face)
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+        c.fill(CGRect(x: inset, y: 10, width: 1, height: 44))
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.addPath(CGPath(roundedRect: face, cornerWidth: 2, cornerHeight: 4, transform: nil))
+        c.fillPath()
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        c.fill(face)
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        // The outline can cross a stripe horizontally, with no
+        // vertical edge or just a single pixel of ink on that row.
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+        c.fill(CGRect(x: inset, y: 30, width: 1, height: 1))
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+        c.fill(CGRect(x: inset + 1, y: 30, width: 4, height: 1))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(CGRect(x: inset + 3, y: 30, width: 1, height: 1))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        for dx in 0..<5 {
+            c.setFillColor(gray: 0.3, alpha: CGFloat(base - 2 + dx * 6) / 255)
+            c.fill(CGRect(x: inset + dx, y: 30, width: 1, height: 1))
+        }
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(face)
+        // The crop can leave only the last pixel of the first row.
+        for dx in 0..<4 {
+            c.setFillColor(gray: 0.3, alpha: CGFloat(dx == 0 ? base - 4 : base) / 255)
+            c.fill(CGRect(x: inset + dx, y: 10, width: 1, height: 1))
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(face)
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+        c.fill([CGRect(x: inset, y: 10, width: 1, height: 1),
+                CGRect(x: inset, y: 53, width: 1, height: 1)])
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        // A distinct stroke along the tile makes two parallel edges.
+        c.setFillColor(gray: 0.6, alpha: 1)
+        c.fill(CGRect(x: inset, y: 10, width: 1, height: 44))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base - 4) / 255)
+        c.fill(CGRect(x: inset, y: 27, width: 1, height: 1))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        // Here only the outline remains visible across the stripe.
+        c.setFillColor(gray: 0.3, alpha: CGFloat(base) / 255)
+        c.fill(CGRect(x: inset + 1, y: 29, width: 4, height: 6))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        for opacity in [255, 100] {
+            c.setFillColor(gray: 0.6, alpha: CGFloat(opacity) / 255)
+            c.fill(CGRect(x: inset, y: 10, width: 1, height: 44))
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test func fadedBarsAndContactsRemainSeparate() throws {
+        for paired in [false, true] {
+            let height = paired ? 72 : 57
+            let c = try gradientPane(width: 320, height: height) { x, y in
+                [32, 36, 40, 44][min(3, x)] - (x < 16 ? max(0, 8 - y) : 0)
+            }
+            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+            c.fill(CGRect(x: 317, y: 0, width: 1, height: height))
+            c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
+            c.fill(CGRect(x: 3, y: paired ? 5 : 6, width: 315, height: 1))
+            c.fill(CGRect(x: 2, y: paired ? 6 : 7, width: 316, height: paired ? 4 : 3))
+            if paired {
+                c.fill(CGRect(x: 2, y: 62, width: 316, height: 2))
+                c.fill(CGRect(x: 3, y: 64, width: 315, height: 1))
+            }
+            let face = CGRect(x: 2, y: paired ? 14 : 13, width: 5, height: 44)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+    }
+
+    @Test func titleAndCroppedContactsDoNotFormAFrame() throws {
+        let width = 320
+        // A row reaching the cut and a header with a one-pixel turn.
+        // Closely spaced rows can cover more than half of the column.
+        for count in [1, 4] {
+            let height = 18 + 54 * (count - 1) + 44
+            let c = try gradientPane(width: width, height: height) { x, _ in
+                [32, 36, 40, 44][min(3, x)]
+            }
+            c.setFillColor(gray: 0.3, alpha: 44.0 / 255)
+            c.fill(CGRect(x: width - 3, y: 0, width: 1, height: height))
+            c.setFillColor(gray: 0.3, alpha: 58.0 / 255)
+            c.fill(CGRect(x: 3, y: 4, width: width - 5, height: 5))
+            c.fill(CGRect(x: 2, y: 5, width: 1, height: 3))
+            let faces = (0..<count).map { CGRect(x: 2, y: 18 + $0 * 54, width: 5, height: 44) }
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(faces)
+            checkContactMasks(in: try #require(c.makeImage()), faces: faces)
+        }
+    }
+
+    @Test func offsetContactsDoNotFormOneCorner() throws {
+        // Two straight segments a column apart have a clear gap between
+        // them. Their separate ends cannot establish a window corner.
+        let c = try gradientPane(width: 320, height: 144) { x, y in
+            y == 0 ? 0 : 32 + 4 * min(x, 2)
+        }
+        c.setFillColor(gray: 0.3, alpha: 40.0 / 255)
+        c.fill(CGRect(x: 318, y: 1, width: 1, height: 142))
+        let faces = [CGRect(x: 1, y: 36, width: 5, height: 44),
+                     CGRect(x: 2, y: 92, width: 5, height: 44)]
+        let names = faces.map { CGRect(x: 20, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = faces.map { CGRect(x: 20, y: $0.minY + 30, width: 110, height: 12) }
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(faces + names + previews)
+        let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: names + previews)
+        #expect(masks.count == 4)
+        #expect((faces + names).allSatisfy { box in masks.contains { $0.contains(box) } })
+        #expect(!previews.contains { line in masks.contains { $0.intersects(line) } })
+    }
+
+    @Test func shortContactBesideTransparentInset() throws {
+        // At the portrait's column the transparent cut and the portrait
+        // can add up to 90% of a short crop without forming a divider.
+        let width = 320
+        for (height, inset, bottom) in [(52, 2, false), (54, 8, false), (51, 2, true), (51, 8, true)] {
+            let tint: CGFloat = bottom ? 0.3 : 0
+            let c = try gradientPane(width: width, height: height, gray: tint) { x, _ in
+                32 + 4 * min(x, inset + 1)
+            }
+            // The opposite margin ends with one sharp step.
+            c.setFillColor(gray: tint, alpha: CGFloat(32 + 4 * (inset + 1)) / 255)
+            c.fill(CGRect(x: width - inset - 1, y: 0, width: 1, height: height))
+            c.clear(CGRect(x: inset, y: bottom ? height - inset : 0, width: width - inset * 2, height: inset))
+            let face = CGRect(x: inset, y: bottom ? height - 45 : inset + 1, width: 5, height: 44)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill(face)
+            checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        }
+
+        // Without a matching frame, the horizontal fade at the top
+        // cannot turn the portrait below it into a full-height divider.
+        let c = try gradientPane(width: width, height: 54) { x, _ in 32 + 4 * min(x, 3) }
+        for y in 0..<8 {
+            c.setFillColor(gray: 0, alpha: CGFloat(y * 8) / 255)
+            c.fill(CGRect(x: 2, y: y, width: width - 4, height: 1))
+        }
+        let face = CGRect(x: 2, y: 10, width: 5, height: 44)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(face)
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+    }
+
+    @Test func sidebarBesideTransparentPadding() throws {
+        // The panel stops short of the image ends. Its outer divider
+        // stays visible, one pixel away from the portrait.
+        let c = try gradientPane(width: 320, height: 320) { _, _ in 0 }
+        c.setFillColor(gray: 0.3, alpha: 1)
+        c.fill(CGRect(x: 0, y: 0, width: 2, height: 320))
+        c.setFillColor(gray: 0.3, alpha: 48.0 / 255)
+        c.fill(CGRect(x: 2, y: 20, width: 318, height: 280))
+        let face = CGRect(x: 3, y: 140, width: 44, height: 44)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill([face, CGRect(x: 61, y: 143, width: 84, height: 14),
+                CGRect(x: 61, y: 170, width: 110, height: 12)])
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+        // A translucent sidebar interrupted by a matching horizontal band
+        // still has a visible divider in the transparent end margins.
+        c.setFillColor(gray: 0.3, alpha: 32.0 / 255)
+        c.fill(CGRect(x: 0, y: 0, width: 1, height: 320))
+        c.setFillColor(gray: 0.3, alpha: 36.0 / 255)
+        c.fill(CGRect(x: 1, y: 0, width: 1, height: 320))
+        c.fill(CGRect(x: 2, y: 95, width: 318, height: 16))
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
+    }
+
+    @Test func faintSeamDoesNotExtendNarrowAvatar() throws {
+        // A weak vertical edge two pixels to the left of the avatar
+        // varies with the pane's opacity. The intervening column is empty.
+        let width = 320, height = 81
+        let c = try gradientPane(width: width, height: height) { x, _ in
+            52 + 5 * min(x, 11)
+        }
+        for y in 0..<height {
+            let opacity = 80 + 2 * min(y, height - 1 - y, 16) + (y / 5) % 5
+            c.setFillColor(gray: 0.3, alpha: CGFloat(opacity) / 255)
+            c.fill(CGRect(x: 12, y: y, width: width - 24, height: 1))
+        }
+        let face = CGRect(x: 14, y: 13, width: 4, height: 40)
+        c.setBlendMode(.normal)
+        c.setFillColor(gray: 236.0 / 255, alpha: 180.0 / 255)
+        c.fill(face)
+        let name = CGRect(x: 22, y: 16, width: 68, height: 13)
+        let preview = CGRect(x: 22, y: 39, width: 108, height: 11)
+        let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: [name, preview])
+        #expect(masks.count == 2)
+        #expect(masks.contains { $0.contains(face) })
+        #expect(masks.contains { $0.contains(name) })
+        #expect(!masks.contains { $0.intersects(preview) })
+    }
+
+    private func gradientPane(width: Int, height: Int, gray: CGFloat = 0.3,
+                              alpha: (Int, Int) -> Int) throws -> CGContext {
+        let c = try #require(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.translateBy(x: 0, y: CGFloat(height))
+        c.scaleBy(x: 1, y: -1)
+        c.setBlendMode(.copy)
+        // A uniform middle and up to 16 columns of tint on each side.
+        for y in 0..<height {
+            let v = min(y, height - 1 - y, 16)
+            c.setFillColor(gray: gray, alpha: CGFloat(alpha(16, v)) / 255)
+            c.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            for x in 0..<16 {
+                c.setFillColor(gray: gray, alpha: CGFloat(alpha(x, v)) / 255)
+                c.fill([CGRect(x: x, y: y, width: 1, height: 1),
+                        CGRect(x: width - 1 - x, y: y, width: 1, height: 1)])
+            }
+        }
+        return c
+    }
+
+    @Test func contactsOnAVerticalFade() throws {
+        // The fade crosses the top of the first portrait. In the second
+        // image, trimming just the ends of the divider joins it to the face.
+        for narrow in [true, false] {
+            let c = try gradientPane(width: narrow ? 320 : 344, height: narrow ? 186 : 96) { x, y in
+                if narrow { return x < 12 ? 32 + 2 * x : 92 + 2 * y }
+                return (x < 16 ? 38 + 5 * x : 128) + 5 * y
+            }
+            let face = narrow ? CGRect(x: 15, y: 12, width: 5, height: 37)
+                              : CGRect(x: 17, y: 12, width: 44, height: 44)
+            let name = CGRect(x: face.maxX + 10, y: 15, width: 68, height: 13)
+            let preview = CGRect(x: name.minX, y: face.maxY - 14, width: 108, height: 11)
+            c.setFillColor(gray: 0.8, alpha: 1)
+            c.fill([face, name, preview])
+            let masks = PrivacyScan.chatRegions(try #require(c.makeImage()), lines: [name, preview])
+            #expect(masks.count == 2)
+            #expect(masks.contains { $0.contains(face) })
+            #expect(masks.contains { $0.contains(name) })
+            #expect(!masks.contains { $0.intersects(preview) })
+        }
+    }
+
+    @Test func twoLinesInOneBubbleAcrossAFade() throws {
+        // Splitting the bubble horizontally makes its first line look like a sender.
+        let c = try gradientPane(width: 260, height: 160) { x, y in x < 16 ? 32 + x : 64 + 5 * y }
+        let face = CGRect(x: 17, y: 1, width: 6, height: 44)
+        let bubble = CGRect(x: 33, y: 3, width: 126, height: 44)
+        let text = [CGRect(x: 41, y: 6, width: 76, height: 9), CGRect(x: 41, y: 23, width: 96, height: 9)]
+        c.setBlendMode(.normal)
+        c.setFillColor(gray: 0.8, alpha: 192.0 / 255)
+        c.fill([face, bubble])
+        c.setFillColor(gray: 0.15, alpha: 1)
+        c.fill(text)
+        for lines in [[], text] {
+            try checkPortraits(in: c, avatars: [face], reply: bubble, lines: lines)
+        }
+    }
+
+    @Test func curvedPortraitBesideTranslucentBorder() throws {
+        let c = try gradientPane(width: 480, height: 212, gray: 0.8) { x, _ in x < 4 ? 24 + 2 * x : 96 }
+        let face = CGRect(x: 431, y: 24, width: 44, height: 44)
+        let reply = CGRect(x: 291, y: 24, width: 126, height: 44)
+        c.setFillColor(gray: 0.78, alpha: 1)
+        c.addPath(CGPath(roundedRect: face, cornerWidth: 19, cornerHeight: 19, transform: nil))
+        c.fillPath()
+        c.fill(reply)
+        try checkPortraits(in: c, avatars: [face], reply: reply)
+    }
+
+    @Test func nicknameAboveBubbleMeetingSecondBorder() throws {
+        let c = try gradientPane(width: 240, height: 240) { x, _ in
+            x == 0 ? 32 : (x == 1 ? 78 : 86 + min(2, x - 2) * 4)
+        }
+        let face = CGRect(x: 5, y: 8, width: 44, height: 44)
+        let name = CGRect(x: 57, y: 10, width: 68, height: 12)
+        let bubble = CGRect(x: 57, y: 33, width: 182, height: 44)
+        let text = CGRect(x: 65, y: 48, width: 76, height: 14)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill([face, name])
+        c.addPath(CGPath(roundedRect: bubble, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        c.fillPath()
+        c.setFillColor(gray: 0.15, alpha: 1)
+        c.fill(text)
+        try checkPortraits(in: c, avatars: [face, name], reply: bubble, lines: [name, text])
+    }
+
+    private func checkContactMasks(in image: CGImage, faces: [CGRect]) {
+        let names = faces.map { CGRect(x: $0.maxX + 14, y: $0.minY + 3, width: 84, height: 14) }
+        let previews = faces.map { CGRect(x: $0.maxX + 14, y: $0.minY + 30, width: 110, height: 12) }
+        let masks = PrivacyScan.chatRegions(image, lines: names + previews)
+        #expect(masks.count == faces.count * 2)
+        for box in faces + names {
+            #expect(masks.contains { $0.contains(box) })
+        }
+        for box in previews {
+            #expect(!masks.contains { $0.intersects(box) })
+        }
+    }
+
     @Test func faintOutlineOnDarkChatBackground() throws {
         let c = try #require(CGContext(data: nil, width: 480, height: 320, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -228,10 +1126,129 @@ struct ChatAvatarTests {
                              interruptedFrame: interruptedFrame)
     }
 
+    @Test func broadShadowBandDoesNotBecomeAContact() throws {
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             interruptedFrame: true, lowerShadow: (487.5, CGColor(gray: 1, alpha: 0.63)))
+    }
+
+    @Test(arguments: [1, 2])
+    func brightShadowAboveTheFrameKeepsTheTopPortraitSeparate(scale: Int) throws {
+        // A bright pixel in a rounded corner and a faint seam at the
+        // sidebar divider can each interrupt the horizontal frame.
+        try checkCroppedList(dark: false, scale: scale, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             lowerShadow: (-17, CGColor(gray: 1, alpha: 161.0 / 255)))
+    }
+
+    @Test func shadowStripeDoesNotJoinTheBottomCornerToTheLastContact() throws {
+        // A change in the shadow just below the window and a two-pixel
+        // detail in the rounded clip together connected the entire frame.
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             lowerShadow: (661, CGColor(gray: 1, alpha: 0.55)),
+                             cornerDetail: CGRect(x: 0, y: 637, width: 2, height: 1))
+    }
+
+    @Test func faintColorBehindShadowKeepsTheLastRowSeparate() throws {
+        for (dark, scale, opacity, gray) in [(false, 1, 1.0, 0.0), (true, 2, 0.25, 1.0), (false, 2, 0.25, 1.0)] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: CGFloat(opacity),
+                                 backing: (CGFloat(gray), 1.0 / 255, 520))
+        }
+    }
+
+    @Test(arguments: [0.0, 1.0])
+    func singleShadowColumnKeepsTheOutgoingPortraitSeparate(gray: CGFloat) throws {
+        // After downscaling there is no second pixel to sample outside this frame.
+        try checkCroppedList(dark: true, scale: 2, inset: 1, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             backing: (gray, 1.0 / 255, 520))
+    }
+
+    @Test(arguments: [1, 2])
+    func wideMarginWithUniformBackingStillShowsTheWindowCorner(scale: Int) throws {
+        // These backgrounds straddle the contrast threshold of a blended
+        // edge between a translucent sidebar and the shadow.
+        for (dark, alpha) in [(true, 16), (true, 27), (true, 32), (false, 54)] {
+            try checkCroppedList(dark: dark, scale: scale, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 backing: (1, CGFloat(alpha) / 255, -56))
+        }
+    }
+
+    @Test(arguments: [217, 235])
+    func brightShadowCanStartOutsideTheWindowBorder(alpha: Int) throws {
+        // On a strong gradient both sides can reach the contrast threshold
+        // several pixels before the actual vertical borders.
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56),
+                             lowerShadow: (12, CGColor(gray: 1, alpha: CGFloat(alpha) / 255)))
+    }
+
+    @Test func darkShadowCanDimTheColorBehindIt() throws {
+        // The same dark shadow may also start partway down the window.
+        let alpha: CGFloat = 216.0 / 255
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: alpha), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56))
+        try checkCroppedList(dark: true, scale: 2, inset: 56, rounded: true,
+                             shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                             backing: (1, 32.0 / 255, -56),
+                             lowerShadow: (279, CGColor(gray: 0, alpha: alpha)))
+    }
+
+    @Test func pairedMarginsRemainAfterBothCornersAreCropped() throws {
+        for (inset, scale) in [(2, 1), (96, 2)] {
+            try checkCroppedList(dark: true, scale: scale, inset: inset, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 backing: (1, 16.0 / 255, -CGFloat(inset)))
+        }
+    }
+
+    @Test func shadowChangingColorPartwayDownTheFrame() throws {
+        // Reconstruct the two observed transitions and a tinted edge.
+        for (dark, inset, y, color) in [(true, 56, 359, CGColor(gray: 1, alpha: 161.0 / 255)),
+                                        (false, 4, 510, CGColor(gray: 0.21, alpha: 0.25)),
+                                        (true, 1, 520, CGColor(red: 0.1, green: 0.5, blue: 0.8, alpha: 0.26))] {
+            try checkCroppedList(dark: dark, scale: 2, inset: inset, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (CGFloat(y), color))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func shadowTransitionAcrossTheMiddleRow(dark: Bool) throws {
+        // A change partway through one scanline can look like an earlier
+        // window boundary. Include the transition on either side of the view.
+        for x in [CGFloat(-2.5), 1531.5] {
+            try checkCroppedList(dark: dark, scale: 2, inset: 56, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (325, CGColor(gray: 0, alpha: 0.8)), transitionX: x)
+        }
+    }
+
+    @Test func strongerShadowNearTheLastRow() throws {
+        // Both vertical edges are continuous except at the corners.
+        // Below the switch, even the shadow at the edge of the crop
+        // can be darker than the shadow halfway down the side.
+        let black = CGColor(gray: 0, alpha: 0.8)
+        let red = try #require(CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [1, 0, 0, 0.8]))
+        for (dark, y, color) in [(false, 513.5, black), (true, 527.5, black), (true, 560.5, red)] {
+            try checkCroppedList(dark: dark, scale: 2, inset: 1, rounded: true,
+                                 shadow: (offset: -4, blur: 64, alpha: 0.26), opacity: 0.25,
+                                 lowerShadow: (CGFloat(y), color))
+        }
+    }
+
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
-                                  opacity: CGFloat = 1, interruptedFrame: Bool = false) throws {
+                                  opacity: CGFloat = 1, interruptedFrame: Bool = false,
+                                  backing: (gray: CGFloat, alpha: CGFloat, y: CGFloat)? = nil,
+                                  lowerShadow: (y: CGFloat, color: CGColor)? = nil,
+                                  transitionX: CGFloat? = nil, cornerDetail: CGRect? = nil) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -243,13 +1260,51 @@ struct ChatAvatarTests {
         c.scaleBy(x: factor, y: -factor)
         let corner: CGFloat = rounded ? 22 : 0
         let outline = CGPath(roundedRect: window, cornerWidth: corner, cornerHeight: corner, transform: nil)
-        if let shadow {
+        let canvas = window.insetBy(dx: -CGFloat(inset), dy: -CGFloat(inset))
+        // Other tests draw translucent shapes concurrently. Isolate each
+        // translucent fill so its color stays constant throughout the raster.
+        func inLayer(_ draw: () -> Void) {
             c.saveGState()
-            c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur,
-                        color: CGColor(gray: 0, alpha: shadow.alpha))
-            c.addPath(outline)
-            c.fillPath()
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            c.setBlendMode(.copy)
+            draw()
+            c.endTransparencyLayer()
             c.restoreGState()
+        }
+        if let backing {
+            // With the same 1/255 alpha a white backing adds just one level
+            // of premultiplied RGB to an otherwise black shadow.
+            c.saveGState()
+            c.setFillColor(gray: backing.gray, alpha: backing.alpha)
+            c.fill(CGRect(x: canvas.minX, y: backing.y, width: canvas.width, height: canvas.maxY - backing.y))
+            c.restoreGState()
+        }
+        if let shadow {
+            func cast(_ color: CGColor, in clip: [CGRect] = []) {
+                c.saveGState()
+                if !clip.isEmpty { c.clip(to: clip) }
+                inLayer {
+                    c.setShadow(offset: CGSize(width: 0, height: shadow.offset), blur: shadow.blur, color: color)
+                    c.addPath(outline)
+                    c.fillPath()
+                }
+                c.restoreGState()
+            }
+            let black = CGColor(gray: 0, alpha: shadow.alpha)
+            if let lowerShadow {
+                let split = canvas.divided(atDistance: lowerShadow.y - canvas.minY, from: .minYEdge)
+                if let transitionX {
+                    let row = split.remainder.divided(atDistance: 1 / factor, from: .minYEdge)
+                    let halves = row.slice.divided(atDistance: transitionX - canvas.minX, from: .minXEdge)
+                    cast(black, in: [split.slice, halves.slice])
+                    cast(lowerShadow.color, in: [halves.remainder, row.remainder])
+                } else {
+                    cast(black, in: [split.slice])
+                    cast(lowerShadow.color, in: [split.remainder])
+                }
+            } else {
+                cast(black)
+            }
         }
         c.saveGState()
         c.addPath(outline)
@@ -262,9 +1317,23 @@ struct ChatAvatarTests {
         let ink: CGFloat = dark ? 0.92 : 0.08
         fill(window, dark ? 0.12 : 0.95)
         let sidebar = CGRect(x: 0, y: 0, width: 433, height: window.height)
-        if opacity < 1 { c.clear(sidebar) }
-        c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
-        c.fill(sidebar)
+        if opacity < 1 {
+            // Clearing through a rounded clip while other tests draw shadows
+            // can change their colors. Copy transparent pixels into the clip.
+            c.saveGState()
+            c.setBlendMode(.copy)
+            c.setFillColor(CGColor.clear)
+            c.fill(sidebar)
+            c.restoreGState()
+        }
+        inLayer {
+            c.setFillColor(gray: dark ? 0.21 : 0.87, alpha: opacity)
+            c.fill(sidebar)
+            if let cornerDetail {
+                c.setFillColor(gray: 0, alpha: 216.0 / 255)
+                c.fill(cornerDetail)
+            }
+        }
         let icons = [45, 175, 305, 435, 565].map { CGRect(x: left, y: $0, width: 72, height: 72) }
         let names = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 6, width: 102, height: 24) }
         let previews = icons.map { CGRect(x: $0.maxX + 20, y: $0.minY + 48, width: 175, height: 20) }
@@ -311,8 +1380,10 @@ struct ChatAvatarTests {
         let lines = (recognized + previews + times + [word, time]).map { $0.applying(pixels) }
         let masks = PrivacyScan.chatRegions(image, lines: lines)
         let outgoingAvatars = rounded ? [outgoing, first] : [outgoing]
-        let sample = "inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
+        let sample = "dark=\(dark) scale=\(scale) inset=\(inset) left=\(left) badges=\(badges) rounded=\(rounded) "
             + "shadow=\(String(describing: shadow)) opacity=\(opacity) interruptedFrame=\(interruptedFrame)"
+            + " backing=\(String(describing: backing)) lowerShadow=\(String(describing: lowerShadow))"
+            + " transitionX=\(String(describing: transitionX))"
         for box in icons + senders + names + outgoingAvatars {
             let visible = box.intersection(window)
             #expect(masks.contains { $0.contains(visible.insetBy(dx: 2, dy: 2).applying(pixels)) },
@@ -321,6 +1392,46 @@ struct ChatAvatarTests {
         for box in messages + previews + times + [reply, time, firstBubble] {
             #expect(!masks.contains { $0.intersects(box.applying(pixels)) },
                     "unexpected mask at \(box.origin), \(sample)")
+        }
+        guard backing != nil else { return }
+        // Cropping to the last row or the contacts pane can leave shadow
+        // padding wider than a tenth of the remaining image.
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let rows = [corner, 154, 474].map {
+            full.divided(atDistance: (CGFloat(inset) + $0) * factor, from: .minYEdge).remainder
+        }
+        // A vertical crop may also remove both rounded ends, leaving
+        // only the matching shadow margins to identify the window.
+        let middle = full.insetBy(dx: 0, dy: (CGFloat(inset) + corner) * factor)
+        let pane = full.divided(atDistance: 260 * factor, from: .minXEdge).slice
+        for crop in rows + [pane, middle] {
+            let partial = try #require(image.cropping(to: crop))
+            var text = lines.filter { crop.contains($0) }.map { $0.offsetBy(dx: 0, dy: -crop.minY) }
+            if crop == pane && text.isEmpty {
+                // One row of glyphs per icon without any OCR can also be a
+                // grid of controls. Next, recognize the visible line fragments.
+                #expect(PrivacyScan.chatRegions(partial, lines: []).isEmpty)
+                text = lines.map { $0.intersection(crop) }.filter { !$0.isEmpty }
+                #expect(!text.isEmpty)
+            }
+            let cropped = PrivacyScan.chatRegions(partial, lines: text).map { $0.offsetBy(dx: 0, dy: crop.minY) }
+            let identities: [CGRect]
+            if crop == middle {
+                identities = icons + names + senders + [outgoing]
+            } else if crop == pane {
+                identities = icons + names
+            } else {
+                identities = [icons[4], names[4], outgoing]
+            }
+            for box in identities {
+                let retained = box.intersection(window).applying(pixels).intersection(crop)
+                guard !retained.isEmpty else { continue }
+                let visible = retained.insetBy(dx: 2 * factor, dy: 2 * factor)
+                #expect(cropped.contains { $0.contains(visible) }, "\(crop) missed \(box.origin), \(sample)")
+            }
+            for content in messages + previews + times + [time, reply] {
+                #expect(!cropped.contains { $0.intersects(content.applying(pixels)) }, "\(crop), \(sample)")
+            }
         }
     }
 
@@ -497,6 +1608,43 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test(arguments: [5, 44], [0.0, 0.16, 1.0])
+    func dividerKeepsTheFirstAvatarColumn(width: Int, titleBar: CGFloat) throws {
+        // The last few pixels of a cropped avatar can be flush with a pane.
+        for x in [1, 2, 16] {
+            let avatars = [60, 160].map { CGRect(x: x, y: $0, width: width, height: 44) }
+            try checkTranslucentPane(avatars: avatars, avatarGray: 0.32) { c in
+                let colors = [36, 50, 36].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
+                let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+                c.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 120, y: 0), options: [.drawsAfterEndLocation])
+                c.setFillColor(gray: 0.1, alpha: 0.4)
+                c.fill(CGRect(x: x, y: 0, width: 300 - x, height: 320))
+                if titleBar > 0 {
+                    c.saveGState()
+                    c.setBlendMode(.copy)
+                    c.setFillColor(gray: 0.8, alpha: titleBar)
+                    c.fill(CGRect(x: 0, y: 0, width: 800, height: 20))
+                    c.restoreGState()
+                }
+            }
+        }
+    }
+
+    @Test func shortGradientDoesNotExtendTheMarginOfANarrowPane() throws {
+        let avatars = [200, 350].map { CGRect(x: 36, y: $0, width: 5, height: 41) }
+        try checkTranslucentPane(avatars: avatars, avatarGray: 0.32, width: 320, height: 900) { c in
+            c.saveGState()
+            c.clip(to: CGRect(x: 0, y: 36, width: 320, height: 828))
+            let colors = [36, 52].map { CGColor(gray: 0.02, alpha: CGFloat($0) / 255) }
+            let fill = try #require(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil))
+            c.drawLinearGradient(fill, start: CGPoint(x: 20, y: 0), end: CGPoint(x: 36, y: 0),
+                                 options: [.drawsBeforeStartLocation])
+            c.setFillColor(gray: 0.1, alpha: 0.4)
+            c.fill(CGRect(x: 36, y: 0, width: 264, height: 900))
+            c.restoreGState()
+        }
+    }
+
     @Test func roundedContactsNearCornersAreNotWindowShadows() throws {
         let avatars = [1, 274].map { CGRect(x: 1, y: $0, width: 44, height: 44) }
         try checkTranslucentPane(avatars: avatars, avatarGray: 0.32, rounded: true) { c in
@@ -507,15 +1655,16 @@ struct ChatAvatarTests {
     }
 
     private func checkTranslucentPane(avatars: [CGRect], avatarGray: CGFloat, rounded: Bool = false,
+                                      width: Int = 800, height: Int = 320,
                                       drawBackground: (CGContext) throws -> Void) throws {
-        let c = try #require(CGContext(data: nil, width: 800, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+        let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        c.translateBy(x: 0, y: 320)
+        c.translateBy(x: 0, y: CGFloat(height))
         c.scaleBy(x: 1, y: -1)
         try drawBackground(c)
         if avatars.count > 1 {
             c.setFillColor(gray: 0.93, alpha: 1)
-            c.fill(CGRect(x: 300, y: 0, width: 500, height: 320))
+            c.fill(CGRect(x: 300, y: 0, width: width - 300, height: height))
         }
         let names = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 3, width: 84, height: 14) }
         let previews = avatars.map { CGRect(x: $0.maxX + 14, y: $0.minY + 30, width: 110, height: 12) }
