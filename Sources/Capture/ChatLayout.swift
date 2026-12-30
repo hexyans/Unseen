@@ -155,6 +155,12 @@ struct ChatLayout {
             && hasNameAndPreview([upper, lower], beside: box)
     }
 
+    private static let shortReplyOffset: ClosedRange<CGFloat> = 0.03...0.22
+
+    private func insetMarkArea(_ box: CGRect) -> CGRect {
+        box.insetBy(dx: box.width * 0.22, dy: box.height * 0.22)
+    }
+
     // A short reply can be as square as the avatar. Look for the outer tile
     // first, before an adjacent timestamp or another reply can confirm a column.
     private func isShortMessage(_ box: CGRect, beside avatar: CGRect, requireClock: Bool = false) -> Bool {
@@ -184,8 +190,8 @@ struct ChatLayout {
         }) { return true }
         // Vision can skip a lone glyph or emoji. Require a small, inset mark
         // and the usual downward offset, not merely two adjacent squares.
-        let center = box.insetBy(dx: box.width * 0.22, dy: box.height * 0.22)
-        return (0.03...0.22).contains(offset) && components.contains { center.contains($0) }
+        let center = insetMarkArea(box)
+        return Self.shortReplyOffset.contains(offset) && components.contains { center.contains($0) }
     }
 
     // OCR may read a portrait as a large glyph or join it to a one-character
@@ -207,19 +213,59 @@ struct ChatLayout {
         return components.contains { matches(box, $0) || matches($0, box) }
     }
 
+    private func isAlignedReply(_ reply: CGRect, beside box: CGRect, rightward: Bool) -> Bool {
+        let side = box.height
+        return reply.width > side * 1.22 && (0.78...1.25).contains(reply.height / side)
+            && abs(reply.midY - box.midY) < side * 0.25
+            && (0...side * 0.8).contains(gap(from: box, to: reply, rightward: rightward))
+    }
+
+    private func isEmbedded(_ box: CGRect) -> Bool {
+        components.contains { $0 != box && $0.contains(box) }
+    }
+
+    // A narrow crop can cut off the clock and leave more window shadow than
+    // chat padding. Require an edge-clipped portrait and text inside its bubble.
+    private func hasOutgoingReply(beside box: CGRect) -> Bool {
+        guard isSquare(box), clipped(box, rightward: false), !isEmbedded(box),
+              !times.contains(where: { $0.intersects(box) }) else { return false }
+        // Initials can sit inside the portrait. A wider label suggests a control.
+        let center = insetMarkArea(box)
+        // A short crop can promote the bubble's own edge to a divider.
+        // Use the bubble outline to check the gap between the two tiles.
+        let labels = lines.filter {
+            (box.minY..<box.maxY).contains($0.minY)
+                && $0.height > box.height * 0.16 && $0.height < box.height * 0.55
+                && (0...box.height * 1.25).contains(box.minX - $0.maxX) && !times.contains($0)
+        }
+        guard !labels.isEmpty, !lines.contains(where: { $0.intersects(box) && !center.contains($0) })
+        else { return false }
+        return components.contains { reply in
+            guard isAlignedReply(reply, beside: box, rightward: false),
+                  Self.shortReplyOffset.contains((reply.minY - box.minY) / box.height),
+                  Self.shortReplyOffset.contains((reply.midY - box.midY) / box.height),
+                  // A badge can raise the top of an otherwise level button.
+                  abs(reply.maxY - box.maxY) >= box.height * Self.shortReplyOffset.lowerBound,
+                  !isEmbedded(reply) else { return false }
+            let text = insetMarkArea(reply)
+            return labels.contains { line in
+                reply.contains(line) && text.contains(CGPoint(x: line.midX, y: line.midY))
+                    && !dividers.contains { $0 > line.maxX && $0 < reply.maxX - box.height * 0.04 }
+            }
+        }
+    }
+
     // In a compact chat Vision can join an entire reply and the portrait
     // into one observation. Require separate, aligned contours for both.
     private func mergedReply(beside box: CGRect) -> Bool {
         let side = box.height
         let center = CGPoint(x: box.midX, y: box.midY)
         guard let line = lines.first(where: { $0.contains(center) && $0.height >= side * 0.72 }),
-              !components.contains(where: { $0 != box && $0.contains(box) }) else { return false }
+              !isEmbedded(box) else { return false }
         return components.contains {
             let rightward = $0.midX > box.midX
-            return $0.width > side * 1.22 && (0.78...1.25).contains($0.height / side)
-                && abs($0.midY - box.midY) < side * 0.25
+            return isAlignedReply($0, beside: box, rightward: rightward)
                 && nearPaneEdge(box, rightward: rightward)
-                && (0...side * 0.8).contains(gap(from: box, to: $0, rightward: rightward))
                 && line.contains(CGPoint(x: $0.midX, y: $0.midY))
         }
     }
@@ -381,12 +427,13 @@ struct ChatLayout {
         // Bound the work for photographic/noisy selections.
         guard candidates.count < 450 else { return [] }
         let groups = groupPortraits(minimum: minimum)
+        let portraitLimit = width * 0.24
         var squares = (candidates + groups).filter { box in
             let center = CGPoint(x: box.midX, y: box.midY)
             // A printed Chinese character or an emoji in a bubble also has a square contour.
             let recognized = lines.contains { $0.contains(center) && $0.height >= box.height * 0.72 }
                 && !inTimedPair(box)
-            if recognized || max(box.width, box.height) > width * 0.24 {
+            if recognized || max(box.width, box.height) > portraitLimit {
                 // On a narrow crop an avatar can span a third of the image.
                 // Vision also occasionally reads the entire picture as a glyph.
                 guard nearPaneEdge(box, rightward: true) else { return false }
@@ -403,7 +450,11 @@ struct ChatLayout {
                 }
         }
         let profile = squares.first { isProfile($0, among: squares) }
-        var result = [CGRect]()
+        // A cropped pair confirms this portrait alone. Keep it out of the
+        // column, nickname and title inference below.
+        var result = candidates.filter {
+            $0.height > portraitLimit && !squares.contains($0) && hasOutgoingReply(beside: $0)
+        }
         if let profile {
             result.append(profile)
             squares.removeAll { $0.midX <= profile.maxX }
