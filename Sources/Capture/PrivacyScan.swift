@@ -442,8 +442,9 @@ enum PrivacyScan {
             }
             return found
         }
+        let openRow = w > h && separateTiles()
         let plausibleFrame = h >= w ||
-            (!separateTiles()
+            (!openRow
               && !containsContent(width: xMargins.leading, start: 0, step: 1)
               && !containsContent(width: xMargins.trailing, start: w - 1, step: -1))
         let cornerWidth = 4
@@ -829,17 +830,144 @@ enum PrivacyScan {
         // The divider and a selected row can outline the whole contact
         // pane. Measure full height without the transparent window padding.
         let visibleHeight = lastVisible < firstVisible ? h : lastVisible - firstVisible + 1
-        // A translucent sidebar can match the shadow between portraits.
-        // A shorter run counts only at a confirmed, paired frame boundary.
-        let dividers = verticalSupport.indices.filter { x in
-            if verticalSupport[x] > h / 3 { return true }
-            return xMargins.paired && (x == xMargins.leading || x == w - xMargins.trailing)
-                && frameColumns[x] == .frame && verticalSupport[x] > h / 16
+
+        // A flat translucent strip has no shadow fade. It can be paired
+        // with the opposite margin or extend beyond the outer tenth.
+        func flatMargin(from x: Int, toward step: Int) -> Int {
+            let start = (h / 2) * w + x
+            let strip = margin(from: start, toward: step, limit: w / 4)
+            guard strip.width > 0 else { return 0 }
+            let last = start + (strip.width - 1) * step
+            return !strip.fades || bytes[4 * last + 3] < 8 ? strip.width : 0
         }
-        // Detach a clipped avatar from the window frame, preserving interior dividers
-        // connected to highlighted rows. In a short crop the avatar itself can span a
-        // third of the image. Only split near-full-height opaque edges here.
-        for x in dividers where x < w / 10 || x > 9 * w / 10 {
+        let flatLeft = flatMargin(from: 0, toward: 1)
+        let flatRight = w - flatMargin(from: w - 1, toward: -1)
+        // A real shadow may also meet a cropped contact list. Require two
+        // distinct portraits at the seam, each followed by a name and preview.
+        func repeatedContacts(_ x: Int, samples: [Int], base: Int) -> Bool {
+            var first: (width: Int, height: Int, label: CGFloat)?
+            var rows = 0
+            var top = 0
+            for end in 0...h {
+                if end < h && samples[end] > base + 8 { continue }
+                defer { top = end + 1 }
+                let height = end - top
+                guard height >= 15, height <= w / 4 else { continue }
+                // The opacity must fall back to the pane before the text.
+                // A highlighted row or a title bar continues across it.
+                let middle = (top + end) / 2
+                guard let width = (1...height).first(where: {
+                    Int(bytes[4 * (middle * w + x + $0) + 3]) <= base + 8
+                }) else { continue }
+                // Detaching affects the entire column. Even one rounded
+                // scroll thumb or mismatched row makes the edge ambiguous.
+                guard samples[middle] >= base + 14, CGFloat(width + 1) >= CGFloat(height) * 0.12 else { return false }
+                if width * 4 < height,
+                   [top, end - 1].allSatisfy({ samples[$0] + 1 < Int(bytes[4 * ($0 * w + x + 1) + 3]) }) {
+                    return false
+                }
+                let side = CGFloat(height) / scale
+                let y = CGFloat(top) / scale, right = CGFloat(x + width) / scale
+                let labels = lines.filter {
+                    (0...side).contains($0.minX - right) && (0...side).contains($0.midY - y)
+                        && $0.height > side * 0.16 && $0.height < side * 0.74
+                }
+                guard let name = labels.min(by: { $0.midY < $1.midY }), name.midY < y + side * 0.35,
+                      labels.contains(where: {
+                          $0.minY > name.maxY && $0.midY >= y + side * 0.6 && abs($0.minX - name.minX) < side * 0.25
+                      }) else { return false }
+                if let first {
+                    guard abs(first.width - width) <= 1, abs(first.height - height) <= 1,
+                          abs(first.label - name.minX) < side * 0.25 else { return false }
+                } else {
+                    first = (width, height, name.minX)
+                }
+                rows += 1
+            }
+            return rows >= 2
+        }
+        // A translucent divider can be flush with a portrait. Measure
+        // the background along the seam before detaching that column.
+        func detachPane(_ x: Int, boundary: Bool) -> Bool {
+            let paired = boundary && !openRow && frameColumns[x] == .frame
+            let beyond = x > w / 10 && x < w - w / 10 && verticalSupport[x] > h / 3
+            let flat = (x == flatLeft || x == flatRight) && (paired || (beyond && frameColumns[x] == .interior))
+            let pane = frameColumns[x] == .divider || flat
+            let contactEdge = lines.count >= 4 && x <= w / 4 && (x == flatLeft || x == xMargins.leading)
+            guard x > 0, pane || contactEdge else { return false }
+            let leading = x <= w / 2
+            var levels = [Int](repeating: 0, count: 256)
+            let samples = stride(from: x, to: active.count, by: w).map { i -> Int in
+                let outside = leading ? i - 1 : i
+                guard bytes[4 * outside + 3] < 255, different(4 * i, 4 * (i - 1)) else { return -1 }
+                let alpha = Int(bytes[4 * (leading ? i : i - 1) + 3])
+                levels[alpha] += 1
+                return alpha
+            }
+            // Rounding can split the background between adjacent levels.
+            guard let base = (0..<255).first(where: { levels[$0] > 0 && levels[$0] + levels[$0 + 1] > h / 3 })
+            else { return false }
+            // A translucent bar can raise either end of an empty pane.
+            func backgroundOrSolid(_ alpha: Int) -> Bool { alpha <= base + 1 || alpha == 255 }
+            guard let first = samples.firstIndex(where: backgroundOrSolid),
+                  let last = samples.lastIndex(where: backgroundOrSolid) else { return false }
+            if !pane || !samples[first...last].contains(where: { $0 >= base + 14 }) {
+                guard contactEdge, repeatedContacts(x, samples: samples, base: base) else { return false }
+            }
+            // A translucent portrait can also meet the top or bottom crop.
+            // Suppress raised ends only when the bar continues into the pane.
+            func crossesPane(_ y: Int) -> Bool {
+                guard y > 0, y < h else { return false }
+                let i = 4 * (y * w + x + (leading ? w / 4 : -w / 4))
+                return different(i, i - 4 * w)
+            }
+            let start = crossesPane(first) ? first : 0
+            let end = crossesPane(last + 1) ? last : h - 1
+            var previous = false
+            for (y, alpha) in samples.enumerated() {
+                let i = y * w + x
+                // Isolated pixels already belong to detached outlines.
+                let isolated = active[i] && !previous && (y + 1 == h || !active[i + w])
+                previous = active[i]
+                if isolated { continue }
+                active[i] = alpha > base + 8 && (start...end).contains(y)
+                // A second shadow sample can erase the adjoining
+                // antialiased edge on a completely clear backing.
+                let next = i + (leading ? 1 : -1)
+                if active[i], bytes[4 * (leading ? i - 1 : i) + 3] < 8,
+                   different(4 * next, 4 * (next - 1)) {
+                    active[next] = true
+                }
+            }
+            return true
+        }
+        var dividers = [Int]()
+        var trailingPane: Int?
+        var clippedRow = openRow && xMargins.paired
+        for x in verticalSupport.indices {
+            let boundary = xMargins.paired && (x == xMargins.leading || x == w - xMargins.trailing)
+            if detachPane(x, boundary: boundary) {
+                dividers.append(x)
+                // The outline on the right includes one pixel outside the tile.
+                if x > w / 2 {
+                    trailingPane = x
+                    dividers.append(x + 1)
+                }
+                if boundary { clippedRow = false }
+                continue
+            }
+            // A translucent sidebar can match the shadow between portraits.
+            // A shorter run counts only at a confirmed, paired frame boundary.
+            guard verticalSupport[x] > h / 3 || (boundary && frameColumns[x] == .frame && verticalSupport[x] > h / 16)
+            else { continue }
+            dividers.append(x)
+            guard x < w / 10 || x > 9 * w / 10 else { continue }
+            // Disconnected strokes can add up to a full column. Keep
+            // both margins and the entry edge of each separate tile.
+            if openRow, xMargins.paired, verticalSupport[x] + 1 < h * 9 / 10 {
+                let mid = 4 * ((h / 2) * w + x) + 3
+                if boundary || bytes[mid] > bytes[mid - 4] { continue }
+            }
             let border = frameColumns[x] == .frame && verticalSupport[x] >= h * 9 / 10
             if border || columnSupport[x] >= h * 9 / 10 {
                 for i in stride(from: x, to: active.count, by: w) { active[i] = false }
@@ -914,6 +1042,7 @@ enum PrivacyScan {
             }
             return (right, top)
         }
+        var cut: CGRect?
         var boxes: [CGRect] = []
         var stack: [Int] = []
         for start in active.indices where active[start] {
@@ -949,8 +1078,52 @@ enum PrivacyScan {
             }
             let dx = x1-x0+1, dy = y1-y0+1
             guard dx >= 2, dy >= 3, count >= 8, dx < w * 9 / 10, dy < componentHeightLimit else { continue }
-            boxes.append(CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
-                                width: CGFloat(dx) / scale, height: CGFloat(dy) / scale))
+            // A scroll thumb fades at both ends. Allow one level of
+            // rounding in alpha and the corresponding premultiplied color.
+            func reachesCut(_ y: Int, aligned: Bool) -> Bool {
+                let i = 4 * (y * w + x1) - 1
+                let delta = Int(bytes[i]) - Int(bytes[i - 4])
+                if delta > 0 || bytes[i] == 255 { return true }
+                guard aligned || !yMargins.paired else { return false }
+                return delta >= -1 && (1...3).allSatisfy {
+                    Int(bytes[i - $0]) - Int(bytes[i - 4 - $0]) >= delta
+                }
+            }
+            // A detached portrait can share the last divider with a thumb.
+            // Check each narrow outline separately, including the solid center.
+            if dx * 4 < dy, x1 == trailingPane {
+                let middle = 4 * ((y0 + y1) / 2 * w + x1) - 1
+                if bytes[middle] < 255, !reachesCut(y0, aligned: true),
+                   !reachesCut(y1 - 1, aligned: true) { continue }
+            }
+            let box = CGRect(x: CGFloat(x0) / scale, y: CGFloat(y0) / scale,
+                             width: CGFloat(dx) / scale, height: CGFloat(dy) / scale)
+            boxes.append(box)
+            guard clippedRow, dx > 2, dx < dy else { continue }
+            // The leading run skips both horizontal edges. On the right
+            // the outline continues one pixel past the tile, so give it
+            // an outer boundary without moving the original divider.
+            if x0 == xMargins.leading, x0 == dividers.first, verticalSupport[x0] == dy - 2 {
+                cut = box
+            } else if x1 == w - xMargins.trailing, x1 == dividers.last, verticalSupport[x1] == dy - 1 {
+                if reachesCut(y0, aligned: y0 <= yMargins.leading)
+                    || reachesCut(y1 - 1, aligned: y1 >= h - yMargins.trailing) {
+                    dividers.append(x1 + 1)
+                    cut = box
+                }
+            }
+        }
+        if let cut {
+            // A short stroke extending past the portrait can close the
+            // gap to its reply. A cropped rounded corner stays inside
+            // that column even when its visible outline is narrower.
+            boxes.removeAll { part in
+                guard part.minY == 0 || part.maxY >= CGFloat(h - 1) / scale,
+                      part.height < cut.height / 2,
+                      part.minX < cut.minX || part.maxX > cut.maxX else { return false }
+                let shift = max(abs(part.minX - cut.minX), abs(part.maxX - cut.maxX))
+                return shift <= cut.width / 3
+            }
         }
         return (boxes, dividers.map { CGFloat($0) / scale })
     }
