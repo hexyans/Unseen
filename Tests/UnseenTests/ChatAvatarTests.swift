@@ -821,6 +821,18 @@ struct ChatAvatarTests {
             c.fill(face)
             checkContactMasks(in: try #require(c.makeImage()), faces: [face])
         }
+
+        // Without a matching frame, the horizontal fade at the top
+        // cannot turn the portrait below it into a full-height divider.
+        let c = try gradientPane(width: width, height: 54) { x, _ in 32 + 4 * min(x, 3) }
+        for y in 0..<8 {
+            c.setFillColor(gray: 0, alpha: CGFloat(y * 8) / 255)
+            c.fill(CGRect(x: 2, y: y, width: width - 4, height: 1))
+        }
+        let face = CGRect(x: 2, y: 10, width: 5, height: 44)
+        c.setFillColor(gray: 0.8, alpha: 1)
+        c.fill(face)
+        checkContactMasks(in: try #require(c.makeImage()), faces: [face])
     }
 
     @Test func faintSeamDoesNotExtendNarrowAvatar() throws {

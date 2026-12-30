@@ -786,16 +786,15 @@ enum PrivacyScan {
                 || (remaining > 0 && fades(outer + direction, toward: direction,
                                           available: remaining - 1, edge: kind))
         }
-        // Count a vertical border through interruptions by the horizontal
-        // shadow. Away from a confirmed edge, transparent padding inside
-        // a cut must not extend the portrait into a full-height divider.
+        // Only a verified frame can bridge a horizontal shadow. A divider
+        // may be just the side of a clipped portrait. Counting the shadow
+        // above it can make that side appear to span the entire image.
         func supportsBorder(_ i: Int, x: Int, suppressed: Bool) -> Bool {
             let leading = x <= w / 2
-            if frameColumns[x].isContent {
+            guard frameColumns[x] == .frame else {
                 return active[i] && bytes[4 * (leading ? i : i - 1) + 3] >= 8
             }
             if !suppressed { return true }
-            guard frameColumns[x] == .frame else { return false }
             let depth = leading ? left.depth : right.depth
             let gap = (leading ? x : w - x) - depth
             // Downsampling a tinted seam can leave two adjacent columns.
