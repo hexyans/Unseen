@@ -95,7 +95,10 @@ enum PrivacyScan {
     static func regions(in image: CGImage, fragments: [SensitiveTextBounds.Fragment], times: [CGRect],
                         facesAndCodes: [CGRect], reread: () -> [SensitiveTextBounds.Fragment]) throws -> [CGRect] {
         let width = CGFloat(image.width), height = CGFloat(image.height)
-        let identities = chatRegions(image, lines: fragments.map(\.frame), times: times)
+        let receipts = fragments.filter { $0.text == "Read" || $0.text == "已读" }.map(\.frame)
+        let uncertain = receipts.isEmpty ? [] : fragments.filter { $0.text.allSatisfy(\.isWhitespace) }.map(\.frame)
+        let identities = chatRegions(image, lines: fragments.map(\.frame), times: times,
+                                     receipts: receipts, protected: facesAndCodes + uncertain)
         try Task.checkCancellation()
         // A grayscale pass can recover garbled digits. Its layout can be less
         // accurate, so keep the original names, timestamps and clean observations.
@@ -159,7 +162,8 @@ enum PrivacyScan {
         return ctx.makeImage()
     }
 
-    static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = []) -> [CGRect] {
+    static func chatRegions(_ image: CGImage, lines: [CGRect], times: [CGRect] = [],
+                            receipts: [CGRect] = [], protected: [CGRect] = []) -> [CGRect] {
         let (components, dividers) = contours(image, lines: lines)
         let labels = lines.map { line in
             guard let time = times.first(where: { $0.minX > line.minX && abs($0.maxX - line.maxX) < line.height * 0.3
@@ -167,7 +171,11 @@ enum PrivacyScan {
             return beforeTimestamp(line, time: time, components: components)
         }
         return ChatLayout(width: CGFloat(image.width), components: components, lines: labels,
-                          dividers: dividers, times: times, height: CGFloat(image.height)).regions()
+                          dividers: dividers, times: times, height: CGFloat(image.height),
+                          receipts: receipts, plainReply: { box, label, glyphs in
+                              !protected.contains(where: box.union(label).intersects)
+                                  && plainReply(in: image, box: box, label: label, glyphs: glyphs)
+                          }).regions()
     }
 
     // Vision may group a name and timestamp into one line. Its word box is
@@ -186,6 +194,103 @@ enum PrivacyScan {
               clock.height < line.height * heightLimit, name.height > clock.height * 1.15,
               (0.12...0.85).contains((clock.minX - name.maxX) / line.height) else { return line }
         return CGRect(x: line.minX, y: line.minY, width: name.maxX - line.minX, height: line.height)
+    }
+
+    // A badge, a thin frame or an adjacent bubble may have merged into
+    // another contour. Recheck just this candidate before unmasking it.
+    private static func plainReply(in image: CGImage, box: CGRect, label: CGRect, glyphs: CGRect) -> Bool {
+        let area = box.union(label).insetBy(dx: -2, dy: -2).integral
+        guard !Task.isCancelled, area.width <= 1024, area.height <= 1024,
+              let crop = image.cropping(to: area), crop.width == Int(area.width), crop.height == Int(area.height)
+        else { return false }
+        let w = crop.width, h = crop.height
+        typealias Pixel = SIMD4<UInt8>
+        var pixels = [Pixel](repeating: .zero, count: w * h)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let ctx = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(crop, in: CGRect(origin: .zero, size: area.size))
+            return true
+        }
+        guard drawn else { return false }
+        let tile = box.offsetBy(dx: -area.minX, dy: -area.minY)
+        // Recover the actual edge pixels. The contour may have been
+        // measured on a smaller bitmap or widened to match another row.
+        func color(_ x: Int, _ y: Int) -> Pixel { pixels[y * w + x] }
+        let x = Int(tile.midX), y = Int(tile.midY)
+        let outside = color(x, 0), fill = color(x, Int(tile.minY + tile.height / 8))
+        let xs = (Int(tile.minX) - 2)..<w, ys = 0..<h
+        guard fill != outside,
+              let left = xs.first(where: { color($0, y) != outside }),
+              let right = xs.last(where: { color($0, y) != outside }),
+              let top = ys.first(where: { color(x, $0) != outside }),
+              let bottom = ys.last(where: { color(x, $0) != outside }),
+              color(left, y) == fill, color(right, y) == fill,
+              color(x, top) == fill, color(x, bottom) == fill else { return false }
+        // A badge breaks the symmetry of a rounded corner. Compare the
+        // top and left strips with their opposites, tolerating antialiasing.
+        let depth = Int(tile.height / 8)
+        guard left > 0, right < w - 1, top > 0, bottom < h - 1,
+              right - left >= depth * 2, bottom - top >= depth * 2 else { return false }
+        let text = glyphs.offsetBy(dx: -area.minX, dy: -area.minY).integral
+        var previous = x...x
+        for py in ys {
+            if Task.isCancelled { return false }
+            // A tab attached to the outline can miss both center lines.
+            func clear(_ col: Int) -> Bool { color(col, py) == outside }
+            guard (top...bottom).contains(py) else {
+                if !xs.allSatisfy(clear) { return false }
+                continue
+            }
+            // A plain bubble has a continuous fill through its center.
+            // A one-pixel stripe may disappear from the scaled contours,
+            // and matching stripes on both edges can be symmetric.
+            func background(_ col: Int) -> Bool { color(col, py) == fill }
+            let span = left...right
+            // A rounded corner can have several blended pixels in one row.
+            // Each must still touch both solid colors across the diagonal.
+            func corner(_ col: Int) -> Bool {
+                if clear(col) { return true }
+                guard span.contains(col) else { return false }
+                let dx = col < x ? 1 : -1, dy = py < y ? 1 : -1
+                guard color(col + dx, py + dy) == fill, color(col - dx, py - dy) == outside else { return false }
+                let pixel = color(col, py)
+                return (0..<4).allSatisfy {
+                    (min(outside[$0], fill[$0])...max(outside[$0], fill[$0])).contains(pixel[$0])
+                }
+            }
+            guard let start = span.first(where: background), let end = span.last(where: background),
+                  start <= x, end >= x, (xs.lowerBound..<start).allSatisfy(corner),
+                  ((end + 1)..<w).allSatisfy(corner), (start...end).allSatisfy({
+                      background($0) || text.contains(CGPoint(x: $0, y: py))
+                  }) else { return false }
+            // Rounded corners widen toward the middle. A pair of opposite
+            // edge decorations can be symmetric but cut back into the fill.
+            let row = py - top
+            if row <= (bottom - top) / 2 {
+                guard start <= previous.lowerBound, end >= previous.upperBound else { return false }
+            } else {
+                guard start >= previous.lowerBound, end <= previous.upperBound else { return false }
+            }
+            previous = start...end
+            let count = row < depth ? right - left + 1 : depth
+            for col in 0..<count {
+                let a = color(left + col, py), b = color(right - col, bottom - row)
+                if a != b && (0..<4).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 6 }) { return false }
+            }
+        }
+        // A separate bubble may fit inside the OCR box. Check for its
+        // horizontal edges, even when individual letters touch.
+        let r = label.offsetBy(dx: -area.minX, dy: -area.minY)
+        let span = Int(r.midX - r.width / 4)...Int(r.midX + r.width / 4)
+        func bar(_ v: CGFloat) -> Bool {
+            let y = Int(v), pad = Int(r.height / 5)
+            return (max(1, y - pad)...min(h - 1, y + pad)).contains { row in
+                span.allSatisfy { color($0, row) != color($0, row - 1) }
+            }
+        }
+        return !bar(r.minY) || !bar(r.maxY)
     }
 
     /// Trace local edges so the sidebar, chat pane and wallpaper need not share a background.

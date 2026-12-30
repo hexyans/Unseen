@@ -8,6 +8,8 @@ struct ChatLayout {
     var dividers: [CGFloat] = []
     var times: [CGRect] = []
     var height: CGFloat? = nil
+    var receipts: [CGRect] = []
+    var plainReply: (CGRect, CGRect, CGRect) -> Bool = { _, _, _ in false }
 
     /// Distance to the edge on the avatar side of the message, including internal panes.
     private func margin(_ box: CGRect, rightward: Bool, ignoringOutline: Bool = false) -> CGFloat {
@@ -502,6 +504,50 @@ struct ChatLayout {
         return CGRect(x: start, y: 0, width: ink.maxX - start, height: ink.height)
     }
 
+    // An outgoing short reply can look like a lettered portrait. Require
+    // a separate incoming sender in this same pane and no independent
+    // confirmation of this candidate as a portrait.
+    private func isReadReply(_ box: CGRect, senders: [CGRect]) -> Bool {
+        let side = box.height
+        let edge = margin(box, rightward: false)
+        let inset = width - box.maxX - edge
+        guard box.width > side * 1.12, (0.08...1.25).contains(edge / side),
+              box.minY > inset + side * 0.12, box.maxY < (height ?? .infinity) - inset - side * 0.12,
+              !senders.contains(where: { sameColumn($0, box) }),
+              senders.contains(where: {
+                  $0.maxX + side * 2 < box.minX && !separated($0, box)
+                      && nearPaneEdge($0, rightward: true) && (0.8...1.15).contains($0.height / side)
+              }) else { return false }
+        let nearby = nearbyLabels(beside: box, rightward: false)
+        guard nearby.count == 1, let label = nearby.first, receipts.contains(label),
+              nearbyLabels(beside: box, rightward: true).isEmpty,
+              (0.04...0.28).contains((box.minX - label.maxX) / side),
+              (0.64...0.88).contains((label.midY - box.minY) / side),
+              label.maxY <= box.maxY, label.height < side * 0.34, label.width > label.height * 1.5,
+              // A tiny or unrecognized nickname still identifies a portrait.
+              rowName(nearby, beside: box, rightward: false, bubble: nil, includeGlyphs: true) == nil,
+              components.contains(where: label.insetBy(dx: -side * 0.06, dy: -side * 0.06).contains),
+              !components.contains(where: {
+                  $0.height > label.height * 1.16 && $0.contains(CGPoint(x: label.midX, y: label.midY))
+              }) else { return false }
+        let text = lines.filter(box.intersects)
+        guard text.count == 1, let body = text.first,
+              box.insetBy(dx: side * 0.15, dy: side * 0.15).contains(body),
+              abs(body.midY - box.midY) < side * 0.1, abs(body.midX - box.midX) < side * 0.15,
+              body.height > label.height, body.height < side * 0.5, body.width > body.height,
+              // nearbyLabels excludes clocks. An extra clock above the
+              // receipt can still mark a labelled portrait.
+              !receipts.contains(body), !times.contains(where: box.union(label).intersects) else { return false }
+        // A peer can enlarge a lettered portrait to the size of a reply.
+        // Keep it if any of its artwork falls outside the recognized text.
+        let marks = components.filter {
+            ($0.width < box.width - side * 0.03 || $0.height < side * 0.97)
+                && box.contains(CGPoint(x: $0.midX, y: $0.midY))
+        }
+        let glyphs = body.insetBy(dx: -side * 0.08, dy: -side * 0.08)
+        return !marks.isEmpty && marks.allSatisfy(glyphs.contains) && plainReply(box, label, glyphs)
+    }
+
     func regions() -> [CGRect] {
         let minimum = max(15, width / 75)
         let candidates = components.filter {
@@ -708,6 +754,11 @@ struct ChatLayout {
             if let portrait, !avatars.contains(portrait) { result.append(portrait) }
             if !result.contains(where: { $0.contains(line) }) { result.append(line) }
             break // A subtitle or online status belongs to the next line.
+        }
+        // Keep the original anchors above: otherwise an adjacent or
+        // clipped portrait with no OCR would lose its column evidence.
+        if !receipts.isEmpty, !senders.isEmpty {
+            avatars.removeAll { isReadReply($0, senders: senders) }
         }
         return result + avatars
     }
