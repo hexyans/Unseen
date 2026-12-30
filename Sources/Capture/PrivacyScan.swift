@@ -1114,13 +1114,15 @@ enum PrivacyScan {
             }
         }
         if let cut {
-            // A short, shifted stroke at the crop can displace a portrait
-            // or be mistaken for a second one. Keep aligned fragments.
+            // A short stroke extending past the portrait can close the
+            // gap to its reply. A cropped rounded corner stays inside
+            // that column even when its visible outline is narrower.
             boxes.removeAll { part in
                 guard part.minY == 0 || part.maxY >= CGFloat(h - 1) / scale,
-                      part.height < cut.height / 2 else { return false }
+                      part.height < cut.height / 2,
+                      part.minX < cut.minX || part.maxX > cut.maxX else { return false }
                 let shift = max(abs(part.minX - cut.minX), abs(part.maxX - cut.maxX))
-                return shift > 0 && shift <= cut.width / 3
+                return shift <= cut.width / 3
             }
         }
         return (boxes, dividers.map { CGFloat($0) / scale })

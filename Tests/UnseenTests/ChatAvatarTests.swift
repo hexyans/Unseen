@@ -243,9 +243,14 @@ struct ChatAvatarTests {
         let mark = CGRect(x: x, y: 0, width: markWidth, height: 6)
         let other = mark.offsetBy(dx: 0, dy: 58)
         let aligned = CGRect(x: avatar.minX, y: 0, width: avatar.width, height: 6)
-        let samples: [(Int, [CGRect], CGRect?)] = [
+        var samples: [(Int, [CGRect], CGRect?)] = [
             (-1, [mark], nil), (1, [other], nil), (0, [mark, other], nil), (0, [], aligned)
         ]
+        if incoming && scale == 1 {
+            // The top five rows of a rounded portrait stop one pixel short
+            // of the inner edge. The outer edge still lines up with the row.
+            samples.append((0, [], CGRect(x: 10, y: 59, width: 7, height: 5)))
+        }
         for (offset, marks, otherAvatar) in samples {
             let reply = CGRect(x: incoming ? 18 + gap : 10, y: 10 + offset, width: 212 - gap, height: 44)
             try checkShadedRow(width: 240, height: 64, scale: scale, avatar: avatar, reply: reply,
