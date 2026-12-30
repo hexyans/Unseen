@@ -168,6 +168,7 @@ enum OverlaySelfTest {
             runSelectionEdgeTests()
             runWindowPickerTests()
             runWindowCropOffscreenTests()
+            runCrossScreenWindowSelectionTests()
             await runEditorExportTests()
             check("window-crop: the harness is prohibited from activating and has no visible windows",
                   NSApp.activationPolicy() == .prohibited && !NSApp.windows.contains { $0.isVisible })
@@ -1518,7 +1519,7 @@ enum OverlaySelfTest {
         var windows: [CGWindowID] = []
         var exported: [(CGRect, [Annotation], CaptureToolbarAction)] = []
         var scrollRegions: [CGRect] = []
-        view.onWindowPicked = { id, _ in windows.append(id) }
+        view.onWindowPicked = { target, _ in windows.append(target.id) }
         view.onConfirm = { exported.append(($0, $1, $2)) }
         view.onStartScroll = { scrollRegions.append($0) }
         let point = CGPoint(x: rect.midX, y: rect.midY)
@@ -1534,12 +1535,21 @@ enum OverlaySelfTest {
                 view.armedWindowIDForTesting == nil && !view.isWindowHighlightVisibleForTesting &&
                 windows.isEmpty && exported.isEmpty)
         check("window-crop: a full selection resolves the original window",
-              view.wholeWindowID(for: rect) == 5150)
+              view.wholeWindow(for: rect) == WindowIdentity(id: 5150, ownerPID: 1))
+        let exact = surface()
+        exact.applySelectionForTesting(rect)
+        check("window-crop: a matching region preserves the inferred owner",
+              exact.wholeWindow(for: rect) == WindowIdentity(id: 5150, ownerPID: 1))
         let covering = WindowCandidate(windowNumber: 5151, bounds: CGRect(x: 300, y: 270, width: 80, height: 80),
                                        layer: 0, ownerPID: 2, ownerName: "Cover", isOwnedBySelf: false)
         view.setWindowPickCandidatesForTesting([covering, window])
         check("window-crop: a smaller floating window does not replace the exact window selection",
-              view.wholeWindowID(for: rect) == 5150)
+              view.wholeWindow(for: rect) == WindowIdentity(id: 5150, ownerPID: 1))
+        let replacement = WindowCandidate(windowNumber: 5150, bounds: rect, layer: 0, ownerPID: 2,
+                                          ownerName: "Replacement", isOwnedBySelf: false)
+        view.setWindowPickCandidatesForTesting([replacement])
+        check("window-crop: refreshing a recycled ID preserves the selected owner",
+              view.wholeWindow(for: rect) == WindowIdentity(id: 5150, ownerPID: 1))
         view.setWindowPickCandidatesForTesting([window])
         view.mouseMoved(with: event(.mouseMoved, at: CGPoint(x: 14, y: 14)))
         click(view, at: point)
@@ -1549,7 +1559,7 @@ enum OverlaySelfTest {
         let moved = rect.offsetBy(dx: 44, dy: -28)
         check("window-crop: dragging the interior moves the whole crop", view.selectionRectForTesting == moved,
               format(view.selectionRectForTesting))
-        check("window-crop: an adjusted selection keeps its screen pixels", view.wholeWindowID(for: moved) == nil)
+        check("window-crop: an adjusted selection keeps its screen pixels", view.wholeWindow(for: moved) == nil)
         drag(view, from: CGPoint(x: moved.maxX, y: moved.maxY), to: CGPoint(x: moved.maxX + 52, y: moved.maxY + 42))
         let resized = CGRect(origin: moved.origin, size: CGSize(width: moved.width + 52, height: moved.height + 42))
         check("window-crop: a corner handle changes both sides", view.selectionRectForTesting == resized,
@@ -1566,11 +1576,11 @@ enum OverlaySelfTest {
               scrollRegions == [resized] && view.isScrollActiveForTesting && exported.count == 1)
 
         let dedicated = surface(dedicated: true)
-        var confirmedID: CGWindowID?
-        dedicated.onWindowPicked = { id, _ in confirmedID = id }
+        var confirmedWindow: WindowIdentity?
+        dedicated.onWindowPicked = { target, _ in confirmedWindow = target }
         click(dedicated, at: point)
         check("window-crop: the dedicated window entry captures that window in a single click",
-              confirmedID == 5150 && dedicated.selectionRectForTesting == .zero)
+              confirmedWindow == WindowIdentity(id: 5150, ownerPID: 1) && dedicated.selectionRectForTesting == .zero)
         let recording = surface(recording: true)
         var recordActions: [CaptureToolbarAction] = []
         recording.onConfirm = { _, _, action in recordActions.append(action) }
@@ -1623,16 +1633,16 @@ enum OverlaySelfTest {
         region.mouseMoved(with: event(.mouseMoved, at: point))
         click(region, at: point)
         check("menu bar: the editable selection keeps the desktop pixels instead of the transparent window",
-              region.committedRect == bar && region.wholeWindowID(for: bar) == nil)
+              region.committedRect == bar && region.wholeWindow(for: bar) == nil)
 
         let dedicated = surface(dedicated: true)
         var isolated: CGWindowID?
         var crop: CGRect?
-        dedicated.onWindowPicked = { id, _ in isolated = id }
+        dedicated.onWindowPicked = { target, _ in isolated = target.id }
         dedicated.onConfirm = { rect, _, action in if action == .copyClosing { crop = rect } }
         click(dedicated, at: point)
         check("menu bar: a dedicated window click copies the composited strip immediately",
-              isolated == nil && crop == bar && dedicated.wholeWindowID(for: bar) == nil)
+              isolated == nil && crop == bar && dedicated.wholeWindow(for: bar) == nil)
         if let crop, let source = makePixelImage(width: 3456, height: 480, pixel: { x, y in
             y >= 66 ? (235, 230, 220) : (x == 2368 ? (255, 255, 255) : (25, 48, 70))
         }), let image = CaptureOverlayController.crop(CapturedScreenshot(image: source, scale: 2),
@@ -1661,7 +1671,7 @@ enum OverlaySelfTest {
         statusView.setWindowPickCandidatesForTesting([status, untitled])
         click(statusView, at: point)
         check("menu bar: a status item over an untitled system bar selects the whole composited strip",
-              statusView.committedRect == bar && statusView.wholeWindowID(for: bar) == nil)
+              statusView.committedRect == bar && statusView.wholeWindow(for: bar) == nil)
 
         let externalBar = WindowCandidate(windowNumber: 714, bounds: bar.offsetBy(dx: -1728, dy: 120), layer: 24,
                                           ownerPID: 1, ownerName: "WindowServer", isOwnedBySelf: false)
@@ -1723,7 +1733,7 @@ enum OverlaySelfTest {
         }
         let dedicated = panel(dedicated: true)
         var confirmed: [CGWindowID] = []
-        dedicated.onWindowPicked = { id, _ in confirmed.append(id) }
+        dedicated.onWindowPicked = { target, _ in confirmed.append(target.id) }
         click(dedicated, at: a)
         let original = dedicated.windowSelection.picks.task
         click(dedicated, at: b)
@@ -1805,7 +1815,7 @@ enum OverlaySelfTest {
         }
 
         let lost = panel(dedicated: true)
-        lost.onWindowPicked = { id, _ in confirmed.append(id) }
+        lost.onWindowPicked = { target, _ in confirmed.append(target.id) }
         lost.mouseDown(with: event(.leftMouseDown, at: a))
         lost.resignActiveForTesting()
         lost.mouseUp(with: event(.leftMouseUp, at: a))
@@ -1858,7 +1868,7 @@ enum OverlaySelfTest {
 
         for closed in [true, false] {
             let view = panel(dedicated: true)
-            view.onWindowPicked = { id, _ in confirmed.append(id) }
+            view.onWindowPicked = { target, _ in confirmed.append(target.id) }
             view.onConfirm = { _, _, _ in confirmed.append(0) }
             view.setClickProbeForTesting { [weak view] candidate in
                 if !closed { return .identityChanged }
@@ -1893,7 +1903,7 @@ enum OverlaySelfTest {
         shift(stale, b)
         while let pending = stale.windowSelection.picks.task { await pending.value }
         var composed: [CGWindowID] = []
-        stale.onWindowsConfirmed = { composed = $0.map(\.0) }
+        stale.onWindowsConfirmed = { composed = $0.map(\.id) }
         stale.setClickProbeForTesting { _ in .identityChanged }
         shift(stale, a)
         stale.pressReturnForTesting()
@@ -1999,7 +2009,7 @@ enum OverlaySelfTest {
             var result: [CGWindowID] = []
             var measurements = 0
             held.setClickProbeForTesting { candidate in measurements += 1; return .content(candidate.bounds) }
-            held.onWindowPicked = { id, _ in result.append(id) }
+            held.onWindowPicked = { target, _ in result.append(target.id) }
             held.mouseDown(with: event(.leftMouseDown, at: a))
             await held.windowSelection.picks.task?.value
             if changedOwner { held.setWindowPickCandidatesForTesting([reused]) }
@@ -2058,7 +2068,7 @@ enum OverlaySelfTest {
 
         let moved = panel(dedicated: true)
         var afterMove: [CGWindowID] = []
-        moved.onWindowPicked = { id, _ in afterMove.append(id) }
+        moved.onWindowPicked = { target, _ in afterMove.append(target.id) }
         moved.mouseDown(with: event(.leftMouseDown, at: a))
         moved.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: a.x + 10, y: a.y)))
         moved.mouseMoved(with: event(.mouseMoved, at: b))
@@ -2081,7 +2091,7 @@ enum OverlaySelfTest {
             var deliveries: [CGWindowID] = []
             var count = 0
             key.setClickProbeForTesting { candidate in count += 1; return .content(candidate.bounds) }
-            key.onWindowPicked = { id, _ in deliveries.append(id) }
+            key.onWindowPicked = { target, _ in deliveries.append(target.id) }
             key.mouseDown(with: event(.leftMouseDown, at: a))
             if ready { await key.windowSelection.picks.task?.value }
             key.pressReturnForTesting()
@@ -2130,7 +2140,7 @@ enum OverlaySelfTest {
                 first.setClickProbeForTesting(measure)
                 if crossScreen { next.setClickProbeForTesting(measure) }
                 var deliveries: [[CGWindowID]] = []
-                next.onWindowsConfirmed = { deliveries.append($0.map(\.0)) }
+                next.onWindowsConfirmed = { deliveries.append($0.map(\.id)) }
                 shift(first, a)
                 let pending = first.windowSelection.picks.task
                 shift(next, b)
@@ -2221,7 +2231,7 @@ enum OverlaySelfTest {
 
         let toggled = panel()
         var toggledSet: [CGWindowID] = []
-        toggled.onWindowsConfirmed = { toggledSet = $0.map(\.0) }
+        toggled.onWindowsConfirmed = { toggledSet = $0.map(\.id) }
         shift(toggled, a)
         shift(toggled, b)
         shift(toggled, a)
@@ -2294,7 +2304,7 @@ enum OverlaySelfTest {
 
         let keys = panel()
         var order: [CGWindowID] = []
-        keys.onWindowsConfirmed = { order = $0.map(\.0) }
+        keys.onWindowsConfirmed = { order = $0.map(\.id) }
         shift(keys, a)
         keys.keyDown(with: keyEvent(keyCode: 49, modifiers: []))
         keys.pressReturnForTesting()
@@ -2350,7 +2360,7 @@ enum OverlaySelfTest {
             var probes: [Int] = []
             var toggles: [Int] = []
             var delivered: [[CGWindowID]] = []
-            view.onWindowsConfirmed = { delivered.append($0.map(\.0)) }
+            view.onWindowsConfirmed = { delivered.append($0.map(\.id)) }
             view.onWindowToggled = { id, _, added in toggles.append(added ? Int(id) : -Int(id)) }
             view.setClickProbeForTesting { candidate in
                 probes.append(candidate.windowNumber)
@@ -2416,7 +2426,7 @@ enum OverlaySelfTest {
                 var probes: [Int] = []
                 var toggles: [Int] = []
                 var delivered: [[CGWindowID]] = []
-                view.onWindowsConfirmed = { delivered.append($0.map(\.0)) }
+                view.onWindowsConfirmed = { delivered.append($0.map(\.id)) }
                 view.onWindowToggled = { id, _, added in toggles.append(added ? Int(id) : -Int(id)) }
                 view.setClickProbeForTesting { candidate in
                     probes.append(candidate.windowNumber)
@@ -3011,7 +3021,7 @@ enum OverlaySelfTest {
         dedicated.setWindowPickCandidatesForTesting(stack.candidates)
         dedicated.mouseMoved(with: event(.mouseMoved, at: leftPoint))
         var confirmed: CGWindowID?
-        dedicated.onWindowPicked = { id, _ in confirmed = id }
+        dedicated.onWindowPicked = { target, _ in confirmed = target.id }
         dedicated.setHoverPickerForTesting(WindowHoverPicker(read: { _, _ in stack }, measure: { .content($0.bounds) }))
         dedicated.mouseMoved(with: event(.mouseMoved, at: rightPoint))
         dedicated.pressReturnForTesting()
@@ -9448,19 +9458,22 @@ enum OverlaySelfTest {
         let frameA = CGRect(x: 100, y: 100, width: 100, height: 80)
         let frameB = CGRect(x: 300, y: 50, width: 60, height: 40)
 
-        let selection: [(CGWindowID, CGRect)] = [(22, frameB), (11, frameA)]
+        let selection: [MultiWindowSelection.Entry] = [
+            .init(id: 22, frame: frameB, ownerPID: 42, layer: 0),
+            .init(id: 11, frame: frameA, ownerPID: 41, layer: 0)
+        ]
         var reads: [CGWindowID] = []
         do {
-            let capture = try await MultiWindowComposer.capture(selection) { id in
-                reads.append(id)
-                return id == 22 ? CapturedScreenshot(image: blue, scale: 1) : CapturedScreenshot(image: red, scale: 2)
+            let capture = try await MultiWindowComposer.capture(selection) { entry in
+                reads.append(entry.id)
+                return entry.id == 22 ? CapturedScreenshot(image: blue, scale: 1) : CapturedScreenshot(image: red, scale: 2)
             }
             check("multi-window: acquisition reads each selected id once in order and keeps Retina detail",
                   reads == [22, 11] && capture.shot.scale == 2 && capture.shot.image.width == 520)
         } catch { check("multi-window: acquire selected windows", false, error.localizedDescription) }
         do {
-            _ = try await MultiWindowComposer.capture(selection) { id in
-                if id == 11 { throw CaptureError.windowNotFound }
+            _ = try await MultiWindowComposer.capture(selection) { entry in
+                if entry.id == 11 { throw CaptureError.windowNotFound }
                 return CapturedScreenshot(image: blue, scale: 1)
             }
             check("multi-window: a missing window cannot produce a partial export", false)
@@ -9557,7 +9570,7 @@ enum OverlaySelfTest {
                     guard screen.intersects(global) else { return nil }
                     return WindowCandidate(windowNumber: id,
                                            bounds: global.offsetBy(dx: -screen.minX, dy: -screen.minY),
-                                           layer: 0, ownerPID: 9900, ownerName: "Fixture", isOwnedBySelf: false)
+                                           layer: 0, ownerPID: 9900 + pid_t(id), ownerName: "Fixture", isOwnedBySelf: false)
                 })
                 return view
             }
@@ -9586,21 +9599,22 @@ enum OverlaySelfTest {
             check("\(name): badges count click order across both displays",
                   left.windowSelectionBadgeNumbersForTesting == [3, 2]
                       && right.windowSelectionBadgeNumbersForTesting == [3, 1])
-            var confirmed: [(CGWindowID, CGRect)] = []
+            var confirmed: [MultiWindowSelection.Entry] = []
             left.onWindowsConfirmed = { confirmed = $0 }
             left.keyDown(with: keyEvent(keyCode: 36, modifiers: []))
             check("\(name): Return exports all displays in click order with full frames",
-                  confirmed.map(\.0) == [3, 2, 1] && confirmed.map(\.1) == [rightOnly, leftOnly, spanning])
+                  confirmed.map(\.id) == [3, 2, 1] && confirmed.map(\.frame) == [rightOnly, leftOnly, spanning]
+                      && confirmed.map(\.ownerPID) == [9903, 9902, 9901])
             right.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
             click(right, 240, 140)
             left.keyDown(with: keyEvent(keyCode: 36, modifiers: []))
             check("\(name): Esc clears all displays and another display can confirm the sole new window",
-                  confirmed.map(\.0) == [3])
+                  confirmed.map(\.id) == [3])
             click(left, 480, 470, plain: true)
             click(left, 600, 300)
             left.keyDown(with: keyEvent(keyCode: 36, modifiers: []))
             check("\(name): plain empty-desktop clicks cannot leave stale windows in the next export",
-                  confirmed.map(\.0) == [1])
+                  confirmed.map(\.id) == [1])
         }
 
         guard let red = makeSolidImage(color: .red, width: 200, height: 120),
@@ -9739,7 +9753,7 @@ enum OverlaySelfTest {
             returnConfirms.append((rect, action))
         }
         returnOverlay.onCopyKeeping = { rect, _ in returnKeeps.append(rect) }
-        returnOverlay.onWindowPicked = { id, _ in returnPicks.append(id) }
+        returnOverlay.onWindowPicked = { target, _ in returnPicks.append(target.id) }
         returnOverlay.mouseDown(with: event(.leftMouseDown, at: tapPoint))
         returnOverlay.mouseUp(with: event(.leftMouseUp, at: tapPoint))
         returnOverlay.keyDown(with: keyEvent(keyCode: 49, modifiers: []))
@@ -9838,7 +9852,7 @@ enum OverlaySelfTest {
 
         let armDragOverlay = makeOverlay()
         var armDragPicks: [CGWindowID] = []
-        armDragOverlay.onWindowPicked = { id, _ in armDragPicks.append(id) }
+        armDragOverlay.onWindowPicked = { target, _ in armDragPicks.append(target.id) }
         armDragOverlay.mouseDown(with: event(.leftMouseDown, at: tapPoint))
         armDragOverlay.mouseUp(with: event(.leftMouseUp, at: tapPoint))
         armDragOverlay.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 600, y: 300)))
@@ -9906,7 +9920,7 @@ enum OverlaySelfTest {
         let wobbleOverlay = makeOverlay()
         wobbleOverlay.setWindowPickCandidatesForTesting([everywhere])
         var wobblePicks: [CGWindowID] = []
-        wobbleOverlay.onWindowPicked = { id, _ in wobblePicks.append(id) }
+        wobbleOverlay.onWindowPicked = { target, _ in wobblePicks.append(target.id) }
         do {
             wobbleOverlay.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 300, y: 300)))
             wobbleOverlay.mouseDragged(with: event(.leftMouseDragged, at: CGPoint(x: 303.9, y: 300)))
@@ -9953,7 +9967,7 @@ enum OverlaySelfTest {
         let existingOverlay = makeOverlay(showCrosshair: true)
         existingOverlay.applySelectionForTesting(CGRect(x: 500, y: 400, width: 200, height: 150))
         var existingPicks: [CGWindowID] = []
-        existingOverlay.onWindowPicked = { id, _ in existingPicks.append(id) }
+        existingOverlay.onWindowPicked = { target, _ in existingPicks.append(target.id) }
         existingOverlay.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 200, y: 500)))
         existingOverlay.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: 200, y: 500)))
         check(
@@ -10011,7 +10025,7 @@ enum OverlaySelfTest {
             showCrosshair: false
         )
         var controllerPicks: [CGWindowID] = []
-        tapController.onWindowPicked = { id, _, _ in controllerPicks.append(id) }
+        tapController.onWindowPicked = { target, _, _ in controllerPicks.append(target.id) }
         if let screen = NSScreen.main {
             tapController.presentPanelsForTesting(on: screen)
         }
@@ -10125,7 +10139,7 @@ enum OverlaySelfTest {
         // click path.
         let hoverClickOverlay = makeOverlay()
         var hoverClickIDs: [CGWindowID] = []
-        hoverClickOverlay.onWindowPicked = { id, _ in hoverClickIDs.append(id) }
+        hoverClickOverlay.onWindowPicked = { target, _ in hoverClickIDs.append(target.id) }
         hoverClickOverlay.mouseMoved(with: event(.mouseMoved, at: tapPoint))
         hoverClickOverlay.mouseDown(with: event(.leftMouseDown, at: tapPoint))
         hoverClickOverlay.mouseUp(with: event(.leftMouseUp, at: tapPoint))
@@ -10253,7 +10267,7 @@ enum OverlaySelfTest {
         print("[ishot] --- shift multi-window / F / ratios / scroll ---")
         let multi = makeOverlay()
         var toggles: [(CGWindowID, Bool)] = []
-        var confirmedSets: [[(CGWindowID, CGRect)]] = []
+        var confirmedSets: [[MultiWindowSelection.Entry]] = []
         var multiCancels = 0
         multi.onWindowToggled = { id, _, selected in toggles.append((id, selected)) }
         multi.onWindowsConfirmed = { confirmedSets.append($0) }
@@ -10288,8 +10302,8 @@ enum OverlaySelfTest {
         check(
             "ishot multi: Return composites both windows",
             confirmedSets.count == 1
-                && confirmedSets.first?.map(\.0) == [501, 502],
-            "sets=\(confirmedSets.count) ids=\(confirmedSets.first?.map(\.0) ?? [])"
+                && confirmedSets.first?.map(\.id) == [501, 502],
+            "sets=\(confirmedSets.count) ids=\(confirmedSets.first?.map(\.id) ?? [])"
         )
 
         // Esc clears the set first, then cancels on the second press.
@@ -10310,7 +10324,7 @@ enum OverlaySelfTest {
         // A plain click clears the set and captures that window.
         let plainOverlay = makeOverlay()
         var plainPicks: [CGWindowID] = []
-        plainOverlay.onWindowPicked = { id, _ in plainPicks.append(id) }
+        plainOverlay.onWindowPicked = { target, _ in plainPicks.append(target.id) }
         shiftClick(plainOverlay, CGPoint(x: 900, y: 600))
         plainOverlay.mouseDown(with: event(.leftMouseDown, at: CGPoint(x: 900, y: 600)))
         plainOverlay.mouseUp(with: event(.leftMouseUp, at: CGPoint(x: 900, y: 600)))
@@ -10535,7 +10549,7 @@ enum OverlaySelfTest {
         )
         confirmOverlay.setWindowPickCandidatesForTesting(windows)
         var confirmPicks: [CGWindowID] = []
-        confirmOverlay.onWindowPicked = { id, _ in confirmPicks.append(id) }
+        confirmOverlay.onWindowPicked = { target, _ in confirmPicks.append(target.id) }
         check(
             "window confirm: the overlay starts in window-only mode",
             confirmOverlay.isWindowConfirmationModeForTesting
@@ -10635,7 +10649,7 @@ enum OverlaySelfTest {
                 startsInWindowPick: true
             )
             var controllerPicks: [CGWindowID] = []
-            confirmController.onWindowPicked = { id, _, _ in controllerPicks.append(id) }
+            confirmController.onWindowPicked = { target, _, _ in controllerPicks.append(target.id) }
             confirmController.presentPanelsForTesting(on: screen)
             if let view = confirmController.overlayViewsForTesting.first {
                 check(
@@ -17229,8 +17243,9 @@ enum OverlaySelfTest {
         }
 
         let windowFrame = CGRect(origin: CGPoint(x: 100, y: 200), size: size)
-        let shot = await CaptureOverlayController.regionWindowShot(5150, matching: windowFrame) { id in
-            guard id == 5150 else { throw CaptureError.windowNotFound }
+        let target = WindowIdentity(id: 5150, ownerPID: 41)
+        let shot = try? await CaptureOverlayController.regionWindowShot(target, matching: windowFrame) { window in
+            guard window == target else { throw CaptureError.windowNotFound }
             return CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
         }
         let style = ScreenshotDecoration(cornerRadius: 12, shadowSize: 28)
@@ -17261,7 +17276,7 @@ enum OverlaySelfTest {
                 && ScreenCapture.windowContour(for: desktop) == .windowFromDisplay)
 
         let resizedFrame = windowFrame.insetBy(dx: 1, dy: 0)
-        let resized = await CaptureOverlayController.regionWindowShot(5150, matching: resizedFrame) { _ in
+        let resized = try? await CaptureOverlayController.regionWindowShot(target, matching: resizedFrame) { _ in
             CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
         }
         check("window contour: fall back to the crop when the captured window has resized", resized == nil)
@@ -17281,25 +17296,25 @@ enum OverlaySelfTest {
             return
         }
         let active = CapturedScreenshot(image: activeImage, scale: 2, contour: .nativeWindow)
-        let frozen = FrozenWindow(id: 5150, frame: windowFrame, shot: active)
+        let frozen = FrozenWindow(identity: target, frame: windowFrame, shot: active)
         var liveCaptures: [CGWindowID] = []
-        let capture: (CGWindowID) async throws -> CapturedScreenshot = { id in
-            liveCaptures.append(id)
+        let capture: (WindowIdentity) async throws -> CapturedScreenshot = { window in
+            liveCaptures.append(window.id)
             return CapturedScreenshot(image: isolated, scale: 2, contour: .nativeWindow)
         }
-        let picked = await CaptureOverlayController.regionWindowShot(
-            5150, matching: windowFrame, frozenWindow: frozen, capture: capture
+        let picked = try? await CaptureOverlayController.regionWindowShot(
+            target, matching: windowFrame, frozenWindow: frozen, capture: capture
         )
         check("window title bar: confirmed selection exports the foreground pixels and native corners",
               liveCaptures.isEmpty && picked?.image === activeImage && picked?.contour == .nativeWindow
                 && pixel(picked?.image ?? isolated, x: 128, y: 12)?.g == 0
                 && pixel(picked?.image ?? isolated, x: 0, y: 0)?.a == 0)
 
-        let moved = await CaptureOverlayController.regionWindowShot(
-            5150, matching: windowFrame.offsetBy(dx: 4, dy: 0), frozenWindow: frozen, capture: capture
+        let moved = try? await CaptureOverlayController.regionWindowShot(
+            target, matching: windowFrame.offsetBy(dx: 4, dy: 0), frozenWindow: frozen, capture: capture
         )
-        let other = await CaptureOverlayController.regionWindowShot(
-            5151, matching: windowFrame, frozenWindow: frozen, capture: capture
+        let other = try? await CaptureOverlayController.regionWindowShot(
+            WindowIdentity(id: 5151, ownerPID: 42), matching: windowFrame, frozenWindow: frozen, capture: capture
         )
         check("window title bar: moved and different windows use their own live pixels",
               liveCaptures == [5150, 5151] && moved?.image === isolated && other?.image === isolated)

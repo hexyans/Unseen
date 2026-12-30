@@ -20,6 +20,21 @@ struct WindowCaptureTests {
         #expect(!ScreenCapture.ownerChanged(from: nil, to: 42))
     }
 
+    @Test func foregroundAndConfirmedWindowReadsAllowUnknownOwners() async throws {
+        let owners: [(pid_t?, pid_t?)] = [(41, 41), (41, nil), (0, 42), (nil, 42)]
+        for (expected, current) in owners {
+            var reads = 0
+            do {
+                _ = try await ScreenCapture.checkedWindowShot(expected: expected, current: current) {
+                    reads += 1
+                    throw CaptureError.windowNotFound
+                }
+                Issue.record("Missing bitmap should fail the read")
+            } catch CaptureError.windowNotFound {}
+            #expect(reads == 1)
+        }
+    }
+
     @Test func probeDistinguishesAReusedIDFromAnUnavailableImage() async {
         let item = probeCandidate(9011)
         let size = item.bounds.size
@@ -232,9 +247,12 @@ struct WindowCaptureTests {
         let shot = CapturedScreenshot(image: image, scale: 2, contour: ScreenCapture.windowContour(for: image))
         #expect(shot.contour == .nativeWindow)
         let frame = CGRect(origin: CGPoint(x: -12, y: 30), size: shot.pointSize)
-        let frozen = FrozenWindow(id: 11, frame: frame, shot: shot)
-        #expect(frozen.image(for: 11, in: frame.offsetBy(dx: 0.5, dy: 0))?.image === image)
-        #expect(frozen.image(for: 11, in: frame.offsetBy(dx: 1, dy: 0)) == nil)
-        #expect(frozen.image(for: 12, in: frame) == nil)
+        let target = WindowIdentity(id: 11, ownerPID: 41)
+        let frozen = FrozenWindow(identity: target, frame: frame, shot: shot)
+        #expect(frozen.image(for: target, in: frame.offsetBy(dx: 0.5, dy: 0))?.image === image)
+        #expect(frozen.image(for: target, in: frame.offsetBy(dx: 1, dy: 0)) == nil)
+        #expect(frozen.image(for: WindowIdentity(id: 12, ownerPID: 41), in: frame) == nil)
+        #expect(frozen.image(for: WindowIdentity(id: 11, ownerPID: 42), in: frame) == nil)
+        #expect(frozen.image(for: WindowIdentity(id: 11, ownerPID: 0), in: frame)?.image === image)
     }
 }

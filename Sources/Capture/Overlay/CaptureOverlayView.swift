@@ -1,6 +1,12 @@
 import AppKit
 import CoreGraphics
 
+private extension WindowPick {
+    var isolatedWindow: WindowIdentity? {
+        isolatedWindowID.map { WindowIdentity(id: $0, ownerPID: candidate.ownerPID) }
+    }
+}
+
 /// Root of one screen's capture overlay.
 ///
 /// Its only jobs are: own the four child views, route mouse/keyboard events to
@@ -44,10 +50,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// `position` is the view-local frame; the controller converts it.
     var onWindowToggled: ((CGWindowID, CGRect, Bool) -> Void)?
     /// Multi-window mode: Return pressed with the global frames in click order.
-    var onWindowsConfirmed: (([(CGWindowID, CGRect)]) -> Void)?
+    var onWindowsConfirmed: (([MultiWindowSelection.Entry]) -> Void)?
     /// Window picking: the user clicked the highlighted window. The rectangle
     /// is that window's local frame (the controller converts it for delivery).
-    var onWindowPicked: ((CGWindowID, CGRect) -> Void)?
+    var onWindowPicked: ((WindowIdentity, CGRect) -> Void)?
     /// Scroll entry: a finished new selection is reported here instead of
     /// `.ocr` auto-confirm.
     var onSelectionDrawn: ((CGRect, [Annotation]) -> Void)?
@@ -249,7 +255,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// drag, or Esc) drops back to normal region drawing.
     private var armedWindowPick: WindowPick?
     /// A picked display crop must not be matched to another window of the same size.
-    private var selectedWindowCrop: (rect: CGRect, windowID: CGWindowID?)?
+    private var selectedWindowCrop: (rect: CGRect, window: WindowIdentity?)?
     /// The armed pick that was on screen when the mouse went down. Mouse-up
     /// needs it to tell "second click on the same window" from "clicked
     /// somewhere else", because mouse-down already clears the visual state.
@@ -3552,10 +3558,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     /// Full window selections can use the window's actual alpha contour.
     /// Partial selections still sample the display at their selected bounds.
-    func wholeWindowID(for rect: CGRect) -> CGWindowID? {
+    func wholeWindow(for rect: CGRect) -> WindowIdentity? {
         // A live isolated window may have changed since the user reviewed the display crop.
         guard !hasPrivacyMask, allowsWindowPick, !windowConfirmationOnly else { return nil }
-        if let selectedWindowCrop, selectedWindowCrop.rect == rect { return selectedWindowCrop.windowID }
+        if let selectedWindowCrop, selectedWindowCrop.rect == rect { return selectedWindowCrop.window }
         let pixel = selectionBorder.pixelSide
         func matches(_ frame: CGRect) -> Bool {
             bounds.contains(frame) && abs(rect.minX - frame.minX) <= pixel
@@ -3563,7 +3569,9 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
                 && abs(rect.maxY - frame.maxY) <= pixel
         }
         let matching = windowPickCandidates.filter { matches($0.bounds) }
-        return multiWindowCandidates(in: matching).first.map { CGWindowID($0.windowNumber) }
+        return multiWindowCandidates(in: matching).first.map {
+            WindowIdentity(id: CGWindowID($0.windowNumber), ownerPID: $0.ownerPID)
+        }
     }
 
     private func multiWindowCandidates(in windows: [WindowCandidate]) -> [WindowCandidate] {
@@ -3641,7 +3649,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             NSSound.beep()
             return
         }
-        onWindowsConfirmed?(windowSelection.windows.map { ($0.id, $0.frame) })
+        onWindowsConfirmed?(windowSelection.windows)
     }
 
     private func clearWindowSelection() {
@@ -3856,7 +3864,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             toolbarIsRevealed = true
             selectionBorder.setSelection(rect)
             let whole = rect == target.candidate.bounds
-            selectedWindowCrop = (selectionBorder.selectionRect, whole ? target.isolatedWindowID : nil)
+            selectedWindowCrop = (selectionBorder.selectionRect, whole ? target.isolatedWindow : nil)
             layoutSelection()
             freezeCrosshair(for: rect, releasedAt: point)
             scanPrivacyIfEnabled()
@@ -3952,8 +3960,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             + "layer=\(target.candidate.layer) "
             + "rect=\(NSStringFromRect(target.rect)) trimmed=\(target.trimmed)"
         )
-        if let id = target.isolatedWindowID {
-            onWindowPicked?(id, target.rect)
+        if let window = target.isolatedWindow {
+            onWindowPicked?(window, target.rect)
         } else {
             // Reuse region delivery for the pre-activation desktop snapshot
             // and its panel-excluding fallback if the snapshot was unavailable.

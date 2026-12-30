@@ -10,6 +10,8 @@ final class MultiWindowSelection {
         let frame: CGRect
         let ownerPID: pid_t
         let layer: Int
+
+        var identity: WindowIdentity { WindowIdentity(id: id, ownerPID: ownerPID) }
     }
 
     let picks = WindowPickQueue()
@@ -304,15 +306,17 @@ enum MultiWindowComposer {
     /// the capture before a partial composite reaches the clipboard.
     @MainActor
     static func capture(
-        _ selection: [(CGWindowID, CGRect)],
-        readWindow: (CGWindowID) async throws -> CapturedScreenshot
+        _ selection: [MultiWindowSelection.Entry],
+        readWindow: (MultiWindowSelection.Entry) async throws -> CapturedScreenshot
     ) async throws -> (shot: CapturedScreenshot, frame: CGRect) {
-        guard let frame = boundingRect(of: selection.map(\.1)) else { throw CaptureError.encodingFailed }
+        guard let frame = boundingRect(of: selection.map(\.frame)) else { throw CaptureError.encodingFailed }
         var pieces: [Piece] = []
         var scale: CGFloat = 1
-        for (id, rect) in selection {
-            let shot = try await readWindow(id)
-            pieces.append(Piece(image: shot.image, frame: rect))
+        for entry in selection {
+            try Task.checkCancellation()
+            let shot = try await readWindow(entry)
+            try Task.checkCancellation()
+            pieces.append(Piece(image: shot.image, frame: entry.frame))
             scale = max(scale, shot.scale)
         }
         guard let image = compose(pieces: pieces, scale: scale) else { throw CaptureError.encodingFailed }
