@@ -235,6 +235,11 @@ struct ChatLayout {
             && (item.width > side * 1.22 || item.height > side * 1.25 || shortMessages.contains(item))
     }
 
+    private func isRecognizedGlyph(_ box: CGRect) -> Bool {
+        let center = CGPoint(x: box.midX, y: box.midY)
+        return lines.contains { $0.contains(center) && $0.height >= box.height * 0.72 }
+    }
+
     func isWideReply(_ bubble: CGRect, among wide: [CGRect]) -> Bool {
         // Other wide frames may enclose the whole row, never just the message.
         let interior = bubble.insetBy(dx: bubble.height * 0.04, dy: 0)
@@ -256,17 +261,22 @@ struct ChatLayout {
         // A small row inside a window can be as short as the surrounding
         // glyphs. A square letter alone isn't a sender: its neighbor must
         // contain its own ink, separately from the outline.
-        let tiles = contents.filter { isSquare($0) && max($0.width, $0.height) >= minimumPortrait }
+        let tiles = contents.filter {
+            isSquare($0) && max($0.width, $0.height) >= minimumPortrait && !isRecognizedGlyph($0)
+        }
         guard !tiles.isEmpty else { return true }
         return !contents.contains { reply in
             guard tiles.contains(where: { tile in
                 let side = max(tile.width, tile.height)
                 let rightward = tile.midX < reply.midX
-                return inMessageRow(reply, beside: tile, side: side)
-                    && isBubble(reply, side: side, distance: gap(from: tile, to: reply, rightward: rightward))
+                guard inMessageRow(reply, beside: tile, side: side) else { return false }
+                return isBubble(reply, side: side, distance: gap(from: tile, to: reply, rightward: rightward))
+                    || (isSquare(reply) && isShortMessage(reply, beside: tile))
             }) else { return false }
+            // OCR can inset a word's own bounds by a pixel. Only an
+            // independent contour distinguishes text inside a bubble.
             let inside = reply.insetBy(dx: 1, dy: 1)
-            return contents.contains(where: inside.contains) || lines.contains(where: inside.contains)
+            return contents.contains(where: inside.contains)
         }
     }
 
@@ -612,8 +622,7 @@ struct ChatLayout {
         var squares = (candidates + groups).filter { box in
             let center = CGPoint(x: box.midX, y: box.midY)
             // A printed Chinese character or an emoji in a bubble also has a square contour.
-            let recognized = lines.contains { $0.contains(center) && $0.height >= box.height * 0.72 }
-                && !inTimedPair(box)
+            let recognized = isRecognizedGlyph(box) && !inTimedPair(box)
             if recognized || max(box.width, box.height) > portraitLimit {
                 // On a narrow crop an avatar can span a third of the image.
                 // Vision also occasionally reads the entire picture as a glyph.

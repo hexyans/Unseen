@@ -39,7 +39,10 @@ struct ChatAvatarTests {
             c.fill(ink)
             let image = try #require(c.makeImage())
             let body = ink.map { $0.applying(pixels) }
-            let inputs: [[CGRect]] = body.isEmpty ? [[]] : [[], body]
+            var inputs: [[CGRect]] = body.isEmpty ? [[]] : [[], body]
+            if incoming, scale == 1, length == 747 {
+                inputs.append(body.map { $0.insetBy(dx: 1, dy: 1) })
+            }
             for lines in inputs {
                 let regions = PrivacyScan.chatRegions(image, lines: lines)
                 let sample = "width=\(length), ink=\(ink.count), lines=\(lines.count)"
@@ -78,6 +81,9 @@ struct ChatAvatarTests {
         let small = box(75, 21, 15, 15)
         try scan(751, ink: [box(126, 29, 80, 7)] + words.suffix(2),
                  nested: [small, box(100, 25, 243, 15)], expected: small)
+        let sender = box(75, 22, 18, 18)
+        try scan(751, ink: [box(105, 29, 8, 8)] + words.suffix(2),
+                 nested: [sender, box(100, 24, 18, 18)], expected: sender)
     }
 
     @Test(arguments: [false, true], [1, 2])
