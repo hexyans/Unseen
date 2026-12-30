@@ -569,6 +569,67 @@ struct ChatLayoutTests {
         check(peers, [name, lower], clear: [clock, lower])
     }
 
+    @Test(arguments: [(1, false), (2, true)])
+    func topClippedSenderRequiresAnOppositeSenderInTheSamePane(scale: Int, mirror: Bool) {
+        // Only 31 points of a 70-point portrait remain. There is no intact
+        // portrait in this column, but the sender across the chat is visible.
+        let part = CGRect(x: 511, y: 0, width: 72, height: 33)
+        let target = CGRect(x: 511, y: 0, width: 70, height: 31)
+        let bubble = CGRect(x: 600, y: 0, width: 171, height: 39)
+        let peer = CGRect(x: 1520, y: 198, width: 65, height: 70)
+        let reply = CGRect(x: 1418, y: 204, width: 88, height: 74)
+        let word = CGRect(x: 1441, y: 229, width: 32, height: 22)
+        let stamp = CGRect(x: 1349, y: 249, width: 60, height: 18)
+        let factor = CGFloat(scale)
+        let tx = CGAffineTransform(a: mirror ? -factor : factor, b: 0, c: 0, d: factor,
+                                   tx: mirror ? 1641 * factor : 0, ty: 0)
+        func check(_ body: CGRect = bubble, other: [CGRect] = [peer, reply], edges: [CGFloat] = [489, 1585],
+                   lines: [CGRect] = [word, stamp], times: [CGRect] = [stamp], cover: Bool = false) {
+            let layout = ChatLayout(width: 1641 * factor, components: ([part, body] + other).map { $0.applying(tx) },
+                                    lines: lines.map { $0.applying(tx) },
+                                    dividers: edges.map { (mirror ? 1641 - $0 : $0) * factor }.sorted(),
+                                    times: times.map { $0.applying(tx) }, height: 363 * factor)
+            let masks = layout.regions()
+            if cover {
+                #expect(masks.contains { $0.contains(target.applying(tx)) })
+                #expect(masks.contains { $0.contains(peer.applying(tx)) })
+            } else {
+                #expect(!masks.contains { $0.intersects(target.applying(tx)) })
+            }
+            let fixed = [body] + (other.contains(reply) ? [reply, word, stamp] : [])
+            let extra = (lines + times).filter { !fixed.contains($0) }
+            for keep in fixed + extra {
+                #expect(!masks.contains { $0.intersects(keep.applying(tx)) })
+            }
+        }
+        check(cover: true)
+        check(times: [], cover: true)
+        check(lines: [], times: [], cover: true)
+        check(bubble.offsetBy(dx: -2, dy: 0), cover: true)
+        let glyphs = [614, 648, 682].map { CGRect(x: $0, y: 0, width: 30, height: 12) }
+        let file = [CGRect(x: 614, y: 0, width: 98, height: 12), CGRect(x: 614, y: 17, width: 62, height: 12)]
+        check(other: [peer, reply] + glyphs, lines: [word, stamp, file[0]], cover: true)
+        check(edges: [489, 850, 1585])
+        check(edges: [489, 583, 1585])
+        // Near the far edge, but facing out of the conversation.
+        let icon = CGRect(x: 1457, y: 198, width: 62, height: 62)
+        let card = CGRect(x: 1526, y: 204, width: 58, height: 102)
+        check(other: [icon, card], lines: [CGRect(x: 1531, y: 229, width: 40, height: 22)], times: [])
+        check(other: [])
+        check(other: [peer])
+        check(CGRect(x: 600, y: 0, width: 171, height: 33))
+        check(bubble.offsetBy(dx: 0, dy: 4))
+        check(bubble.offsetBy(dx: -14, dy: 0))
+        check(lines: [word, stamp, CGRect(x: 517, y: 34, width: 65, height: 15)])
+        check(times: [stamp, CGRect(x: 516, y: 8, width: 62, height: 18)])
+        check(lines: [word, stamp, CGRect(x: 517, y: 4, width: 57, height: 17)])
+        check(lines: [word, stamp, bubble])
+        check(lines: [word, stamp] + file)
+        check(other: [peer, reply] + file, lines: [], times: [])
+        check(other: [peer, reply, file[1]] + glyphs, lines: [word, stamp, file[1]])
+        check(other: [peer, reply, CGRect(x: 590, y: 0, width: 196, height: 49)])
+    }
+
     @Test func verticallyCroppedContactsKeepNamesSeparateFromPreviews() throws {
         let c = try #require(CGContext(data: nil, width: 440, height: 402, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
