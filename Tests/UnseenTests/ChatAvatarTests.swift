@@ -2141,8 +2141,10 @@ struct ChatAvatarTests {
                 fill(box, 0.6, radius: 11)
                 if detail == .edgeBlocks {
                     // Rotationally symmetric accents touch the outline and merge with it.
-                    fill(CGRect(x: box.minX, y: box.minY + 14, width: 20, height: 8), 0.3)
-                    fill(CGRect(x: box.maxX - 20, y: box.maxY - 22, width: 20, height: 8), 0.3)
+                    // Extending them into the corners keeps the visible fill convex.
+                    let depth: CGFloat = dark ? 22 : 8
+                    fill(CGRect(x: box.minX, y: box.minY + 22 - depth, width: 20, height: depth), 0.3)
+                    fill(CGRect(x: box.maxX - 20, y: box.maxY - 22, width: 20, height: depth), 0.3)
                 }
                 if detail == .tab {
                     fill(CGRect(x: box.minX + 55, y: box.minY - 3, width: 20, height: 3), 0.3)

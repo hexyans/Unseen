@@ -231,7 +231,8 @@ enum PrivacyScan {
         // A badge breaks the symmetry of a rounded corner. Compare the
         // top and left strips with their opposites, tolerating antialiasing.
         let depth = Int(tile.height / 8)
-        guard right - left >= depth * 2, bottom - top >= depth * 2 else { return false }
+        guard left > 0, right < w - 1, top > 0, bottom < h - 1,
+              right - left >= depth * 2, bottom - top >= depth * 2 else { return false }
         let text = glyphs.offsetBy(dx: -area.minX, dy: -area.minY).integral
         var previous = x...x
         for py in ys {
@@ -242,16 +243,26 @@ enum PrivacyScan {
                 if !xs.allSatisfy(clear) { return false }
                 continue
             }
-            guard (xs.lowerBound..<left).allSatisfy(clear), ((right + 1)..<w).allSatisfy(clear) else {
-                return false
-            }
             // A plain bubble has a continuous fill through its center.
             // A one-pixel stripe may disappear from the scaled contours,
             // and matching stripes on both edges can be symmetric.
             func background(_ col: Int) -> Bool { color(col, py) == fill }
             let span = left...right
+            // A rounded corner can have several blended pixels in one row.
+            // Each must still touch both solid colors across the diagonal.
+            func corner(_ col: Int) -> Bool {
+                if clear(col) { return true }
+                guard span.contains(col) else { return false }
+                let dx = col < x ? 1 : -1, dy = py < y ? 1 : -1
+                guard color(col + dx, py + dy) == fill, color(col - dx, py - dy) == outside else { return false }
+                let pixel = color(col, py)
+                return (0..<4).allSatisfy {
+                    (min(outside[$0], fill[$0])...max(outside[$0], fill[$0])).contains(pixel[$0])
+                }
+            }
             guard let start = span.first(where: background), let end = span.last(where: background),
-                  start <= x, end >= x, (start...end).allSatisfy({
+                  start <= x, end >= x, (xs.lowerBound..<start).allSatisfy(corner),
+                  ((end + 1)..<w).allSatisfy(corner), (start...end).allSatisfy({
                       background($0) || text.contains(CGPoint(x: $0, y: py))
                   }) else { return false }
             // Rounded corners widen toward the middle. A pair of opposite
