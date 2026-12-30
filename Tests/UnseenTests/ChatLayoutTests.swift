@@ -606,7 +606,9 @@ struct ChatLayoutTests {
         check(times: [], cover: true)
         check(lines: [], times: [], cover: true)
         check(bubble.offsetBy(dx: -2, dy: 0), cover: true)
-        check(lines: [word, stamp, CGRect(x: 616, y: 0, width: 135, height: 11)], cover: true)
+        let glyphs = [614, 648, 682].map { CGRect(x: $0, y: 0, width: 30, height: 12) }
+        let file = [CGRect(x: 614, y: 0, width: 98, height: 12), CGRect(x: 614, y: 17, width: 62, height: 12)]
+        check(other: [peer, reply] + glyphs, lines: [word, stamp, file[0]], cover: true)
         check(edges: [489, 850, 1585])
         check(edges: [489, 583, 1585])
         // Near the far edge, but facing out of the conversation.
@@ -622,10 +624,9 @@ struct ChatLayoutTests {
         check(times: [stamp, CGRect(x: 516, y: 8, width: 62, height: 18)])
         check(lines: [word, stamp, CGRect(x: 517, y: 4, width: 57, height: 17)])
         check(lines: [word, stamp, bubble])
-        let file = [CGRect(x: 614, y: 0, width: 98, height: 12), CGRect(x: 614, y: 17, width: 62, height: 12)]
         check(lines: [word, stamp] + file)
         check(other: [peer, reply] + file, lines: [], times: [])
-        check(other: [peer, reply] + file, lines: [word, stamp, file[1]])
+        check(other: [peer, reply, file[1]] + glyphs, lines: [word, stamp, file[1]])
         check(other: [peer, reply, CGRect(x: 590, y: 0, width: 196, height: 49)])
     }
 

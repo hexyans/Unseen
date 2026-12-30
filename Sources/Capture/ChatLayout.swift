@@ -331,6 +331,36 @@ struct ChatLayout {
         }
     }
 
+    // OCR may pick up only one line of a file description. Join vertically
+    // overlapping glyphs before measuring a row, ignoring isolated strokes.
+    private func fitsSingleTextRow(in bubble: CGRect, side: CGFloat) -> Bool {
+        let glyphs = components.filter {
+            $0 != bubble && bubble.contains($0) && $0.height > side * 0.1
+        }.sorted { $0.minY < $1.minY }
+        var rows = [CGRect]()
+        var bottom = -CGFloat.infinity
+        for glyph in glyphs {
+            // All glyphs in a row must overlap at a common height. A tall
+            // stroke in the gap must not join two separate lines.
+            if let last = rows.last, glyph.minY < bottom {
+                rows[rows.count - 1] = last.union(glyph)
+                bottom = min(bottom, glyph.maxY)
+            } else {
+                rows.append(glyph)
+                bottom = glyph.maxY
+            }
+        }
+        let words = rows.filter { $0.width > side * 0.5 }
+        guard words.count <= 1 else { return false }
+        let text = lines.filter { $0.intersects(bubble) } + words
+        let top = text.map(\.minY).max() ?? 0
+        // The crop may leave no text. Otherwise keep it clear of the sides and bottom.
+        return text.allSatisfy {
+            $0.maxY > top && bubble.insetBy(dx: side * 0.1, dy: 0).contains($0)
+                && bubble.maxY - $0.maxY > side * 0.1
+        }
+    }
+
     // A top crop can remove every complete portrait on this side. Require
     // a matching sender across the same pane and a separately clipped bubble.
     private func isClippedSender(_ part: CGRect, opposite senders: [(box: CGRect, rightward: Bool)]) -> Bool {
@@ -347,17 +377,8 @@ struct ChatLayout {
                 $0.minY == 0 && $0.width > side * 1.8
                     && (0.03...0.18).contains(($0.height - part.height) / side)
                     && (clearance...side * 0.5).contains(gap(from: part, to: $0, rightward: rightward))
-            }), !isEmbedded(bubble), !times.contains(where: { $0.intersects(bubble) }) else { continue }
-            // A label spanning its outline or a file icon beside two lines is ambiguous.
-            // OCR may only pick up one of the two lines of a file description.
-            let text = lines.filter { $0.intersects(bubble) } + components.filter {
-                $0 != bubble && bubble.contains($0) && $0.width > side * 0.5 && $0.height > side * 0.1
-            }
-            let top = text.map(\.minY).max() ?? 0
-            guard text.allSatisfy({
-                $0.maxY > top && bubble.insetBy(dx: side * 0.1, dy: 0).contains($0)
-                    && bubble.maxY - $0.maxY > side * 0.1
-            }) else { continue }
+            }), !isEmbedded(bubble), !times.contains(where: { $0.intersects(bubble) }),
+               fitsSingleTextRow(in: bubble, side: side) else { continue }
             if senders.contains(where: { sender in
                 let peer = sender.box
                 guard sender.rightward != rightward, isSquare(peer),
