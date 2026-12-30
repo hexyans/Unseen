@@ -783,38 +783,57 @@ enum PrivacyScan {
                         result[offset] = .interior
                         continue
                     }
-                    // Confirm a horizontal edge near the side and at the
-                    // middle. Checking the innermost turn at each end keeps
-                    // the scan linear even on alternating columns.
-                    func corner(_ row: Int?, fromTop: Bool) -> Bool {
-                        guard let row else { return false }
+                    func corner(_ row: Int?, fromTop: Bool) -> (across: Bool, mirrored: Bool) {
+                        guard let row else { return (false, false) }
                         func crosses(_ x: Int, to stop: Int) -> Bool {
                             (min(row, stop)..<max(row, stop)).contains { y in
                                 let j = x + y * stride
                                 return different(4 * j, 4 * (j + stride))
                             }
                         }
-                        return crosses(inside, to: fromTop ? first : last)
-                            && crosses(center, to: fromTop ? 0 : across - 1)
+                        let end = fromTop ? first : last
+                        guard crosses(inside, to: end) else { return (false, false) }
+                        let limit = fromTop ? 0 : across - 1
+                        let full = crosses(center, to: limit)
+                        // A crop can remove the horizontal frame but leave
+                        // both rounded ends. Check the opposite corner and
+                        // the shadow along and across the two side margins.
+                        let otherDepth = fromStart ? padding.trailing : padding.leading
+                        let other = fromStart ? length - 1 - otherDepth : otherDepth
+                        func shadow(at x: Int, outward: Int, depth: Int) -> Bool {
+                            let mid = x + (across / 2) * stride
+                            let fall = Int(bytes[4 * mid + 3]) - Int(bytes[4 * (x + limit * stride) + 3])
+                            return fall > colorTolerance
+                                && fades(mid, toward: outward, available: depth - 1, edge: .frame)
+                        }
+                        guard paired, abs(offset - boundary) <= 1, min(depth, otherDepth) > 1,
+                              (fromTop ? ends.trailing : ends.leading) == 0,
+                              shadow(at: border + outward, outward: outward, depth: depth),
+                              shadow(at: other - outward, outward: -outward, depth: otherDepth)
+                        else { return (full, false) }
+                        return (full, crosses(other + outward * cornerWidth, to: end))
                     }
-                    let topTurns = corner(top, fromTop: true)
-                    let bottomTurns = corner(bottom, fromTop: false)
+                    let upper = corner(top, fromTop: true)
+                    let lower = corner(bottom, fromTop: false)
                     if !interrupted {
-                        // A continuous side can change tint partway down.
-                        // One confirmed turn suffices for the short gaps
-                        // at the corners, even when the other end darkens.
-                        if !topTurns && !bottomTurns { result[offset] = .interior }
+                        // One full turn suffices for short gaps. Without
+                        // either horizontal edge require all four corners.
+                        if !upper.across && !lower.across && !(upper.mirrored && lower.mirrored) {
+                            result[offset] = .interior
+                        }
                         continue
                     }
                     // A title bar can turn just like the window itself.
-                    // Across longer breaks, require the outer shadow to
-                    // fade at each open end of the measured side.
+                    // Require a fade at each open end across longer breaks.
                     func outsideAlpha(_ y: Int) -> Int {
                         Int(bytes[4 * (border + outward + y * stride) + 3])
                     }
+                    // A very broad shadow may already have faded at the
+                    // quarter mark of a short crop. Keep the full turn check.
                     let fadesAbove = outsideAlpha(middle.lowerBound) - outsideAlpha(0) > colorTolerance
                     let fadesBelow = outsideAlpha(middle.upperBound) - outsideAlpha(across - 1) > colorTolerance
-                    if (!startsAtEdge && !(fadesAbove && topTurns)) || (!endsAtEdge && !(fadesBelow && bottomTurns)) {
+                    if (!startsAtEdge && !(upper.across && (fadesAbove || upper.mirrored)))
+                        || (!endsAtEdge && !(lower.across && (fadesBelow || lower.mirrored))) {
                         result[offset] = .interior
                     }
                 }

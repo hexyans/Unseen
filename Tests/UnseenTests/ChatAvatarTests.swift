@@ -1393,13 +1393,23 @@ struct ChatAvatarTests {
         }
     }
 
+    @Test func roundedCornersAfterVerticalCropping() throws {
+        // Keep the curved sides but lose both horizontal edges. In the
+        // last row alone, only a short stretch of the broad shadow remains.
+        try checkCroppedList(dark: true, scale: 1, inset: 56, rounded: true,
+                             shadow: (offset: 8, blur: 192, alpha: 0.2), opacity: 0.25,
+                             lowerShadow: (-56, CGColor(gray: 0.21, alpha: 0.2)),
+                             trims: [(58, 58), (560, 42)])
+    }
+
     private func checkCroppedList(dark: Bool, scale: Int, inset: Int, left: Int = -23,
                                   badges: Bool = false, rounded: Bool = false,
                                   shadow: (offset: CGFloat, blur: CGFloat, alpha: CGFloat)? = nil,
                                   opacity: CGFloat = 1, interruptedFrame: Bool = false,
                                   backing: (gray: CGFloat, alpha: CGFloat, y: CGFloat)? = nil,
                                   lowerShadow: (y: CGFloat, color: CGColor)? = nil,
-                                  transitionX: CGFloat? = nil, cornerDetail: CGRect? = nil) throws {
+                                  transitionX: CGFloat? = nil, cornerDetail: CGRect? = nil,
+                                  trims: [(top: Int, bottom: Int)] = []) throws {
         // The contact pane and the chat share the screenshot. Only the right
         // portion of each contact avatar survives the crop.
         let factor = CGFloat(scale)
@@ -1544,7 +1554,7 @@ struct ChatAvatarTests {
             #expect(!masks.contains { $0.intersects(box.applying(pixels)) },
                     "unexpected mask at \(box.origin), \(sample)")
         }
-        guard backing != nil else { return }
+        guard backing != nil || !trims.isEmpty else { return }
         // Cropping to the last row or the contacts pane can leave shadow
         // padding wider than a tenth of the remaining image.
         let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
@@ -1555,7 +1565,12 @@ struct ChatAvatarTests {
         // only the matching shadow margins to identify the window.
         let middle = full.insetBy(dx: 0, dy: (CGFloat(inset) + corner) * factor)
         let pane = full.divided(atDistance: 260 * factor, from: .minXEdge).slice
-        for crop in rows + [pane, middle] {
+        let cuts = trims.map {
+            CGRect(x: 0, y: $0.top * scale, width: image.width,
+                   height: image.height - ($0.top + $0.bottom) * scale)
+        }
+        let crops = backing == nil ? [] : rows + [pane, middle]
+        for crop in crops + cuts {
             let partial = try #require(image.cropping(to: crop))
             var text = lines.filter { crop.contains($0) }.map { $0.offsetBy(dx: 0, dy: -crop.minY) }
             if crop == pane && text.isEmpty {
@@ -1567,7 +1582,9 @@ struct ChatAvatarTests {
             }
             let cropped = PrivacyScan.chatRegions(partial, lines: text).map { $0.offsetBy(dx: 0, dy: crop.minY) }
             let identities: [CGRect]
-            if crop == middle {
+            if cuts.contains(crop) {
+                identities = icons + names + senders + outgoingAvatars
+            } else if crop == middle {
                 identities = icons + names + senders + [outgoing]
             } else if crop == pane {
                 identities = icons + names
