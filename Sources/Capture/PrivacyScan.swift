@@ -311,6 +311,7 @@ enum PrivacyScan {
         // A white bubble on a pale background can differ by just 13 levels,
         // split across two anti-aliased pixels.
         let colorTolerance = 6
+        @inline(__always)
         func different(_ i: Int, _ j: Int, strong: Bool = false) -> Bool {
             let tolerance = strong ? 7 : colorTolerance
             return abs(Int(bytes[i]) - Int(bytes[j])) > tolerance
@@ -917,6 +918,10 @@ enum PrivacyScan {
                 }
                 let vertical = x > 0 && different(4*i, 4*i-4)
                 let horizontal = y > 0 && different(4*i, 4*(i-w))
+                if !vertical && !horizontal {
+                    runs[x] = 0
+                    continue
+                }
                 // Keep the opacity edge as pane evidence, but don't join
                 // cropped portraits to the window's rounded corners or shadow.
                 // A portrait crossing the frame can leave a perpendicular
