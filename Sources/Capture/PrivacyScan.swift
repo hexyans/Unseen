@@ -233,20 +233,39 @@ enum PrivacyScan {
         let depth = Int(tile.height / 8)
         guard right - left >= depth * 2, bottom - top >= depth * 2 else { return false }
         let text = glyphs.offsetBy(dx: -area.minX, dy: -area.minY).integral
-        for row in 0...(bottom - top) {
+        var previous = x...x
+        for py in ys {
             if Task.isCancelled { return false }
+            // A tab attached to the outline can miss both center lines.
+            func clear(_ col: Int) -> Bool { color(col, py) == outside }
+            guard (top...bottom).contains(py) else {
+                if !xs.allSatisfy(clear) { return false }
+                continue
+            }
+            guard (xs.lowerBound..<left).allSatisfy(clear), ((right + 1)..<w).allSatisfy(clear) else {
+                return false
+            }
             // A plain bubble has a continuous fill through its center.
             // A one-pixel stripe may disappear from the scaled contours,
             // and matching stripes on both edges can be symmetric.
-            func background(_ col: Int) -> Bool { color(col, top + row) == fill }
+            func background(_ col: Int) -> Bool { color(col, py) == fill }
             let span = left...right
             guard let start = span.first(where: background), let end = span.last(where: background),
                   start <= x, end >= x, (start...end).allSatisfy({
-                      background($0) || text.contains(CGPoint(x: $0, y: top + row))
+                      background($0) || text.contains(CGPoint(x: $0, y: py))
                   }) else { return false }
+            // Rounded corners widen toward the middle. A pair of opposite
+            // edge decorations can be symmetric but cut back into the fill.
+            let row = py - top
+            if row <= (bottom - top) / 2 {
+                guard start <= previous.lowerBound, end >= previous.upperBound else { return false }
+            } else {
+                guard start >= previous.lowerBound, end <= previous.upperBound else { return false }
+            }
+            previous = start...end
             let count = row < depth ? right - left + 1 : depth
             for col in 0..<count {
-                let a = color(left + col, top + row), b = color(right - col, bottom - row)
+                let a = color(left + col, py), b = color(right - col, bottom - row)
                 if a != b && (0..<4).contains(where: { abs(Int(a[$0]) - Int(b[$0])) > 6 }) { return false }
             }
         }

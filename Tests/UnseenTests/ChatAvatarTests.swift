@@ -2091,12 +2091,12 @@ struct ChatAvatarTests {
         let email = CGRect(x: 465, y: 165, width: 176, height: 23)
         enum Detail: String {
             case read, time, expandedOCR, missedBody, blankBody, missedStatus, otherStatus, stripes, dot, ribbon
-            case nickname, missedName, clockAbove, face, badge, fineBorder, labelBubble
+            case nickname, missedName, clockAbove, face, badge, fineBorder, labelBubble, edgeBlocks, tab
         }
         let scenes: [[Detail]] = [
             [.read], [.time],
-            [.read, .expandedOCR, .missedBody, .blankBody, .missedStatus, .otherStatus, .stripes, .dot],
-            [.read, .ribbon, .nickname, .missedName, .clockAbove, .face, .badge, .fineBorder, .labelBubble]
+            [.read, .expandedOCR, .missedBody, .blankBody, .missedStatus, .otherStatus, .stripes, .dot, .edgeBlocks],
+            [.read, .ribbon, .nickname, .missedName, .clockAbove, .face, .badge, .fineBorder, .labelBubble, .tab]
         ]
         for rows in scenes {
             let height = 196 + 117 * rows.count
@@ -2139,6 +2139,14 @@ struct ChatAvatarTests {
                 let body = CGRect(x: 1059, y: box.minY + 25, width: 32, height: 22)
                 let mark = CGRect(x: 979, y: box.minY + 45, width: 48, height: 18)
                 fill(box, 0.6, radius: 11)
+                if detail == .edgeBlocks {
+                    // Rotationally symmetric accents touch the outline and merge with it.
+                    fill(CGRect(x: box.minX, y: box.minY + 14, width: 20, height: 8), 0.3)
+                    fill(CGRect(x: box.maxX - 20, y: box.maxY - 22, width: 20, height: 8), 0.3)
+                }
+                if detail == .tab {
+                    fill(CGRect(x: box.minX + 55, y: box.minY - 3, width: 20, height: 3), 0.3)
+                }
                 // These details are too thin to survive the contour filter.
                 if detail == .stripes || detail == .ribbon {
                     let inset = detail == .stripes ? box.insetBy(dx: 14, dy: 3) : box.insetBy(dx: 0, dy: 21)
