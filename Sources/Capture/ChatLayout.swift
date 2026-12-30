@@ -530,9 +530,10 @@ struct ChatLayout {
     // A time can share an OCR box with the name. Require a gap in the
     // actual ink and either a recognized clock or a matching mark directly
     // above it. A long name can reach the same edge of the pane.
-    private func beforeContactClock(_ line: CGRect, beside part: CGRect, peers: [CGRect], edge: CGFloat) -> CGRect {
+    private func bottomLabel(_ line: CGRect, beside part: CGRect, peers: [CGRect],
+                             edge: CGFloat) -> (name: CGRect, nicknameSuffix: CGRect?) {
         let tolerance = line.height * 0.15
-        guard edge - line.maxX < line.height * 1.6 else { return line }
+        guard edge - line.maxX < line.height * 1.6 else { return (line, nil) }
         let known = times.first {
             abs($0.maxX - line.maxX) < tolerance && isContactClock($0, beside: line, edge: edge)
         }
@@ -545,11 +546,10 @@ struct ChatLayout {
         } else {
             ink = extendName(.null, beside: part, rightward: true, bottom: line.maxY + tolerance)
         }
-        guard !ink.isNull, abs(ink.minX - line.minX) < tolerance else { return line }
+        guard !ink.isNull, abs(ink.minX - line.minX) < tolerance else { return (line, nil) }
         let mark = pieces.filter { $0.minX > ink.maxX }.reduce(CGRect.null) { $0.union($1) }
-        let gap = known == nil ? line.height : line.height * 0.2
-        guard !mark.isNull, mark.minX > ink.maxX + gap, abs(mark.maxX - line.maxX) < tolerance,
-              isContactClock(mark, beside: line, edge: edge) else { return line }
+        guard !mark.isNull, abs(mark.maxX - line.maxX) < tolerance,
+              isContactClock(mark, beside: line, edge: edge) else { return (line, nil) }
         func matches(_ a: CGRect, _ b: CGRect) -> Bool {
             abs(a.midX - b.midX) < tolerance && abs(a.midY - b.midY) < tolerance
                 && abs(a.width - b.width) < tolerance && abs(a.height - b.height) < tolerance
@@ -578,10 +578,15 @@ struct ChatLayout {
             }
             return false
         }
-        // OCR may pad the clock more than the measured glyphs.
+        // A time-shaped suffix in the same font can be part of the name.
+        // Only an independent clock above can justify splitting it off.
         let exact = known.map { matches($0, mark) } ?? false
-        guard exact || confirmedByPeers() else { return line }
-        return CGRect(x: line.minX, y: line.minY, width: ink.maxX - line.minX, height: line.height)
+        let smaller = ink.height > mark.height * 1.15
+        let gap = known == nil ? line.height : line.height * 0.2
+        guard mark.minX > ink.maxX + gap, (exact && smaller) || confirmedByPeers() else {
+            return (line, smaller ? nil : known)
+        }
+        return (CGRect(x: line.minX, y: line.minY, width: ink.maxX - line.minX, height: line.height), nil)
     }
 
     // A bottom crop can leave the name intact but shorten the portrait
@@ -606,11 +611,11 @@ struct ChatLayout {
             }
         }
         guard let first = peers.first, peers.contains(where: { !first.intersects($0) }) else { return nil }
-        let name = beforeContactClock(line, beside: part, peers: peers, edge: edge)
+        let (name, suffix) = bottomLabel(line, beside: part, peers: peers, edge: edge)
         // Allow for the final mask padding next to a preview or another label.
         let clearance = max(3, name.height * 0.2)
         let area = name.insetBy(dx: -clearance, dy: -clearance).integral
-        guard area.maxX < edge, !times.contains(where: { area.intersects($0) }),
+        guard area.maxX < edge, !times.contains(where: { $0 != suffix && area.intersects($0) }),
               !lines.contains(where: { $0 != line && area.intersects($0) }),
               !components.contains(where: { $0.height > name.height * 1.15 && $0.contains(name) })
         else { return nil }
@@ -815,7 +820,7 @@ struct ChatLayout {
             // The adjusted box may have borrowed a taller peer's height.
             // Only the original contour can confirm the crop.
             if matched, let imageHeight = self.height,
-               abs(original.maxY - imageHeight) < 2, !senders.contains(box), !contacts.contains(box) {
+               abs(original.maxY - imageHeight) < 2, !senders.contains(box) {
                 bottomParts.append((original, result.count > countBeforeRow ? countBeforeRow : nil))
             }
         }

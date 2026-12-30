@@ -526,6 +526,13 @@ struct ChatLayoutTests {
         let marks = peers.map { clock.offsetBy(dx: 0, dy: $0.minY + 7 - clock.minY) }
         let row = peers + marks + [name, clock]
         check(row, [merged], expected: name, portrait: rounded)
+        check(row, [merged, fragment], times: [clock], clear: [clock, fragment], expected: name, portrait: rounded)
+        // A nickname ending in " 12:34" can itself supply the only time observation.
+        let stem = CGRect(x: 68, y: 627, width: 268, height: 24)
+        let suffix = CGRect(x: 344, y: 627, width: 64, height: 24)
+        for portrait in [rounded, part] {
+            check(peers + [stem, suffix], [merged], times: [suffix], clear: [], expected: merged, portrait: portrait)
+        }
         let paddedClock = CGRect(x: 340, y: 628, width: 68, height: 20)
         check(row, [merged], times: [paddedClock], expected: name, portrait: rounded)
         check(row, [merged], times: [paddedClock], expected: name)
