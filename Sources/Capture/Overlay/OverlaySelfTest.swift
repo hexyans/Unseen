@@ -1579,6 +1579,10 @@ enum OverlaySelfTest {
                 right.setWindowPickCandidatesForTesting([candidate])
                 right.setClickProbeForTesting { .content($0.bounds) }
                 left.setWindowPickCandidatesForTesting([])
+                func shiftOnRight() {
+                    right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
+                    right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                }
                 var sets: [[CGWindowID]] = []
                 var regions: [CGRect] = []
                 left.onWindowsConfirmed = { sets.append($0.map(\.id)) }
@@ -1586,8 +1590,7 @@ enum OverlaySelfTest {
                 drag(left, from: box.origin, to: CGPoint(x: box.maxX, y: box.maxY))
                 left.beginSizeEditingForTesting()
                 left.setSizeEditValuesForTesting(width: "140", height: "100")
-                right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
-                right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                shiftOnRight()
                 let pending = left.windowSelection.picks.task
                 let repeated = keyEvent(keyCode: 36, modifiers: [], isRepeat: true)
                 let tab = keyEvent(keyCode: 48, modifiers: [])
@@ -1609,8 +1612,7 @@ enum OverlaySelfTest {
                 click(left, at: p)
                 left.setTextInputValueForTesting("Draft")
                 sets.removeAll()
-                right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
-                right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                shiftOnRight()
                 let pendingText = left.windowSelection.picks.task
                 let key = keyEvent(keyCode: code, modifiers: [])
                 let routed = left.handleSharedEditorKey(key)
@@ -1628,8 +1630,7 @@ enum OverlaySelfTest {
                 guard code == 36 else { continue }
                 left.selectToolForTesting(.highlighter)
                 let opacity = left.highlighterOpacityForTesting
-                right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
-                right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                shiftOnRight()
                 left.scrollWheel(with: scrollEvent(deltaY: -10))
                 await right.windowSelection.picks.task?.value
                 left.scrollWheel(with: scrollEvent(deltaY: -10))
@@ -1641,8 +1642,7 @@ enum OverlaySelfTest {
                 left.setSizeEditValuesForTesting(width: "180", height: "180")
                 if layer == 0 {
                     let previous = left.selectionRectForTesting
-                    right.mouseDown(with: event(.leftMouseDown, at: p, modifiers: .shift))
-                    right.mouseUp(with: event(.leftMouseUp, at: p, modifiers: .shift))
+                    shiftOnRight()
                     let hidden = left.selectedWindowIDsForTesting == [3] && !left.isSelectionBorderVisibleForTesting
                     click(left, at: p)
                     check("window: a plain click restores the hidden crop without committing the draft",
@@ -1653,6 +1653,25 @@ enum OverlaySelfTest {
                 click(left, at: p)
                 check("window: an ordinary click still commits a visible size edit", !left.isSizeEditingForTesting
                       && left.selectionRectForTesting == box && left.annotationCountForTesting == 0)
+
+                sets.removeAll()
+                findSubview(CaptureToolbarView.self, in: left)?.onPrivacyScan?()
+                let review = findSubview(PrivacyReviewView.self, in: left)
+                review?.show([CGRect(x: 0.2, y: 0.2, width: 0.6, height: 0.6)])
+                shiftOnRight()
+                let measurement = right.windowSelection.picks.task
+                let routedToOverlay = left.hitTest(p) === left
+                left.keyDown(with: keyEvent(keyCode: layer == 0 ? 36 : 76, modifiers: []))
+                await measurement?.value
+                check("window: the shared set takes clicks and Return before a mask draft",
+                      routedToOverlay && review?.isHidden == true && sets == [[3]]
+                        && left.annotationCountForTesting == 0 && regions.isEmpty,
+                      "layer=\(layer) sets=\(sets) overlay=\(routedToOverlay) annotations=\(left.annotationCountForTesting)")
+                left.keyDown(with: keyEvent(keyCode: 53, modifiers: []))
+                check("window: Esc restores the same mask review",
+                      review?.superview === left && review?.isHidden == false && left.selectedWindowIDsForTesting.isEmpty)
+                left.pressReturnForTesting()
+                check("window: Return applies the restored mask", left.annotationCountForTesting == 1 && regions.isEmpty)
             }
         }
     }
@@ -1696,9 +1715,17 @@ enum OverlaySelfTest {
             left.selectToolForTesting(.rectangle)
             stroke(left, points: [CGPoint(x: 103, y: 108), CGPoint(x: 168, y: 158)])
             let before = left.annotationCountForTesting
+            if key == 76 {
+                findSubview(CaptureToolbarView.self, in: left)?.onStyle?()
+                check("window: the existing crop starts with a focused slider", host.firstResponder is NSSlider)
+            }
             right.mouseDown(with: event(.leftMouseDown, at: point, modifiers: .shift))
             right.mouseUp(with: event(.leftMouseUp, at: point, modifiers: .shift))
             let pending = left.windowSelection.picks.task
+            if key == 76 {
+                check("window: a shared pick returns slider focus to the canvas", host.firstResponder === left,
+                      "layer=\(layer) responder=\(String(describing: host.firstResponder.map { type(of: $0) }))")
+            }
             let global = local.offsetBy(dx: screen.minX, dy: screen.minY)
             let selected = WindowCandidate(windowNumber: 3, bounds: global, layer: layer, ownerPID: 9900,
                                            ownerName: "Fixture", isOwnedBySelf: false)

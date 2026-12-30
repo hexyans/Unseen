@@ -671,11 +671,12 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // Shift-selected windows: the set owns the highlight and no rectangle
-        // exists yet. Enter composites, Esc clears the set first.
+        // A Shift set can temporarily cover a crop on a different display.
+        // Keep its drafts intact until the user returns to that crop.
         let selectingWindows = !windowSelection.windows.isEmpty
         if selectionBorder.isHidden != selectingWindows { selectionBorder.isHidden = selectingWindows }
         if let field = textInputField, field.isHidden != selectingWindows { field.isHidden = selectingWindows }
+        if let review = privacyReview, review.isHidden != selectingWindows { review.isHidden = selectingWindows }
         if selectingWindows {
             cancelToolbarReveal()
             // A hidden preview is no longer the window the next click can see.
@@ -1552,8 +1553,20 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
                           underPointer: current, removedMarker: marker)
     }
 
+    // Key equivalents and clicks on child controls can bypass the event queue.
+    private var regionInputEnabled: Bool {
+        windowSelection.windows.isEmpty && windowSelection.picks.intent != .shift
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        // During a delayed pick the previous panel can still show its controls.
+        if hit != nil, selectionBorder.hasSelection, !regionInputEnabled { return self }
+        return hit
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard privacyReview == nil, !isRecordingLive else { return }
+        guard privacyReview == nil || !regionInputEnabled, !isRecordingLive else { return }
         interruptToolbarControlTap()
         let picks = windowSelection.picks
         let point = localPoint(for: event)
@@ -1561,6 +1574,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // it later must not pull the guides back from a newer drag or exit.
         trackPointer(at: point)
         if picks.intent != nil { picks.forgetPointer(in: self) }
+        // Restore a covered crop before a later gesture may edit it.
+        if selectionBorder.hasSelection, !event.modifierFlags.contains(.shift), dismissSharedPick() {
+            suppressMouseUp = true
+            return
+        }
         if picks.intent == .shift, event.modifierFlags.contains(.shift) {
             // Freeze the stack now. Only the order of the toggles depends on
             // the first result, not which window was under this press.
@@ -1581,19 +1599,14 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func beginPress(_ event: NSEvent, at point: CGPoint, shift: ShiftPress? = nil, allowWindowTap: Bool = true) {
-        guard privacyReview == nil, !isRecordingLive else { return }
+        let sharedShift = shift != nil || (!windowSelection.windows.isEmpty && event.modifierFlags.contains(.shift))
+        guard privacyReview == nil || sharedShift, !isRecordingLive else { return }
         suppressMouseUp = false
         cancelRegionHover()
 
-        // A plain press dismisses the shared set. A hidden crop must be
-        // visible again before a gesture can change it or commit its draft.
-        let sharedShift = shift != nil || (!windowSelection.windows.isEmpty && event.modifierFlags.contains(.shift))
+        // An empty canvas can still pick the window under a plain click.
         if mode == .region, windowPickEnabled, !windowSelection.windows.isEmpty, !sharedShift {
             clearWindowSelection()
-            if selectionBorder.hasSelection {
-                suppressMouseUp = true
-                return
-            }
         }
 
         // A visible size chip handles a plain click before region gestures
@@ -1687,6 +1700,11 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
                     clearWindowHover()
                     continueMouseDown(at: point, event: event, allowWindowTap: false)
                 }
+            }
+            // Let the focused panel release its slider before a queued Return.
+            // A synchronous hit already notified every panel through toggle.
+            if windowSelection.picks.intent == .shift, windowSelection.windows.isEmpty {
+                windowSelection.onChange?()
             }
             return
         }
@@ -2960,7 +2978,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             onScrollResume?()
             return
         }
-        guard mode == .region, regionShortcutsEnabled,
+        guard mode == .region, regionInputEnabled,
               currentTool == .highlighter,
               selectionBorder.hasSelection else {
             super.scrollWheel(with: event)
@@ -2980,13 +2998,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func rightMouseDown(with event: NSEvent) {
         guard !isRecordingLive else { return }
-        let pendingShift = windowSelection.picks.intent == .shift
+        if dismissSharedPick() { return }
         windowSelection.picks.cancel()
-        // In a Shift-selected set, the first right-click clears the set.
-        if pendingShift || !windowSelection.windows.isEmpty {
-            clearWindowSelection()
-            return
-        }
         // iShot exits on right-click; drop the editor (and its key monitor)
         // first so teardown cannot leave one behind.
         cancelSizeEdit()
@@ -3078,16 +3091,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         return super.performKeyEquivalent(with: event)
     }
 
-    // A Shift selection on any display temporarily takes precedence over an
-    // existing crop. Key equivalents and modifier taps bypass the event queue.
-    private var regionShortcutsEnabled: Bool {
-        windowSelection.windows.isEmpty && windowSelection.picks.intent != .shift
-    }
-
     // An editor on another panel can intercept Return or Esc before the
     // key reaches the canvas. Keep the draft until the shared pick ends.
     func handleSharedEditorKey(_ event: NSEvent) -> Bool {
-        guard !regionShortcutsEnabled else { return false }
+        guard !regionInputEnabled else { return false }
         if event.keyCode == 48 { return !event.modifierFlags.contains(.command) }
         guard [36, 76, 53].contains(event.keyCode) else { return false }
         keyDown(with: event)
@@ -3095,7 +3102,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     private func handleAnnotationShortcut(_ event: NSEvent) -> Bool {
-        guard regionShortcutsEnabled, !windowConfirmationOnly, !recordingMode, !isScrollActive || isEditingLongImage,
+        guard regionInputEnabled, !windowConfirmationOnly, !recordingMode, !isScrollActive || isEditingLongImage,
               privacyReview == nil, !sizeEditActive, textInputField == nil else { return false }
         if let history = AnnotationHistoryShortcut(event: event) {
             performAfterRegionPick { view in
@@ -3111,7 +3118,8 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
     override func keyDown(with event: NSEvent) {
         if event !== replayedKey { interruptToolbarControlTap() }
-        if let privacyReview {
+        if event.keyCode == 53, dismissSharedPick() { return }
+        if let privacyReview, regionInputEnabled {
             if event.keyCode == 53 { privacyReview.cancel() }
             if event.keyCode == 36 || event.keyCode == 76 { privacyReview.apply() }
             return
@@ -3124,7 +3132,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         }
         // Holding Return through a stale result is not a fresh confirmation.
         if event.isARepeat, [36, 76, 49].contains(event.keyCode),
-           !regionShortcutsEnabled || textInputField == nil && !sizeEditActive { return }
+           !regionInputEnabled || textInputField == nil && !sizeEditActive { return }
         if windowConfirmationOnly, let origin = pressOrigin, event.keyCode == 36 || event.keyCode == 76 {
             endWindowPress(at: origin)
             return
@@ -3148,7 +3156,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         // for hosts where the field editor does not hold first responder: the
         // local monitor handles the same keys in production, and no key may
         // leak into the ratio / nudge / Return-capture branches below.
-        if sizeEditActive, regionShortcutsEnabled {
+        if sizeEditActive, regionInputEnabled {
             switch event.keyCode {
             case 53:  // esc
                 cancelSizeEdit()
@@ -3196,7 +3204,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         if handleAnnotationShortcut(event) { return }
 
         if !isScrollActive, !recordingMode, !windowConfirmationOnly, mode == .region,
-           regionShortcutsEnabled, textInputField == nil, committedRect != nil,
+           regionInputEnabled, textInputField == nil, committedRect != nil,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             switch event.keyCode {
             case 1 where onStartScroll != nil: toolbarAction(.scroll); return
@@ -3210,7 +3218,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // Digits constrain a new selection. Once it is committed, an unbound
         // tool digit must leave the crop alone; 0 can still release the lock.
-        if regionShortcutsEnabled, !windowConfirmationOnly, !isEditingLongImage,
+        if regionInputEnabled, !windowConfirmationOnly, !isEditingLongImage,
            textInputField == nil,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
            let chars = event.charactersIgnoringModifiers,
@@ -3249,7 +3257,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         // iShot: arrow keys nudge the selection one pixel (Shift = ten).
         if [123, 124, 125, 126].contains(event.keyCode),
-           regionShortcutsEnabled, selectionBorder.hasSelection,
+           regionInputEnabled, selectionBorder.hasSelection,
            textInputField == nil {
             let pixels: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             let step = pixels * selectionBorder.pixelSide
@@ -3268,7 +3276,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
 
         switch event.keyCode {
         case 53:  // esc
-            let pendingShift = windowSelection.picks.intent == .shift
             let pendingRecording = recordingMode && windowSelection.picks.canDisarmRecordingPick(in: self)
             windowSelection.picks.cancel()
             if pendingRecording {
@@ -3279,10 +3286,6 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
             if armedWindowPick != nil || armedPickAtPress != nil {
                 clearArmedWindowPick()
                 armedPickAtPress = nil
-                return
-            }
-            if pendingShift || !windowSelection.windows.isEmpty {
-                clearWindowSelection()
                 return
             }
             requestCancel("escape")
@@ -3309,6 +3312,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if dismissSharedPick() { return }
         if let privacyReview { privacyReview.cancel(); return }
         guard !isRecordingLive else { return }
         if sizeEditActive {
@@ -3342,7 +3346,7 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     /// Commit only on release. A modifier change while Control stays down
     /// (including a second Control key) interrupts the whole gesture.
     override func flagsChanged(with event: NSEvent) {
-        guard regionShortcutsEnabled, selectionBorder.hasSelection || awaitingRegionPick,
+        guard regionInputEnabled, selectionBorder.hasSelection || awaitingRegionPick,
               !isRecordingLive, privacyReview == nil,
               window?.ignoresMouseEvents != true, !sizeEditActive, textInputField == nil,
               rendersOffscreen || NSEvent.pressedMouseButtons == 0 else {
@@ -3682,6 +3686,13 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
         onWindowsConfirmed?(windowSelection.windows)
     }
 
+    private func dismissSharedPick() -> Bool {
+        guard !regionInputEnabled else { return false }
+        windowSelection.picks.cancel()
+        clearWindowSelection()
+        return true
+    }
+
     private func clearWindowSelection() {
         // A cancelled Shift search won't replay the move past its preview.
         if hoverPoint != lastPointerPoint { clearWindowHover() }
@@ -3691,6 +3702,10 @@ final class CaptureOverlayView: NSView, NSTextFieldDelegate {
     }
 
     func windowSelectionDidChange() {
+        if !regionInputEnabled {
+            if styleSliderHasFocus { window?.makeFirstResponder(self) }
+            if stickerPicker != nil { dismissStickerPicker() }
+        }
         updateWindowHighlights()
         layoutSelection()
     }
