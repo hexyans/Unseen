@@ -103,13 +103,13 @@ final class ClipboardStore {
     /// a stale snapshot never reverts the user's latest view state.
     func ingest(_ payload: ClipPayload) {
         guard let database else { return }
-        let maxItems = settings.maxItems
-        let retentionDays = settings.retentionDays
         let pageSize = HistorySelection.pageSize
         let previous = ingestTail
         let task = Task { @MainActor [weak self] in
             if let previous { await previous.value }
             guard let self else { return }
+            let maxItems = self.settings.maxItems
+            let retentionDays = self.settings.retentionDays
             let expectedGeneration = self.reloadGeneration
             let outcome = await Task.detached(priority: .userInitiated) { () -> (id: Int64?, snapshot: Snapshot?, errors: [String]) in
                 var errors: [String] = []

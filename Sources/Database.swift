@@ -335,11 +335,20 @@ final class Database: @unchecked Sendable {
             return try historyPage(ids)
         }
         guard !ids.isEmpty else { return [] }
-        let escaped = asciiNeedle
+        func likePattern(_ value: String) -> String {
+            let escaped = value
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            return "%\(escaped)%"
+        }
+        let pattern = likePattern(asciiNeedle)
+        // JSONEncoder escapes "/", "\"" and "\\" by default in stored fileURLs.
+        let jsonEscaped = asciiNeedle
             .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-        let pattern = "%\(escaped)%"
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "/", with: "\\/")
+        let filePattern = likePattern(jsonEscaped)
         let idPlaceholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
         var values = ids.map(SQLiteStatement.Value.integer)
         var clauses = [
@@ -348,6 +357,10 @@ final class Database: @unchecked Sendable {
             "sourceApp LIKE ? ESCAPE '\\'"
         ]
         values.append(contentsOf: [.text(pattern), .text(pattern), .text(pattern)])
+        if filePattern != pattern {
+            clauses.append("fileURLs LIKE ? ESCAPE '\\'")
+            values.append(.text(filePattern))
+        }
         if !matchingKinds.isEmpty {
             let kindPlaceholders = Array(repeating: "?", count: matchingKinds.count).joined(separator: ",")
             clauses.append("kind IN (\(kindPlaceholders))")
