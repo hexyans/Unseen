@@ -356,4 +356,52 @@ struct SettingsTests {
             #expect(settings.clipboard.retentionDays == 0 && settings.album.autoImportKeepOriginal)
         }
     }
+
+    @Test func invalidImageLimitAndPollIntervalAreRejectedOnImportAndRepairedOnLaunch() throws {
+        try withSettings { settings, defaults, _ in
+            let root = try makeTestDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let url = root.appendingPathComponent("invalid-clipboard.plist")
+            settings.clipboard.maxImageBytes = 4 * 1024 * 1024
+            settings.clipboard.pollInterval = 0.5
+
+            for invalid in [0, -1, 1.5, "8MB", true] as [Any] {
+                let payload: [String: Any] = ["maxImageBytes": invalid, "retentionDays": 7]
+                try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0).write(to: url)
+                #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
+                #expect(settings.clipboard.maxImageBytes == 4 * 1024 * 1024)
+                #expect(settings.clipboard.retentionDays == 0)
+            }
+
+            for invalid in [0, -0.5, 0.01, "0.4", true] as [Any] {
+                let payload: [String: Any] = ["pollInterval": invalid, "retentionDays": 7]
+                try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0).write(to: url)
+                #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
+                #expect(settings.clipboard.pollInterval == 0.5)
+                #expect(settings.clipboard.retentionDays == 0)
+            }
+
+            for nonFinite in [Double.nan, Double.infinity] {
+                let payload: [String: Any] = ["pollInterval": nonFinite, "retentionDays": 7]
+                try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0).write(to: url)
+                #expect(throws: (any Error).self) { try settings.readPreferences(from: url) }
+                #expect(settings.clipboard.pollInterval == 0.5)
+            }
+
+            defaults.set(0, forKey: AppSettings.Key.maxImageBytes)
+            defaults.set(0.01, forKey: AppSettings.Key.pollInterval)
+            let repaired = AppSettings(defaults: defaults)
+            #expect(repaired.clipboard.maxImageBytes == AppSettings.defaultMaxImageBytes)
+            #expect(repaired.clipboard.pollInterval == AppSettings.defaultPollInterval)
+            let exported = repaired.exportPreferences()
+            #expect(exported[AppSettings.Key.maxImageBytes] as? Int == AppSettings.defaultMaxImageBytes)
+            #expect(exported[AppSettings.Key.pollInterval] as? Double == AppSettings.defaultPollInterval)
+
+            defaults.set("broken", forKey: AppSettings.Key.maxImageBytes)
+            defaults.set(true, forKey: AppSettings.Key.pollInterval)
+            let repairedTypes = AppSettings(defaults: defaults)
+            #expect(repairedTypes.clipboard.maxImageBytes == AppSettings.defaultMaxImageBytes)
+            #expect(repairedTypes.clipboard.pollInterval == AppSettings.defaultPollInterval)
+        }
+    }
 }
