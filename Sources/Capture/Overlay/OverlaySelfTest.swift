@@ -15576,7 +15576,7 @@ enum OverlaySelfTest {
             AppearanceRuntime.backgroundStyle = background
             let root = HStack(spacing: 0) {
                 Color(nsColor: .windowBackgroundColor)
-                Color.clear.previewPlate(cornerRadius: 0)
+                Color.clear.homePlate(surface: HomeSurface(radius: 0)) { GlassCapsuleTint() }
             }
             let hosting = NSHostingView(
                 rootView: root.frame(width: size.width, height: size.height)
@@ -15640,7 +15640,7 @@ enum OverlaySelfTest {
             AppearanceRuntime.backgroundStyle = background
             let root = ZStack {
                 Color(white: 0.55)
-                Color.clear.previewPlate(cornerRadius: 0)
+                Color.clear.homePlate(surface: HomeSurface(radius: 0)) { GlassCapsuleTint() }
             }
             return samples(root)
         }

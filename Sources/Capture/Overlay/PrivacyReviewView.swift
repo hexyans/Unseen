@@ -67,9 +67,17 @@ final class PrivacyReviewView: NSView {
         let task = Task.detached(priority: .userInitiated) { try PrivacyScan.detect(image) }
         worker = task
         Task { [weak self] in
-            let result = try? await task.value
-            guard !task.isCancelled else { return }
-            self?.show(result)
+            do {
+                let result = try await task.value
+                guard !task.isCancelled else { return }
+                self?.show(result)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !task.isCancelled else { return }
+                DebugLog.log("privacy-scan: failed: \(error.localizedDescription)")
+                self?.show(nil)
+            }
         }
     }
 
