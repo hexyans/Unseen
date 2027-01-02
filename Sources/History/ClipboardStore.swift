@@ -14,6 +14,8 @@ final class ClipboardStore {
     /// History available to browse before search, excluding expired rows still on disk.
     private(set) var retainedCount: Int = 0
     @ObservationIgnored private var database: Database?
+    @ObservationIgnored private var reloadGeneration: UInt64 = 0
+    @ObservationIgnored private var ingestTail: Task<Void, Never>?
 
     /// Decoded thumbnails, keyed by row id. A `LazyVStack` rebuilds rows while
     /// scrolling and on every selection change; without this cache each rebuild
@@ -90,9 +92,80 @@ final class ClipboardStore {
         }
     }
 
+    private struct Snapshot: Sendable {
+        let fetched: [ClipItem]
+        let count: Int
+        let older: HistoryIndex
+    }
+
+    /// Persist a live clipboard capture off the main actor in arrival order.
+    /// A newer synchronous reload/delete/clear advances `reloadGeneration`, so
+    /// a stale snapshot never reverts the user's latest view state.
+    func ingest(_ payload: ClipPayload) {
+        guard let database else { return }
+        let pageSize = HistorySelection.pageSize
+        let previous = ingestTail
+        let task = Task { @MainActor [weak self] in
+            if let previous { await previous.value }
+            guard let self else { return }
+            let maxItems = self.settings.maxItems
+            let retentionDays = self.settings.retentionDays
+            let expectedGeneration = self.reloadGeneration
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (id: Int64?, snapshot: Snapshot?, errors: [String]) in
+                var errors: [String] = []
+                do {
+                    let id = try database.upsert(payload: payload)
+                    do { try database.trim(maxItems: maxItems) }
+                    catch { errors.append(error.localizedDescription) }
+                    do {
+                        let now = Date()
+                        let fetched = try database.fetch(limit: pageSize, retentionDays: retentionDays, now: now)
+                        let count = try database.count()
+                        let older = fetched.count == pageSize && count > fetched.count
+                            ? try database.historyIndex(after: fetched.count, retentionDays: retentionDays, now: now)
+                            : HistoryIndex()
+                        return (id, Snapshot(fetched: fetched, count: count, older: older), errors)
+                    } catch {
+                        errors.append(error.localizedDescription)
+                        return (id, nil, errors)
+                    }
+                } catch {
+                    errors.append(error.localizedDescription)
+                    return (nil, nil, errors)
+                }
+            }.value
+            for message in outcome.errors { self.reportError(message) }
+            guard let id = outcome.id else { return }
+            let key = NSNumber(value: id)
+            self.thumbnailCache.removeObject(forKey: key)
+            self.previewCache.removeObject(forKey: key)
+            if self.reloadGeneration == expectedGeneration, let snapshot = outcome.snapshot {
+                self.apply(snapshot, database: database)
+            } else {
+                self.reload()
+            }
+        }
+        ingestTail = task
+    }
+
+    func waitForPendingIngests() async {
+        while let pending = ingestTail {
+            await pending.value
+            if ingestTail == pending { break }
+        }
+    }
+
     // MARK: - Reads
 
+    private func apply(_ snapshot: Snapshot, database: Database) {
+        selection.replaceItems(snapshot.fetched, older: snapshot.older, database: database)
+        totalCount = snapshot.count
+        retainedCount = snapshot.fetched.count + snapshot.older[.all].count
+        DebugLog.log("reload: fetched=\(items.count) total=\(totalCount) filtered=\(selection.filteredItems.count)")
+    }
+
     func reload() {
+        reloadGeneration &+= 1
         guard let database else { return }
         do {
             let now = Date()
@@ -102,10 +175,7 @@ final class ClipboardStore {
             let older = fetched.count == HistorySelection.pageSize && count > fetched.count
                 ? try database.historyIndex(after: fetched.count, retentionDays: days, now: now)
                 : HistoryIndex()
-            selection.replaceItems(fetched, older: older, database: database)
-            totalCount = count
-            retainedCount = fetched.count + older[.all].count
-            DebugLog.log("reload: fetched=\(items.count) total=\(totalCount) filtered=\(selection.filteredItems.count)")
+            apply(Snapshot(fetched: fetched, count: count, older: older), database: database)
         } catch {
             reportError(error.localizedDescription)
             DebugLog.log("reload failed: \(error.localizedDescription)")

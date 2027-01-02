@@ -50,12 +50,17 @@ struct HistoryIndex: Sendable {
     /// Use the same Swift matcher for every page, including Unicode and paths.
     func searching(_ query: String, in database: Database) throws -> HistoryIndex {
         let needle = query.lowercased()
+        let isASCII = !needle.isEmpty
+            && query.unicodeScalars.allSatisfy(\.isASCII)
+            && needle.unicodeScalars.allSatisfy(\.isASCII)
+        let asciiNeedle = isASCII ? needle : nil
+        let matchingKinds = ClipKind.allCases.filter { $0.displayName.lowercased().contains(needle) }
         var result = HistoryIndex()
         var pending = self[.all][...]
         while !pending.isEmpty {
             try Task.checkCancellation()
             let page = pending.prefix(128)
-            let items = try database.historyPage(page)
+            let items = try database.historySearchPage(page, asciiNeedle: asciiNeedle, matchingKinds: matchingKinds)
             for item in items {
                 try Task.checkCancellation()
                 guard HistorySearch.matches(item, needle: needle) else { continue }

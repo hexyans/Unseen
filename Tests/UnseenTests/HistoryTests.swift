@@ -256,4 +256,70 @@ struct HistoryTests {
         try db.trim(maxItems: 2)
         #expect(try db.fetch() == latest)
     }
+
+    @Test func autoVacuumAndSpaceReclamationShrinkDatabaseAndMigrateLegacyMode() throws {
+        let directory = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("vacuum.sqlite").path
+        let blob = Data(repeating: 0xAB, count: 64 * 1024)
+        let db = try Database(path: path)
+        #expect(try db.autoVacuumMode() == 2)
+
+        for index in 0..<24 {
+            let payload = ClipPayload(kind: .image, imagePNG: blob, fileURLs: [])
+            try db.upsert(hash: "img-\(index)", payload: payload,
+                          at: now.addingTimeInterval(-Double(index) * 86_400))
+        }
+        // Checkpoint WAL into the main file before measuring main-file shrinkage.
+        var walConn: OpaquePointer?
+        try #require(sqlite3_open(path, &walConn) == SQLITE_OK)
+        try #require(sqlite3_exec(walConn, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(walConn)
+        let peakSize = try FileManager.default.attributesOfItem(atPath: path)[.size] as? Int ?? 0
+        #expect(peakSize > 1024 * 1024)
+
+        try db.prune(olderThanDays: 10, now: now)
+        #expect(try db.freelistPageCount() == 0)
+
+        try db.trim(maxItems: 2)
+        #expect(try db.freelistPageCount() == 0)
+
+        try db.clearAll(keepingPinned: false)
+        let clearedSize = try FileManager.default.attributesOfItem(atPath: path)[.size] as? Int ?? 0
+        let walSize = (try? FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int) ?? 0
+        #expect(try db.freelistPageCount() == 0)
+        #expect(clearedSize + walSize < peakSize / 2)
+
+        // Legacy auto_vacuum=0 database migrates to INCREMENTAL on clearAll.
+        let legacyPath = directory.appendingPathComponent("legacy.sqlite").path
+        var raw: OpaquePointer?
+        try #require(sqlite3_open(legacyPath, &raw) == SQLITE_OK)
+        defer { sqlite3_close(raw) }
+        try #require(sqlite3_exec(raw, "PRAGMA auto_vacuum = NONE; CREATE TABLE t(x INTEGER);", nil, nil, nil) == SQLITE_OK)
+        let legacyDB = try Database(path: legacyPath)
+        #expect(try legacyDB.autoVacuumMode() == 0)
+        try legacyDB.upsert(hash: "legacy-img", payload: ClipPayload(kind: .image, imagePNG: blob, fileURLs: []))
+        try legacyDB.clearAll(keepingPinned: false)
+        #expect(try legacyDB.autoVacuumMode() == 2)
+        #expect(try legacyDB.freelistPageCount() == 0)
+    }
+
+    @Test func historyIndexSearchHandlesASCIIWildcardsUnicodeAndKindNames() throws {
+        let db = try Database(path: ":memory:")
+        let wildcard = try db.upsert(payload: ClipPayload(kind: .text, text: "100%_a\\b", fileURLs: [], sourceApp: "Notes"), at: now)
+        let plain = try db.upsert(payload: ClipPayload(kind: .text, text: "100XXaYb", fileURLs: [], sourceApp: "Finder"), at: now)
+        let mixed = try db.upsert(payload: ClipPayload(kind: .mixed, text: "alpha", fileURLs: ["/dir/file_1.png"], sourceApp: "Preview"), at: now)
+        let escapedPath = try db.upsert(payload: ClipPayload(kind: .files, fileURLs: ["/dir/a\"b\\c.txt"]), at: now)
+        let unicode = try db.upsert(payload: ClipPayload(kind: .richText, text: "Résumé", fileURLs: []), at: now)
+        let index = try db.historyIndex(after: 0, retentionDays: 0, now: now)
+
+        #expect(Set(index[.all]) == Set([wildcard, plain, mixed, escapedPath, unicode]))
+        #expect(try index.searching("100%_a\\b", in: db)[.all] == [wildcard])
+        #expect(try index.searching("file_1.png", in: db)[.all] == [mixed])
+        #expect(try index.searching("/dir/file_1.png", in: db)[.all] == [mixed])
+        #expect(try index.searching("/dir/a\"b\\c.txt", in: db)[.all] == [escapedPath])
+        #expect(try index.searching("preview", in: db)[.all] == [mixed])
+        #expect(try index.searching("混合内容", in: db)[.all] == [mixed])
+        #expect(try index.searching("RE\u{301}SUMÉ", in: db)[.all] == [unicode])
+    }
 }

@@ -19,7 +19,14 @@ enum DatabaseError: LocalizedError {
 /// so the type is safe to hand across concurrency domains.
 final class Database: @unchecked Sendable {
     private let handle: OpaquePointer
+    private let isInMemory: Bool
     private let queue = DispatchQueue(label: "com.hexyans.unseen.database")
+    private let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
 
     init(path: String) throws {
         var handle: OpaquePointer?
@@ -30,6 +37,8 @@ final class Database: @unchecked Sendable {
             throw DatabaseError.open(message)
         }
         self.handle = handle
+        self.isInMemory = path == ":memory:"
+        try execute("PRAGMA auto_vacuum = INCREMENTAL;")
         try execute("PRAGMA journal_mode = WAL;")
         try execute("PRAGMA synchronous = NORMAL;")
         try execute("PRAGMA busy_timeout = 3000;")
@@ -44,24 +53,68 @@ final class Database: @unchecked Sendable {
 
     private func execute(_ sql: String) throws {
         try queue.sync {
-            var error: UnsafeMutablePointer<CChar>?
-            guard sqlite3_exec(handle, sql, nil, nil, &error) == SQLITE_OK else {
-                let message = error.map { String(cString: $0) } ?? "unknown error"
-                sqlite3_free(error)
-                throw DatabaseError.step(message)
-            }
+            try lockedExecute(sql)
+        }
+    }
+
+    private func lockedExecute(_ sql: String) throws {
+        var error: UnsafeMutablePointer<CChar>?
+        guard sqlite3_exec(handle, sql, nil, nil, &error) == SQLITE_OK else {
+            let message = error.map { String(cString: $0) } ?? "unknown error"
+            sqlite3_free(error)
+            throw DatabaseError.step(message)
         }
     }
 
     private func query<T>(_ sql: String, _ values: [SQLiteStatement.Value] = [],
                           read: (SQLiteStatement) throws -> T) throws -> T {
         try queue.sync {
-            try read(SQLiteStatement(handle, sql: sql, values: values))
+            try lockedQuery(sql, values, read: read)
         }
+    }
+
+    private func lockedQuery<T>(_ sql: String, _ values: [SQLiteStatement.Value] = [],
+                                read: (SQLiteStatement) throws -> T) throws -> T {
+        try read(SQLiteStatement(handle, sql: sql, values: values))
     }
 
     private func update(_ sql: String, _ values: [SQLiteStatement.Value]) throws {
         try query(sql, values) { try $0.finish() }
+    }
+
+    private func lockedAutoVacuumMode() throws -> Int {
+        try lockedQuery("PRAGMA auto_vacuum;") { row in
+            try row.next() ? Int(row.integer(0)) : 0
+        }
+    }
+
+    private func lockedReclaimSpace(full: Bool) throws {
+        let mode = try lockedAutoVacuumMode()
+        if mode == 2 {
+            try lockedExecute(full ? "PRAGMA incremental_vacuum;" : "PRAGMA incremental_vacuum(256);")
+            if full && !isInMemory {
+                try lockedExecute("PRAGMA wal_checkpoint(TRUNCATE);")
+            }
+        } else if full {
+            try lockedExecute("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+            if !isInMemory {
+                try lockedExecute("PRAGMA wal_checkpoint(TRUNCATE);")
+            }
+        }
+    }
+
+    func autoVacuumMode() throws -> Int {
+        try queue.sync { try lockedAutoVacuumMode() }
+    }
+
+    func freelistPageCount() throws -> Int {
+        try query("PRAGMA freelist_count;") { row in
+            try row.next() ? Int(row.integer(0)) : 0
+        }
+    }
+
+    func reclaimSpace(full: Bool = false) throws {
+        try queue.sync { try lockedReclaimSpace(full: full) }
     }
 
     private func migrate() throws {
@@ -155,21 +208,36 @@ final class Database: @unchecked Sendable {
     }
 
     func clearAll(keepingPinned: Bool) throws {
-        try execute(keepingPinned ? "DELETE FROM items WHERE pinned = 0;" : "DELETE FROM items;")
+        try queue.sync {
+            try lockedExecute(keepingPinned ? "DELETE FROM items WHERE pinned = 0;" : "DELETE FROM items;")
+            try lockedReclaimSpace(full: true)
+        }
     }
 
     /// Trim unpinned rows only, using the same ordering as the history list.
     func trim(maxItems: Int) throws {
-        try update("""
-            DELETE FROM items WHERE id IN (
-                SELECT id FROM items WHERE pinned = 0 ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?
-            );
-            """, [.integer(Int64(max(0, maxItems)))])
+        try queue.sync {
+            try lockedQuery("""
+                DELETE FROM items WHERE id IN (
+                    SELECT id FROM items WHERE pinned = 0 ORDER BY updatedAt DESC, id DESC LIMIT -1 OFFSET ?
+                );
+                """, [.integer(Int64(max(0, maxItems)))]) { try $0.finish() }
+            if sqlite3_changes(handle) > 0, try lockedAutoVacuumMode() == 2 {
+                try lockedExecute("PRAGMA incremental_vacuum(256);")
+            }
+        }
     }
 
     func prune(olderThanDays days: Int, now: Date = Date()) throws {
         guard days > 0 else { return }
-        try update("DELETE FROM items WHERE pinned = 0 AND updatedAt < ?;", [.real(cutoff(days, now))])
+        try queue.sync {
+            try lockedQuery("DELETE FROM items WHERE pinned = 0 AND updatedAt < ?;", [.real(cutoff(days, now))]) {
+                try $0.finish()
+            }
+            if sqlite3_changes(handle) > 0, try lockedAutoVacuumMode() == 2 {
+                try lockedExecute("PRAGMA incremental_vacuum(256);")
+            }
+        }
     }
 
     private func cutoff(_ days: Int, _ now: Date) -> Double {
@@ -255,6 +323,59 @@ final class Database: @unchecked Sendable {
         }
     }
 
+    /// Pre-filter ASCII queries in SQLite with escaped LIKE wildcards. Non-ASCII
+    /// queries skip LIKE so Unicode canonical equivalence and localized kind
+    /// names still match identically in Swift.
+    func historySearchPage(
+        _ ids: ArraySlice<Int64>,
+        asciiNeedle: String?,
+        matchingKinds: [ClipKind]
+    ) throws -> [ClipItem] {
+        guard let asciiNeedle, !asciiNeedle.isEmpty else {
+            return try historyPage(ids)
+        }
+        guard !ids.isEmpty else { return [] }
+        func likePattern(_ value: String) -> String {
+            let escaped = value
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            return "%\(escaped)%"
+        }
+        let pattern = likePattern(asciiNeedle)
+        // JSONEncoder escapes "/", "\"" and "\\" by default in stored fileURLs.
+        let jsonEscaped = asciiNeedle
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "/", with: "\\/")
+        let filePattern = likePattern(jsonEscaped)
+        let idPlaceholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        var values = ids.map(SQLiteStatement.Value.integer)
+        var clauses = [
+            "text LIKE ? ESCAPE '\\'",
+            "fileURLs LIKE ? ESCAPE '\\'",
+            "sourceApp LIKE ? ESCAPE '\\'"
+        ]
+        values.append(contentsOf: [.text(pattern), .text(pattern), .text(pattern)])
+        if filePattern != pattern {
+            clauses.append("fileURLs LIKE ? ESCAPE '\\'")
+            values.append(.text(filePattern))
+        }
+        if !matchingKinds.isEmpty {
+            let kindPlaceholders = Array(repeating: "?", count: matchingKinds.count).joined(separator: ",")
+            clauses.append("kind IN (\(kindPlaceholders))")
+            values.append(contentsOf: matchingKinds.map { .text($0.rawValue) })
+        }
+        let sql = Self.selectItems
+            + " WHERE id IN (\(idPlaceholders)) AND (\(clauses.joined(separator: " OR ")))"
+            + " ORDER BY pinned DESC, updatedAt DESC, id DESC;"
+        return try query(sql, values) { row in
+            var items: [ClipItem] = []
+            while try row.next() { items.append(item(from: row)) }
+            return items
+        }
+    }
+
     func newestImage(retentionDays: Int, now: Date = Date()) throws -> ClipItem? {
         let threshold = retentionDays > 0 ? cutoff(retentionDays, now) : 0
         let sql = """
@@ -280,14 +401,12 @@ final class Database: @unchecked Sendable {
             FROM items WHERE updatedAt >= ?
             GROUP BY day;
             """, [.real(cutoff(days, now))]) { row in
-            let parser = DateFormatter()
-            parser.locale = Locale(identifier: "en_US_POSIX")
-            parser.dateFormat = "yyyy-MM-dd"
-            parser.timeZone = .current
+            dayFormatter.timeZone = .current
+            let calendar = Calendar.current
             var result: [Date: Int] = [:]
             while try row.next() {
-                guard let raw = row.text(0), let date = parser.date(from: raw) else { continue }
-                result[Calendar.current.startOfDay(for: date)] = Int(row.integer(1))
+                guard let raw = row.text(0), let date = dayFormatter.date(from: raw) else { continue }
+                result[calendar.startOfDay(for: date)] = Int(row.integer(1))
             }
             return result
         }
