@@ -344,4 +344,104 @@ struct HomeDesignTests {
             #expect(columns.contains { $0.minX == 164 && $0.width == 260 })
         }
     }
+
+    @Test func floatingGlassCapsuleStaysRestrainedInDarkModes() throws {
+        let previousTheme = AppearanceRuntime.theme
+        let previousBackground = AppearanceRuntime.backgroundStyle
+        let previousGlass = AppearanceRuntime.useGlass
+        defer {
+            AppearanceRuntime.applyTheme(previousTheme)
+            AppearanceRuntime.backgroundStyle = previousBackground
+            AppearanceRuntime.useGlass = previousGlass
+        }
+
+        let canvasSize = CGSize(width: 220, height: 64)
+
+        func sample(
+            theme: AppAppearanceTheme,
+            background: AppBackgroundStyle,
+            useGlass: Bool
+        ) throws -> (canvas: NSColor, interior: NSColor, topBorderMax: CGFloat, bottomBorderMax: CGFloat) {
+            AppearanceRuntime.applyTheme(theme)
+            AppearanceRuntime.backgroundStyle = background
+            AppearanceRuntime.useGlass = useGlass
+            let scheme: ColorScheme = theme.mode == .dark ? .dark : .light
+            let view = ZStack {
+                WindowMaterialTint(style: background)
+                Color.clear
+                    .frame(width: 180, height: 32)
+                    .modifier(FloatingGlassCapsule())
+            }
+            .frame(width: canvasSize.width, height: canvasSize.height)
+            .environment(\.colorScheme, scheme)
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            host.frame = CGRect(origin: .zero, size: canvasSize)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let scaleX = CGFloat(bitmap.pixelsWide) / canvasSize.width
+            let scaleY = CGFloat(bitmap.pixelsHigh) / canvasSize.height
+
+            func color(ptX: CGFloat, ptY: CGFloat) throws -> NSColor {
+                let x = min(bitmap.pixelsWide - 1, max(0, Int((ptX * scaleX).rounded())))
+                let y = min(bitmap.pixelsHigh - 1, max(0, Int((ptY * scaleY).rounded())))
+                return try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            }
+
+            func maxChannel(_ c: NSColor) -> CGFloat {
+                max(c.redComponent, max(c.greenComponent, c.blueComponent))
+            }
+
+            let midX = canvasSize.width / 2
+            let canvas = try color(ptX: 6, ptY: 6)
+            let interior = try color(ptX: midX, ptY: canvasSize.height / 2)
+
+            var topBorderMax: CGFloat = 0
+            for py in Int(14 * scaleY)...Int(20 * scaleY) {
+                let c = try #require(bitmap.colorAt(x: Int(midX * scaleX), y: py)?.usingColorSpace(.sRGB))
+                topBorderMax = max(topBorderMax, maxChannel(c))
+            }
+            var bottomBorderMax: CGFloat = 0
+            for py in Int(44 * scaleY)...Int(50 * scaleY) {
+                let c = try #require(bitmap.colorAt(x: Int(midX * scaleX), y: py)?.usingColorSpace(.sRGB))
+                bottomBorderMax = max(bottomBorderMax, maxChannel(c))
+            }
+            return (canvas, interior, topBorderMax, bottomBorderMax)
+        }
+
+        // 1. Harbor Dark + Solid
+        let harborDarkSolid = try sample(theme: .harborDark, background: .solid, useGlass: true)
+        #expect(harborDarkSolid.interior.redComponent < 0.16)
+        #expect(harborDarkSolid.interior.greenComponent < 0.20)
+        #expect(harborDarkSolid.interior.blueComponent < 0.24)
+        #expect(harborDarkSolid.interior.blueComponent > harborDarkSolid.canvas.blueComponent + 0.02)
+        #expect(harborDarkSolid.topBorderMax < 0.35)
+        #expect(harborDarkSolid.bottomBorderMax < 0.35)
+
+        // 2. Standard Dark + Solid
+        let standardDarkSolid = try sample(theme: .dark, background: .solid, useGlass: true)
+        #expect(max(standardDarkSolid.interior.redComponent,
+                    max(standardDarkSolid.interior.greenComponent, standardDarkSolid.interior.blueComponent)) < 0.24)
+        #expect(standardDarkSolid.topBorderMax < 0.35)
+        #expect(standardDarkSolid.bottomBorderMax < 0.35)
+
+        // 3. Harbor Dark + Translucent (both classic material and glass paths)
+        for useGlass in [false, true] {
+            let harborDarkTranslucent = try sample(theme: .harborDark, background: .translucent, useGlass: useGlass)
+            #expect(max(harborDarkTranslucent.interior.redComponent,
+                        max(harborDarkTranslucent.interior.greenComponent, harborDarkTranslucent.interior.blueComponent)) < 0.26)
+            #expect(harborDarkTranslucent.topBorderMax < 0.40)
+            #expect(harborDarkTranslucent.bottomBorderMax < 0.40)
+        }
+
+        // 4. Light modes remain bright
+        let harborLightSolid = try sample(theme: .harborLight, background: .solid, useGlass: true)
+        #expect(min(harborLightSolid.interior.redComponent,
+                    min(harborLightSolid.interior.greenComponent, harborLightSolid.interior.blueComponent)) > 0.85)
+        let standardLightSolid = try sample(theme: .light, background: .solid, useGlass: true)
+        #expect(min(standardLightSolid.interior.redComponent,
+                    min(standardLightSolid.interior.greenComponent, standardLightSolid.interior.blueComponent)) > 0.85)
+    }
 }
