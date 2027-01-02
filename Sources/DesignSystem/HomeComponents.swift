@@ -91,36 +91,83 @@ extension View {
 /// Shared material for floating controls and readouts on the window canvas.
 struct FloatingGlassCapsule: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     private let shape = Capsule(style: .continuous)
+
+    private var harbor: HarborColors? {
+        guard AppearanceRuntime.theme.palette == .harbor else { return nil }
+        return scheme == .dark ? .night : .day
+    }
+
+    private var isOpaqueSurface: Bool {
+        reduceTransparency || AppearanceRuntime.backgroundStyle == .solid
+    }
 
     func body(content: Content) -> some View {
         content.background {
-            Group {
-                if reduceTransparency {
-                    shape.fill(Color(nsColor: AppearanceRuntime.harbor?.panel ?? .windowBackgroundColor))
-                } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
-                    shape.fill(.clear).glassEffect(.regular, in: shape)
-                } else {
-                    shape.fill(.regularMaterial)
-                }
+            baseSurface
+                .overlay { tintOverlay }
+                .overlay { borderStroke }
+                .shadow(color: .black.opacity(scheme == .dark ? 0.22 : 0.08),
+                        radius: Space.xs, y: Space.unit / 2)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private var baseSurface: some View {
+        if isOpaqueSurface {
+            if let harbor {
+                shape.fill(Color(nsColor: harbor.panel))
+            } else {
+                shape.fill(Color(nsColor: GlassSurfaceFactory.adaptiveCardColor))
+                    .overlay {
+                        if scheme == .dark {
+                            shape.fill(.white.opacity(0.03))
+                        }
+                    }
             }
-            .overlay {
-                if let harbor = AppearanceRuntime.harbor {
-                    shape.fill(Color(nsColor: harbor.panel).opacity(0.44))
-                    shape.fill(.white.opacity(0.06))
-                } else {
-                    GlassCapsuleTint().opacity(0.18).clipShape(shape)
-                }
+        } else if #available(macOS 26, *), AppearanceRuntime.useGlass {
+            shape.fill(.clear).glassEffect(.clear, in: shape)
+        } else {
+            shape.fill(.ultraThinMaterial)
+        }
+    }
+
+    @ViewBuilder
+    private var tintOverlay: some View {
+        if !isOpaqueSurface {
+            if let harbor {
+                shape.fill(Color(nsColor: harbor.panel).opacity(scheme == .dark ? 0.68 : 0.55))
+            } else if scheme == .dark {
+                shape.fill(Color(nsColor: GlassSurfaceFactory.adaptiveCardColor).opacity(0.58))
+            } else {
+                GlassCapsuleTint().opacity(0.28).clipShape(shape)
             }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.38), .primary.opacity(0.08), .white.opacity(0.16)],
-                                   startPoint: .top, endPoint: .bottom),
-                    lineWidth: HomeLayout.line
-                )
-            }
-            .shadow(color: .black.opacity(0.18), radius: Space.xs, y: Space.unit)
-            .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private var borderStroke: some View {
+        if let harbor {
+            shape.strokeBorder(
+                harbor.border.opacity(isOpaqueSurface ? 1 : (scheme == .dark ? 0.90 : 0.85)),
+                lineWidth: HomeLayout.line
+            )
+        } else if isOpaqueSurface {
+            shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: HomeLayout.line)
+        } else if scheme == .dark {
+            shape.strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.05)],
+                               startPoint: .top, endPoint: .bottom),
+                lineWidth: HomeLayout.line
+            )
+        } else {
+            shape.strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.50), .primary.opacity(0.10)],
+                               startPoint: .top, endPoint: .bottom),
+                lineWidth: HomeLayout.line
+            )
         }
     }
 }
