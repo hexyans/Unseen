@@ -46,13 +46,13 @@ final class ClipboardPreferences {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
-        pollInterval = defaults.double(forKey: Key.pollInterval)
+        pollInterval = AppSettings.storedPollInterval(in: defaults)
         maxItems = AppSettings.storedMaxItems(in: defaults)
         retentionDays = AppSettings.storedRetentionDays(in: defaults)
         ignoreConcealed = defaults.bool(forKey: Key.ignoreConcealed)
         ignorePasswordManagers = defaults.bool(forKey: Key.ignorePasswordManagers)
         captureImages = defaults.bool(forKey: Key.captureImages)
-        maxImageBytes = defaults.integer(forKey: Key.maxImageBytes)
+        maxImageBytes = AppSettings.storedMaxImageBytes(in: defaults)
         autoPaste = defaults.bool(forKey: Key.autoPaste)
         ignoredBundleIDs = Set(defaults.array(forKey: Key.ignoredBundleIDs) as? [String] ?? AppSettings.knownPasswordManagers)
     }

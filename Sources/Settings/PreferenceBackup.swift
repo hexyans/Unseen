@@ -9,8 +9,10 @@ extension AppSettings {
         }
         // A backup must also be readable after startup repaired invalid values.
         payload[Key.glassOpacity] = glassOpacity
+        payload[Key.pollInterval] = clipboard.pollInterval
         payload[Key.maxItems] = clipboard.maxItems
         payload[Key.retentionDays] = clipboard.retentionDays
+        payload[Key.maxImageBytes] = clipboard.maxImageBytes
         payload[Key.autoImportEnabled] = album.autoImportEnabled
         payload[Key.autoImportKeepOriginal] = album.autoImportKeepOriginal
         payload[Key.autoPrivacyScan] = capture.autoPrivacyScan
@@ -69,11 +71,30 @@ extension AppSettings {
         restoreDefaultHotKeys()
     }
 
+    static let defaultMaxImageBytes = 8 * 1024 * 1024
+    static let defaultPollInterval = 0.4
+    static let minimumPollInterval = 0.1
+
     static func storedMaxItems(in defaults: UserDefaults) -> Int {
         guard let count = preferenceInteger(defaults.object(forKey: Key.maxItems)), count > 0 else {
             return defaultMaxItems
         }
         return count
+    }
+
+    static func storedMaxImageBytes(in defaults: UserDefaults) -> Int {
+        guard let bytes = preferenceInteger(defaults.object(forKey: Key.maxImageBytes)), bytes > 0 else {
+            return defaultMaxImageBytes
+        }
+        return bytes
+    }
+
+    static func storedPollInterval(in defaults: UserDefaults) -> Double {
+        guard let interval = preferenceDouble(defaults.object(forKey: Key.pollInterval)),
+              interval.isFinite, interval >= minimumPollInterval else {
+            return defaultPollInterval
+        }
+        return interval
     }
 
     /// UserDefaults.integer(forKey:) converts true into one day. Never let a
@@ -92,6 +113,11 @@ extension AppSettings {
         return Int(exactly: number)
     }
 
+    static func preferenceDouble(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number.doubleValue
+    }
+
     private static func validatePreferences(_ payload: [String: Any]) throws {
         let invalid = CocoaError(.propertyListReadCorrupt)
         for (key, value) in payload where exportedKeys.contains(key) {
@@ -99,6 +125,11 @@ extension AppSettings {
             switch key {
             case Key.maxItems:
                 guard let count = preferenceInteger(value), count > 0 else { throw invalid }
+            case Key.maxImageBytes:
+                guard let bytes = preferenceInteger(value), bytes > 0 else { throw invalid }
+            case Key.pollInterval:
+                guard let interval = preferenceDouble(value),
+                      interval.isFinite, interval >= minimumPollInterval else { throw invalid }
             case Key.retentionDays:
                 guard let days = preferenceInteger(value), days >= 0 else { throw invalid }
             case Key.privacyWallpaper:
