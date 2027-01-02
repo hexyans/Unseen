@@ -89,7 +89,7 @@ final class AppModel {
         }
         let monitor = PasteboardMonitor(settings: settings.clipboard)
         monitor.onCapture = { [weak self] payload in
-            self?.history.store(payload)
+            self?.history.ingest(payload)
         }
         monitor.fallbackSource = { [weak self] in
             guard let app = self?.lastExternalApp else { return (nil, nil) }

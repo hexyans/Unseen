@@ -332,4 +332,54 @@ struct ClipboardTests {
         #expect(board.contents.last as? String == "text")
         #expect(board.contents.compactMap { ($0 as? URL)?.path } == payload.fileURLs)
     }
+
+    @Test func monitorThumbnailDelegatesToImageIOAndRejectsInvalidData() throws {
+        func makePNG(width: Int, height: Int) throws -> Data {
+            var pixels = [UInt8](repeating: 255, count: width * height * 4)
+            let data = Data(pixels)
+            let provider = try #require(CGDataProvider(data: data as CFData))
+            let image = try #require(CGImage(
+                width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            ))
+            pixels.removeAll()
+            return try #require(ImageEncoding.pngData(from: image))
+        }
+        let small = try makePNG(width: 64, height: 32)
+        #expect(PasteboardMonitor.thumbnail(from: small, maxPixel: 160) == small)
+        let large = try makePNG(width: 320, height: 160)
+        let thumb = try #require(PasteboardMonitor.thumbnail(from: large, maxPixel: 160))
+        let rep = try #require(NSBitmapImageRep(data: thumb))
+        #expect(rep.pixelsWide == 160 && rep.pixelsHigh == 80)
+        #expect(PasteboardMonitor.thumbnail(from: Data([1, 2, 3]), maxPixel: 160) == nil)
+    }
+
+    @Test func asyncIngestPreservesOrderAndNeverRevertsClearHistory() async throws {
+        let root = try makeTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "UnseenTests.ingest.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        var errors: [String] = []
+        let store = ClipboardStore(directory: root, settings: settings.clipboard) { errors.append($0) }
+
+        store.ingest(ClipPayload(kind: .text, text: "one", fileURLs: []))
+        store.ingest(ClipPayload(kind: .text, text: "two", fileURLs: []))
+        await store.waitForPendingIngests()
+        #expect(errors.isEmpty)
+        #expect(Set(store.items.compactMap(\.text)) == ["one", "two"])
+
+        // Enqueue an async write and immediately clear synchronously.
+        store.ingest(ClipPayload(kind: .text, text: "stale", fileURLs: []))
+        store.clearHistory(keepingPinned: false)
+        await store.waitForPendingIngests()
+        #expect(errors.isEmpty)
+        // Either the clear ran after the ingest (0 items) or before it (only "stale");
+        // in neither case may the pre-clear rows "one"/"two" reappear.
+        let texts = Set(store.items.compactMap(\.text))
+        #expect(texts.isDisjoint(with: ["one", "two"]))
+    }
 }

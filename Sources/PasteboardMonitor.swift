@@ -292,8 +292,7 @@ final class PasteboardMonitor: NSObject {
     }
 
     private static func pngData(from data: Data) -> Data? {
-        guard let rep = NSBitmapImageRep(data: data) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        ImageEncoding.pngData(fromImageData: data)
     }
 
     /// Down-sample a PNG to a list-row thumbnail.
@@ -302,27 +301,6 @@ final class PasteboardMonitor: NSObject {
     /// history row and must produce the same thumbnail the clipboard path does,
     /// so list rows never differ depending on how the image arrived.
     static func thumbnail(from png: Data, maxPixel: CGFloat) -> Data? {
-        guard let image = NSImage(data: png) else { return nil }
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        // Small images are already cheap: re-encoding would only inflate them.
-        if max(size.width, size.height) <= maxPixel { return png }
-
-        let scale = min(maxPixel / size.width, maxPixel / size.height)
-        let target = NSSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
-
-        let thumbnail = NSImage(size: target)
-        thumbnail.lockFocus()
-        image.draw(
-            in: NSRect(origin: .zero, size: target),
-            from: NSRect(origin: .zero, size: size),
-            operation: .copy,
-            fraction: 1
-        )
-        thumbnail.unlockFocus()
-
-        guard let tiff = thumbnail.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+        ImageEncoding.thumbnailPNG(from: png, maxPixel: maxPixel)
     }
 }
