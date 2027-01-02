@@ -80,10 +80,16 @@ def main():
         if args.compare_to and not (args.compare_to / name).is_dir():
             parser.error(f"missing baseline group: {args.compare_to / name}")
 
-    build = ["swift", "build", "-c", "release" if args.release else "debug"]
+    build_root = ROOT / ".build"
+    build_root.mkdir(exist_ok=True)
+    build = [
+        "swift", "build", "-c", "release" if args.release else "debug",
+        "--build-path", str(build_root / "selftest"),
+        "-Xswiftc", "-DUNSEEN_SELFTEST",
+    ]
     subprocess.run(build, cwd=ROOT, check=True)
     binary = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip()) / "Unseen"
-    out = Path(tempfile.mkdtemp(prefix="offscreen-", dir=ROOT / ".build"))
+    out = Path(tempfile.mkdtemp(prefix="offscreen-", dir=build_root))
     print(f"Logs and renders: {out}", flush=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("UNSEEN_")}
     env.update(UNSEEN_OVERLAY_TEST="1", UNSEEN_REQUIRE_OFFSCREEN="1",

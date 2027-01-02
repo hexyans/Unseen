@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import CoreGraphics
 import ImageIO
@@ -405,3 +406,4 @@ enum ScrollCaptureProbe {
         exit(0)
     }
 }
+#endif

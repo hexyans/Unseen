@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AVFoundation
 import CoreMedia
 import CoreVideo
@@ -133,3 +134,4 @@ enum RecordingFrameSelfTest {
         return decoded == ticks && abs(duration.seconds - Double(expectedEnd) / 600) < 0.004
     }
 }
+#endif

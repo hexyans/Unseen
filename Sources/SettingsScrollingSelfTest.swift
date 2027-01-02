@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import SwiftUI
 
@@ -223,3 +224,4 @@ enum SettingsScrollingSelfTest {
         return root.subviews.flatMap { descendants(type, in: $0) }
     }
 }
+#endif

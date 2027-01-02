@@ -6,7 +6,11 @@ import Observation
 /// appear and bound the cache independently of the number of imported photos.
 @MainActor @Observable
 final class PrivacyWallpaperPreviews {
+    #if UNSEEN_SELFTEST
     static let shared = PrivacyWallpaperPreviews(store: OverlaySelfTest.isRequested ? nil : .local)
+    #else
+    static let shared = PrivacyWallpaperPreviews(store: .local)
+    #endif
     private let store: PrivacyWallpaperStore?
     private let thumbnails = NSCache<NSString, CGImage>()
     private(set) var images: [PrivacyWallpaper: CGImage] = [:]

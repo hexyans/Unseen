@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import Carbon.HIToolbox
 
@@ -502,3 +503,4 @@ enum WindowResizeSelfTest {
               AppSettings(defaults: defaults).windowResizeHotKeyConfiguration == cleared.windowResizeHotKeyConfiguration)
     }
 }
+#endif

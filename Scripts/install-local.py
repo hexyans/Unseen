@@ -26,8 +26,8 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(*args):
-    subprocess.run(args, check=True)
+def run(*args, cwd=None):
+    subprocess.run(args, cwd=cwd, check=True)
 
 
 def git(*args):
@@ -66,6 +66,8 @@ def fingerprint(app):
 def build(source, staged, identity):
     resources = source / "Resources"
     run(sys.executable, source / "Scripts/test-offscreen.py", "--release")
+    # Build the shipping binary separately so self-test code stays out of the app.
+    run("swift", "build", "-c", "release", cwd=source)
     output = subprocess.check_output(["swift", "build", "-c", "release", "--show-bin-path"],
                                      cwd=source, text=True).strip()
     assets = staged / "Contents/Resources"

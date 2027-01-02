@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import Carbon.HIToolbox
 
@@ -250,3 +251,4 @@ enum WindowPlacementLayoutSelfTest {
         return rep
     }
 }
+#endif

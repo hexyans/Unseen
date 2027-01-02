@@ -2,6 +2,7 @@ import AppKit
 
 extension AppDelegate {
     func runStandaloneProbe() -> Bool {
+        #if UNSEEN_SELFTEST
         // Offscreen overlay verification. Gated by an environment variable;
         // it renders PNGs and drives synthetic events, then exits without
         // touching the database or the window server.
@@ -17,6 +18,7 @@ extension AppDelegate {
             }
             return true
         }
+        #endif
 
         // Support hook: report what this exact bundle is allowed to do, then
         // exit. Used to tell whether TCC grants survived an install/move.
@@ -34,6 +36,7 @@ extension AppDelegate {
             exit(0)
         }
 
+        #if UNSEEN_SELFTEST
         // Support hook: run one real scrolling capture over a fixed rectangle
         // instead of the interactive selection, and dump every sampled frame.
         if ScrollCaptureProbe.isRequested {
@@ -102,10 +105,12 @@ extension AppDelegate {
             }
             return true
         }
+        #endif
         return false
     }
 
     func runLaunchProbe() -> Bool {
+        #if UNSEEN_SELFTEST
         // Support hook: prove, inside the real app, that the window picker
         // treats the app's own main window as capturable while every capture
         // surface stays excluded. Runs instead of the interactive session and
@@ -172,8 +177,12 @@ extension AppDelegate {
 
         scheduleCaptureProbeIfRequested()
         return false
+        #else
+        return false
+        #endif
     }
 
+    #if UNSEEN_SELFTEST
     /// Support hook: pop the status-bar menu open after launch so a screenshot
     /// shows the real menu (used by the 菜单栏 verification captures). Test-only.
     private func scheduleStatusMenuProbeIfRequested() {
@@ -455,4 +464,7 @@ extension AppDelegate {
         ) else { return }
         NSApp.postEvent(event, atStart: false)
     }
+    #else
+    func scheduleDebugProbe() {}
+    #endif
 }

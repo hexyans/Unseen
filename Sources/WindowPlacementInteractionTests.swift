@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import Carbon.HIToolbox
 
@@ -367,3 +368,4 @@ enum WindowPlacementInteractionTests {
               feedbackCount == feedbackBefore)
     }
 }
+#endif
