@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AVFoundation
 import AppKit
 import Carbon.HIToolbox
@@ -25867,3 +25868,4 @@ private final class TestPointerView: NSView {
         outline.stroke()
     }
 }
+#endif

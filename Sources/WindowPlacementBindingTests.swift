@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 import SwiftUI
 import Carbon.HIToolbox
@@ -231,3 +232,4 @@ enum WindowPlacementBindingTests {
         }
     }
 }
+#endif

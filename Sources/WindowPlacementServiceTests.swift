@@ -1,3 +1,4 @@
+#if UNSEEN_SELFTEST
 import AppKit
 
 @MainActor
@@ -179,3 +180,4 @@ enum WindowPlacementServiceTests {
         }
     }
 }
+#endif

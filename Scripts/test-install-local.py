@@ -57,8 +57,10 @@ class InstallTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[1]
         assets = self.staged / "Contents/Resources"
         signed_files = []
+        commands = []
 
-        def simulate(*args):
+        def simulate(*args, cwd=None):
+            commands.append((args, cwd))
             if args[0] == "xcrun":
                 (assets / "Assets.car").write_bytes(b"icon")
             if args[0] == "codesign":
@@ -68,6 +70,7 @@ class InstallTests(unittest.TestCase):
         with patch.object(install, "run", simulate), patch.object(install, "fingerprint", return_value=signed), \
                 patch.object(subprocess, "check_output", return_value=str(self.root)):
             self.assertEqual(install.build(source, self.staged, "identity"), signed)
+        self.assertIn((("swift", "build", "-c", "release"), source), commands)
         self.assertCountEqual([file.name for file in signed_files], ["portrait.png", "wide.png", "standard.png"])
         for file in signed_files:
             self.assertTrue(filecmp.cmp(file, source / "Resources/PrivacyWallpapers" / file.name, shallow=False))

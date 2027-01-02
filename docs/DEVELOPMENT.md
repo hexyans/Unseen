@@ -16,7 +16,7 @@ bash Scripts/release.sh --dry-run
 ```
 
 - Swift 测试使用临时目录、独立的偏好域、内存剪贴板替身和测试数据库。覆盖历史去重、持久化、清理、设置迁移、钉图、相册、截图、录屏和多屏几何。
-- 离屏脚本只运行指定的离屏测试组。每次运行的日志、渲染图和各组数据目录位于脚本打印的 `.build/offscreen-*` 下。不要单独设置 `UNSEEN_OVERLAY_TEST=1` 来做离屏验证，完整自测包含交互和真实采集。
+- 离屏脚本只运行指定的离屏测试组，并在 `.build/selftest` 中以 `-DUNSEEN_SELFTEST` 单独构建（正式 `swift build -c release` 不包含自测与探针代码）。每次运行的日志、渲染图和各组数据目录位于脚本打印的 `.build/offscreen-*` 下。不要单独设置 `UNSEEN_OVERLAY_TEST=1` 来做离屏验证，完整自测包含交互和真实采集。
 - 默认的 `settings-architecture-offscreen` 组会检查快捷键录制器。可用 `python3 Scripts/test-offscreen.py hotkey-recorder-offscreen` 单独验证录入、取消和清除。测试把合成按键直接交给录制器，不显示窗口或向系统发送按键。
 - 发布脚本测试在临时副本中模拟系统工具，检查构建失败、版本冲突、并发修改、内容校验、回滚和旧包保留。
 - `--dry-run` 打印下一个版本及目标路径。它不会构建应用、挂载镜像或写入版本号。
