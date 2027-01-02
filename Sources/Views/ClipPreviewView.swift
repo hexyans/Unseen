@@ -249,9 +249,3 @@ struct PreviewActionBar: View {
         .padding(.horizontal, HomeLayout.columnInset)
     }
 }
-
-extension View {
-    func previewPlate(cornerRadius: CGFloat = HomeSurface.plate.radius) -> some View {
-        homePlate(surface: HomeSurface(radius: cornerRadius)) { GlassCapsuleTint() }
-    }
-}

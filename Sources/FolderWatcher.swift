@@ -286,9 +286,7 @@ final class FolderWatcher {
         let png: Data
         if url.pathExtension.lowercased() == "png" {
             png = data
-        } else if let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let converted = rep.representation(using: .png, properties: [:]) {
+        } else if let converted = ImageEncoding.pngData(from: image) {
             png = converted
         } else {
             lastError = "无法转换图片：\(url.lastPathComponent)"

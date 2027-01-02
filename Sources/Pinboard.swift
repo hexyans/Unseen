@@ -251,9 +251,7 @@ final class Pinboard {
     /// folder and the record points at it.
     @discardableResult
     func pinImage(_ image: NSImage, preferredFrame: CGRect? = nil) -> Bool {
-        guard let tiff = image.tiffRepresentation,
-              let representation = NSBitmapImageRep(data: tiff),
-              let png = representation.representation(using: .png, properties: [:]) else {
+        guard let png = ImageEncoding.pngData(from: image) else {
             return false
         }
 
